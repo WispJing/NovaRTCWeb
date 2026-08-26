@@ -1,0 +1,186 @@
+<script setup>
+// 联系人面板：好友列表 + 添加好友
+
+import { computed, ref } from 'vue';
+import { Button, Input, Modal } from 'animal-island-vue';
+import AiAvatar from '@/components/animal/AiAvatar.vue';
+import AiEmpty from '@/components/animal/AiEmpty.vue';
+import { useContactStore } from '@/stores/contact.js';
+
+const emit = defineEmits(['chat']);
+
+const contactStore = useContactStore();
+
+const keyword = ref('');
+
+const filtered = computed(() => {
+    const word = keyword.value.trim().toLowerCase();
+    if (!word) return contactStore.contacts;
+    return contactStore.contacts.filter(
+        (item) =>
+            (item.username || '').toLowerCase().includes(word) ||
+            (item.userNum || '').toLowerCase().includes(word)
+    );
+});
+
+// 添加好友弹窗（后端按用户编号查找目标）
+const addOpen = ref(false);
+const addForm = ref({ userNum: '', requestMsg: '你好，我是 NovaRTC 用户' });
+const adding = ref(false);
+
+function openAdd() {
+    addForm.value = { userNum: '', requestMsg: '你好，我是 NovaRTC 用户' };
+    addOpen.value = true;
+}
+
+async function submitAdd() {
+    if (!addForm.value.userNum.trim()) return;
+    adding.value = true;
+    try {
+        await contactStore.sendRequest(addForm.value.userNum.trim(), addForm.value.requestMsg);
+        addOpen.value = false;
+    } catch {
+        // request.js 已统一提示
+    } finally {
+        adding.value = false;
+    }
+}
+</script>
+
+<template>
+    <div class="contact-panel">
+        <div class="contact-panel__header">
+            <Input v-model="keyword" placeholder="搜索联系人" allow-clear size="small">
+                <template #prefix>🔍</template>
+            </Input>
+            <Button type="dashed" size="small" @click="openAdd">＋ 添加好友</Button>
+        </div>
+
+        <div class="contact-panel__scroll">
+            <AiEmpty
+                v-if="!filtered.length"
+                icon="🦉"
+                title="暂无联系人"
+                description="点击右上角「添加好友」，通过用户编号发送好友申请"
+            />
+            <div
+                v-for="contact in filtered"
+                :key="contact.userId"
+                class="contact-item"
+                @click="emit('chat', contact)"
+            >
+                <AiAvatar
+                    :name="contact.username"
+                    :src="contact.avatarUrl"
+                    :size="40"
+                    :online="!!contact.online"
+                />
+                <div class="contact-item__info">
+                    <div class="contact-item__name">{{ contact.username }}</div>
+                    <div class="contact-item__num">编号：{{ contact.userNum }}</div>
+                </div>
+                <span class="contact-item__chat">发消息</span>
+            </div>
+        </div>
+
+        <Modal
+            v-model:open="addOpen"
+            title="添加好友"
+            :typewriter="false"
+            @close="addOpen = false"
+            @ok="submitAdd"
+        >
+            <div class="add-friend">
+                <label class="add-friend__label">对方用户编号</label>
+                <Input v-model="addForm.userNum" placeholder="如 U1002" allow-clear />
+                <label class="add-friend__label">验证消息</label>
+                <Input v-model="addForm.requestMsg" placeholder="介绍一下自己" />
+            </div>
+        </Modal>
+    </div>
+</template>
+
+<style lang="less" scoped>
+.contact-panel {
+    display: flex;
+    flex-direction: column;
+    width: 280px;
+    height: 100%;
+    background: var(--bg-content);
+    border-right: 2px solid var(--border);
+
+    &__header {
+        display: flex;
+        gap: 8px;
+        align-items: center;
+        padding: 14px;
+
+        > :first-child {
+            flex: 1;
+        }
+    }
+
+    &__scroll {
+        flex: 1;
+        overflow-y: auto;
+        padding: 0 10px 14px;
+    }
+}
+
+.contact-item {
+    display: flex;
+    gap: 10px;
+    align-items: center;
+    padding: 10px;
+    border-radius: var(--r-sm);
+    cursor: pointer;
+    transition: background var(--d-fast) var(--ease);
+
+    &:hover {
+        background: #efe9d2;
+
+        .contact-item__chat {
+            opacity: 1;
+        }
+    }
+
+    &__info {
+        flex: 1;
+        min-width: 0;
+    }
+
+    &__name {
+        .ellipsis();
+        font-size: 14px;
+        font-weight: 700;
+        color: var(--text);
+    }
+
+    &__num {
+        font-size: 12px;
+        color: var(--text-secondary);
+        margin-top: 2px;
+    }
+
+    &__chat {
+        opacity: 0;
+        font-size: 12px;
+        font-weight: 700;
+        color: var(--primary-active);
+        transition: opacity var(--d-fast) var(--ease);
+    }
+}
+
+.add-friend {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+
+    &__label {
+        font-size: 13px;
+        font-weight: 700;
+        color: var(--text);
+        margin-top: 6px;
+    }
+}
+</style>

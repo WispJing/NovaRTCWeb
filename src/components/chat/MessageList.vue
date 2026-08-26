@@ -1,0 +1,173 @@
+<script setup>
+// 消息列表：时间分组、自动滚动到底、上拉加载更早消息
+
+import { nextTick, ref, watch } from 'vue';
+import MessageBubble from './MessageBubble.vue';
+import AiEmpty from '@/components/animal/AiEmpty.vue';
+import { formatMessageTime } from '@/utils/time.js';
+
+const props = defineProps({
+    messages: { type: Array, default: () => [] },
+    chat: { type: Object, default: null },
+    myId: { type: String, default: '' },
+    hasMore: { type: Boolean, default: false },
+    loading: { type: Boolean, default: false },
+});
+
+const emit = defineEmits(['loadOlder']);
+
+const scrollRef = ref(null);
+const stickBottom = ref(true);
+
+// 相邻消息间隔超过 5 分钟显示时间标签
+function showTimeDivider(index) {
+    if (index === 0) return true;
+    const prev = props.messages[index - 1];
+    const cur = props.messages[index];
+    return cur.timestamp - prev.timestamp > 5 * 60 * 1000;
+}
+
+function scrollToBottom() {
+    nextTick(() => {
+        const el = scrollRef.value;
+        if (el) {
+            el.scrollTop = el.scrollHeight;
+        }
+    });
+}
+
+function onScroll() {
+    const el = scrollRef.value;
+    if (!el) return;
+    // 距离底部 80px 内视为跟随
+    stickBottom.value = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+}
+
+// 新消息到达：若用户停留在底部则自动滚动
+watch(
+    () => props.messages.length,
+    () => {
+        if (stickBottom.value) {
+            scrollToBottom();
+        }
+    }
+);
+
+// 切换会话：直接到底部
+watch(
+    () => props.chat && props.chat.chatId,
+    () => {
+        stickBottom.value = true;
+        scrollToBottom();
+    }
+);
+
+// 加载更早消息后保持可视位置（简单处理：加载完回到原顶部消息）
+async function loadOlder() {
+    const el = scrollRef.value;
+    const firstId = props.messages.length ? props.messages[0].messageId : '';
+    emit('loadOlder');
+    await nextTick();
+    // 等待父级更新后定位
+    setTimeout(() => {
+        if (!el || !firstId) return;
+        const target = el.querySelector(`[data-msg-id="${firstId}"]`);
+        if (target) {
+            target.scrollIntoView();
+        }
+    }, 50);
+}
+</script>
+
+<template>
+    <div ref="scrollRef" class="msg-list" @scroll.passive="onScroll">
+        <div v-if="hasMore" class="msg-list__more">
+            <button class="msg-list__more-btn" :disabled="loading" @click="loadOlder">
+                {{ loading ? '加载中…' : '加载更早的消息' }}
+            </button>
+        </div>
+        <div v-else-if="messages.length" class="msg-list__more msg-list__more--end">
+            没有更多消息了
+        </div>
+
+        <AiEmpty
+            v-if="!messages.length && !loading"
+            icon="🐚"
+            title="还没有消息"
+            description="发送第一条消息，开始聊天吧"
+        />
+
+        <template v-for="(message, index) in messages" :key="message.messageId || index">
+            <div v-if="showTimeDivider(index)" class="msg-list__time">
+                {{ formatMessageTime(message.timestamp) }}
+            </div>
+            <div :data-msg-id="message.messageId">
+                <MessageBubble
+                    :message="message"
+                    :my-id="myId"
+                    :show-name="chat && chat.chatType === 'group'"
+                />
+            </div>
+        </template>
+    </div>
+</template>
+
+<style lang="less" scoped>
+.msg-list {
+    flex: 1;
+    overflow-y: auto;
+    padding: 16px 20px;
+    scroll-behavior: smooth;
+
+    &__more {
+        display: flex;
+        justify-content: center;
+        padding-bottom: 10px;
+        font-size: 12px;
+        color: var(--text-secondary);
+
+        &--end {
+            opacity: 0.7;
+        }
+    }
+
+    &__more-btn {
+        padding: 5px 16px;
+        border: 2px dashed var(--border);
+        border-radius: 999px;
+        background: transparent;
+        color: var(--text-muted);
+        font-size: 12px;
+        cursor: pointer;
+        transition: all var(--d-fast) var(--ease);
+
+        &:hover:not(:disabled) {
+            border-color: var(--primary);
+            color: var(--primary-active);
+            background: var(--primary-bg);
+        }
+
+        &:disabled {
+            cursor: default;
+            opacity: 0.6;
+        }
+    }
+
+    &__time {
+        display: flex;
+        justify-content: center;
+        padding: 10px 0 4px;
+
+        &::after {
+            content: none;
+        }
+
+        font-size: 12px;
+        color: var(--text-secondary);
+
+        span {
+            display: none;
+        }
+    }
+}
+</style>

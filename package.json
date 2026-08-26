@@ -1,0 +1,27 @@
+{
+  "name": "novartc-im-web",
+  "version": "7.0.0",
+  "description": "NovaRTC IM Web 前端：采用 animal-island-vue 动森风格组件的即时聊天应用，对接 NovaRTC 后端",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "proto": "pbjs -t static-module -w es6 --force-long --no-comments -o src/im/proto/ChatMessage.js src/im/proto/ChatMessage.proto"
+  },
+  "dependencies": {
+    "animal-island-vue": "^1.0.0",
+    "axios": "^1.7.9",
+    "pinia": "^2.3.0",
+    "protobufjs": "^7.4.0",
+    "vue": "^3.5.13",
+    "vue-router": "^4.5.0"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-vue": "^5.2.1",
+    "less": "^4.2.1",
+    "protobufjs-cli": "^1.1.3",
+    "vite": "^5.4.11"
+  }
+}

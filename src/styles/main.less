@@ -1,0 +1,70 @@
+@import './animal-tokens.less';
+@import './mixins.less';
+
+* {
+    margin: 0;
+    padding: 0;
+    box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+    height: 100%;
+}
+
+body {
+    font-family:
+        Nunito,
+        'Noto Sans SC',
+        -apple-system,
+        'PingFang SC',
+        sans-serif;
+    font-weight: 500;
+    letter-spacing: 0.01em;
+    color: var(--text-body);
+    background: var(--bg);
+    -webkit-font-smoothing: antialiased;
+}
+
+a {
+    color: var(--primary);
+    text-decoration: none;
+}
+
+// 全局滚动条：贴合动森配色的细滚动条
+::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+}
+
+::-webkit-scrollbar-thumb {
+    background: var(--border);
+    border-radius: 999px;
+
+    &:hover {
+        background: var(--border-hover);
+    }
+}
+
+::-webkit-scrollbar-track {
+    background: transparent;
+}
+
+// 主聊天页三栏布局骨架
+.im-layout {
+    display: flex;
+    height: 100%;
+    background: var(--bg);
+}
+
+// 待补功能统一提示样式（图标按钮禁用感）
+.ai-pending-btn {
+    cursor: pointer;
+    opacity: 0.75;
+    transition: opacity var(--d-fast) var(--ease);
+
+    &:hover {
+        opacity: 1;
+    }
+}

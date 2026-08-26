@@ -1,0 +1,76 @@
+// animal-island-vue 设计 token（来源：animal-island-vue skill / DESIGN TOKENS）
+// 与组件库编译产物保持一致，自定义组件只使用这些变量
+
+:root {
+    // 主题色：薄荷青
+    --primary: #19c8b9;
+    --primary-hover: #3dd4c6;
+    --primary-active: #11a89b;
+    --primary-bg: #e6f9f6;
+
+    // 暖棕文字
+    --text: #794f27; // 标题 / 侧栏
+    --text-body: #725d42; // 组件内正文
+    --text-secondary: #9f927d;
+    --text-muted: #8a7b66;
+    --text-disabled: #c4b89e;
+
+    // 羊皮纸背景
+    --bg: #f8f8f0;
+    --bg-content: rgb(247, 243, 223); // 卡片 / 弹窗 / 表格内部
+    --bg-disabled: #f0ece2;
+
+    // 边框
+    --border: #c4b89e;
+    --border-hover: #a89878;
+    --border-strong: #9f927d;
+
+    // 状态色
+    --success: #6fba2c;
+    --success-active: #5a9e1e;
+    --warning: #f5c31c;
+    --warning-active: #dba90e;
+    --error: #e05a5a;
+    --error-active: #c94444;
+
+    // 游戏特色
+    --focus-yellow: #ffcc00;
+    --focus-yellow-d: #e0b800;
+
+    // 3D 阴影（灰褐色）
+    --shadow-btn: #bdaea0;
+    --shadow-input: #d4c9b4;
+
+    // 圆角
+    --r-sm: 12px;
+    --r-base: 18px;
+    --r-lg: 24px;
+    --r-pill: 50px;
+
+    // 动效
+    --ease: cubic-bezier(0.4, 0, 0.2, 1);
+    --d-fast: 0.15s;
+    --d-base: 0.25s;
+    --d-slow: 0.35s;
+}
+
+// 13 色 NookPhone 色板（与 Card/Tag/Title 等组件一致）
+@ai-palette: {
+    default: rgb(247, 243, 223);
+    app-pink: #f8a6b2;
+    purple: #b77dee;
+    app-blue: #889df0;
+    app-yellow: #f7cd67;
+    app-orange: #e59266;
+    app-teal: #82d5bb;
+    app-green: #8ac68a;
+    app-red: #fc736d;
+    lime-green: #d1da49;
+    yellow-green: #ecdf52;
+    brown: #9a835a;
+    warm-peach-pink: #e18c6f;
+};
+
+// 柔和平铺阴影（default 按钮 / 浮层用）
+@ai-soft-shadow: 0 2px 4px 0 rgba(61, 52, 40, 0.06);
+@ai-soft-shadow-hover: 0 3px 10px 0 rgba(61, 52, 40, 0.1);

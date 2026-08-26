@@ -1,0 +1,225 @@
+<script setup>
+// 主聊天页：三栏布局（左菜单栏 | 会话/联系人列表 | 消息区 | 群右侧面板）
+
+import { computed, onMounted, ref, watch } from 'vue';
+import { useRouter } from 'vue-router';
+import { Modal } from 'animal-island-vue';
+import SideMenu from '@/components/chat/SideMenu.vue';
+import ConversationList from '@/components/chat/ConversationList.vue';
+import ContactPanel from '@/components/chat/ContactPanel.vue';
+import FriendRequestPanel from '@/components/chat/FriendRequestPanel.vue';
+import ChatHeader from '@/components/chat/ChatHeader.vue';
+import MessageList from '@/components/chat/MessageList.vue';
+import ChatEditor from '@/components/chat/ChatEditor.vue';
+import GroupPanel from '@/components/chat/GroupPanel.vue';
+import SettingDrawer from '@/components/chat/SettingDrawer.vue';
+import AiEmpty from '@/components/animal/AiEmpty.vue';
+import { useChatStore } from '@/stores/chat.js';
+import { useContactStore } from '@/stores/contact.js';
+import { useUserStore } from '@/stores/user.js';
+
+const router = useRouter();
+const chatStore = useChatStore();
+const contactStore = useContactStore();
+const userStore = useUserStore();
+
+// 左侧菜单当前页签：message / contact / file
+const activeMenu = ref('message');
+const friendOpen = ref(false);
+const groupPanelOpen = ref(false);
+const settingOpen = ref(false);
+const logoutOpen = ref(false);
+const wsEverConnected = ref(false);
+
+onMounted(() => {
+    chatStore.connectWs();
+    Promise.all([
+        chatStore.fetchChats(),
+        contactStore.fetchContacts(),
+        contactStore.fetchFriendRequests(),
+    ]).catch(() => {});
+});
+
+watch(
+    () => chatStore.wsStatus,
+    (value) => {
+        if (value) wsEverConnected.value = true;
+    }
+);
+
+const currentChat = computed(() => chatStore.currentChat);
+const hasMore = computed(() => {
+    const cursor = chatStore.cursors[chatStore.currentChatId];
+    return cursor ? cursor.hasMore : false;
+});
+
+function handleMenu(key) {
+    if (key === 'setting') {
+        settingOpen.value = true;
+        return;
+    }
+    if (key === 'manage') {
+        router.push('/manage');
+        return;
+    }
+    if (key === 'logout') {
+        logoutOpen.value = true;
+        return;
+    }
+    activeMenu.value = key;
+}
+
+function selectConversation(chat) {
+    // 右键「标记已读」走只读分支
+    if (chat && chat._markReadOnly) {
+        chatStore.markRead(chat.chatId);
+        return;
+    }
+    friendOpen.value = false;
+    chatStore.openChat(chat.chatId);
+}
+
+function openFriendRequests() {
+    friendOpen.value = true;
+    contactStore.fetchFriendRequests().catch(() => {});
+}
+
+async function chatWithContact(contact) {
+    activeMenu.value = 'message';
+    friendOpen.value = false;
+    try {
+        await chatStore.openChatWithContact(contact.userId);
+    } catch {
+        // request.js 已统一提示
+    }
+}
+
+async function confirmLogout() {
+    logoutOpen.value = false;
+    await userStore.logout();
+    chatStore.reset();
+    router.push('/login');
+}
+</script>
+
+<template>
+    <div class="im-layout">
+        <!-- 左侧主菜单 -->
+        <SideMenu
+            :active-menu="activeMenu"
+            :unread-total="chatStore.unreadTotal"
+            :pending-count="contactStore.pendingCount"
+            @select="handleMenu"
+        />
+
+        <!-- 第二栏：会话 / 联系人 / 文件 -->
+        <ConversationList
+            v-if="activeMenu === 'message'"
+            :conversations="chatStore.conversations"
+            :current-chat-id="friendOpen ? '__friend_requests__' : chatStore.currentChatId"
+            :pending-count="contactStore.pendingCount"
+            @select="selectConversation"
+            @open-friend-requests="openFriendRequests"
+        />
+        <ContactPanel v-else-if="activeMenu === 'contact'" @chat="chatWithContact" />
+        <div v-else-if="activeMenu === 'file'" class="file-panel">
+            <AiEmpty
+                icon="📁"
+                title="文件中心"
+                description="文件上传与收发功能后端暂未支持，后续补充"
+            />
+        </div>
+
+        <!-- 主区域 -->
+        <div class="chat-main">
+            <div v-if="wsEverConnected && !chatStore.wsStatus" class="chat-main__ws-banner">
+                ⚠️ 实时连接已断开，正在重连…
+            </div>
+
+            <FriendRequestPanel v-if="friendOpen" />
+
+            <template v-else-if="currentChat">
+                <ChatHeader
+                    :chat="currentChat"
+                    :panel-open="groupPanelOpen"
+                    @toggle-panel="groupPanelOpen = !groupPanelOpen"
+                />
+                <MessageList
+                    :messages="chatStore.currentMessages"
+                    :chat="currentChat"
+                    :my-id="userStore.userId"
+                    :has-more="hasMore"
+                    :loading="chatStore.historyLoading"
+                    @load-older="chatStore.loadOlder(currentChat.chatId)"
+                />
+                <ChatEditor
+                    :disabled="!chatStore.wsStatus"
+                    @send="(text) => chatStore.sendText(text)"
+                />
+            </template>
+
+            <div v-else class="chat-main__welcome">
+                <AiEmpty
+                    icon="🏝️"
+                    title="欢迎来到 NovaRTC 小岛"
+                    description="从左侧选择会话开始聊天，或在联系人里找位好友吧"
+                />
+            </div>
+        </div>
+
+        <!-- 群右侧面板 -->
+        <GroupPanel
+            v-if="groupPanelOpen && currentChat && currentChat.chatType === 'group'"
+            :chat="currentChat"
+        />
+
+        <!-- 弹层 -->
+        <SettingDrawer v-model:open="settingOpen" />
+        <Modal
+            v-model:open="logoutOpen"
+            title="退出登录？"
+            :typewriter="false"
+            @close="logoutOpen = false"
+            @ok="confirmLogout"
+        >
+            确定要退出 NovaRTC IM 吗？
+        </Modal>
+    </div>
+</template>
+
+<style lang="less" scoped>
+.chat-main {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-width: 0;
+    height: 100%;
+    background: var(--bg);
+
+    &__ws-banner {
+        padding: 6px 16px;
+        background: #fdf3d7;
+        border-bottom: 2px solid var(--warning);
+        color: var(--warning-active);
+        font-size: 12px;
+        font-weight: 700;
+        text-align: center;
+    }
+
+    &__welcome {
+        flex: 1;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+    }
+}
+
+.file-panel {
+    display: flex;
+    width: 280px;
+    align-items: center;
+    justify-content: center;
+    background: var(--bg-content);
+    border-right: 2px solid var(--border);
+}
+</style>

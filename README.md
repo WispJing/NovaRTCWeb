@@ -1,0 +1,89 @@
+# NovaRTC IM Web（novartc-im-web）
+
+NovaRTC 的 IM Web 前端，动物森友会风格界面：
+
+- 组件库采用 [animal-island-vue](https://github.com/guokaigdg/animal-island-vue)（动物森友会风格，Vue 3）；
+- 组件库缺失的组件（头像、角标、空态、右键菜单、会话列表、消息气泡、输入编辑器等）按其设计规范（skill）自研；
+- 对接 **NovaRTC** 后端（REST `:7000 /api/*` + Netty WebSocket `:9688 /ws`，Protobuf 二进制协议）；
+- 后端已支持的能力真实对接，**后端暂未支持的能力保留入口，点击提示「功能待补」**。
+
+> ⚠️ 许可证提示：animal-island-vue 的 README 声明仅限个人学习/研究/非商业用途，商业使用前请与作者确认授权。
+
+## 技术栈
+
+- Vue 3 + Vite 5 + Vue Router 4（hash 模式）+ Pinia
+- animal-island-vue（UI 组件）+ Less
+- axios（REST）+ protobufjs（WebSocket 二进制帧）
+
+## 目录结构
+
+```
+src/
+├── api/          # REST 接口：auth / contact / chat（JSON，Authorization 裸 JWT）
+├── im/           # IM 协议层
+│   ├── proto/    # ChatMessage.proto（复制自后端）与 pbjs 生成的静态模块
+│   ├── messageCodec.js   # MsgBody 组帧 / 解码 / 规范化
+│   └── wsClient.js       # 连接、首帧 AUTH、心跳、断线重连、事件分发
+├── stores/       # Pinia：user / chat（含 WS 接入）/ contact / setting
+├── components/
+│   ├── animal/   # 自研动森风格基础组件：AiAvatar / AiBadge / AiEmpty / AiContextMenu
+│   └── chat/     # 聊天域组件：侧栏菜单、会话列表、消息列表/气泡、编辑器、表情、
+│                 # 群面板、好友申请、联系人面板、设置抽屉、会话头部
+├── views/        # Login / Register / Home（主聊天）/ Manage（占位）/ NotFound
+├── styles/       # 设计 token（animal-tokens.less）、全局样式、mixin
+└── utils/        # storage / time / notify / pending（功能待补提示）/ emoji / id
+```
+
+## 快速开始
+
+```bash
+yarn install
+
+# 开发（默认代理 /api → http://localhost:7000，WS 连 ws://localhost:9688/ws）
+yarn dev
+# 打开 http://localhost:3000，种子账号：U1001~U1006 / 123456
+
+# 生产构建
+yarn build
+```
+
+环境变量（`.env.development` / `.env.production`）：
+
+| 变量 | 说明 |
+| --- | --- |
+| `VITE_API_PROXY` | 开发代理目标（NovaRTC REST，默认 `http://localhost:7000`） |
+| `VITE_WS_URL` | IM WebSocket 地址（默认 `ws://localhost:9688/ws`） |
+
+后端协议变更后重新生成 protobuf 静态模块：
+
+```bash
+# 先同步 NovaRTC/novartc-server/src/main/proto/ChatMessage.proto 到 src/im/proto/
+yarn proto
+```
+
+## 与 NovaRTC 后端的对接
+
+| 能力 | 接口 | 状态 |
+| --- | --- | --- |
+| 登录 / 注册 / 登出 | `POST /api/login`、`/api/register`、`/api/logout` | ✅ |
+| 会话列表 | `POST /api/chat/list` | ✅ |
+| 历史消息（游标分页） | `POST /api/chat/history` | ✅ |
+| 标记已读 | `POST /api/chat/read` | ✅ |
+| 联系人列表 / 发起单聊 | `POST /api/contact/list`、`/api/contact/start` | ✅ |
+| 好友申请（发送/列表/同意拒绝，含实时推送） | `POST /api/contact/request/*` | ✅ |
+| 实时消息（文本/图片/图文）、在线状态、好友通知 | `ws://:9688/ws` Protobuf：首帧 AUTH → 收发 | ✅ |
+
+### 功能待补清单（前端入口保留，点击提示）
+
+- 消息：撤回、转发、引用、删除、@提醒、语音/视频/文件消息
+- 文件：上传、文件中心
+- 群组：建群、成员管理、群公告、群禁言、转让/解散
+- 会话：置顶、免打扰（服务端同步）
+- 账号：修改资料/密码、忘记密码、扫码/验证码登录
+- 音视频通话（后端无信令）
+- 后台管理（NovaRTC 为独立 /admin 体系，暂未对接）
+
+## 验证情况
+
+- `yarn build` 生产构建通过；
+- 已对接运行中的后端完成协议级联调：登录 → 会话列表 → WS 认证 → 单聊消息实时收发（U1001↔U1002）→ 历史消息 → 已读回执，全部通过。

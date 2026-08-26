@@ -17,11 +17,19 @@ import AiEmpty from '@/components/animal/AiEmpty.vue';
 import { useChatStore } from '@/stores/chat.js';
 import { useContactStore } from '@/stores/contact.js';
 import { useUserStore } from '@/stores/user.js';
+import { useSettingStore } from '@/stores/setting.js';
 
 const router = useRouter();
 const chatStore = useChatStore();
 const contactStore = useContactStore();
 const userStore = useUserStore();
+const settingStore = useSettingStore();
+
+const fullscreen = computed(() => settingStore.fullscreen !== false);
+
+function toggleFullscreen() {
+    settingStore.update({ fullscreen: !fullscreen.value });
+}
 
 // 左侧菜单当前页签：message / contact / file
 const activeMenu = ref('message');
@@ -66,6 +74,10 @@ function handleMenu(key) {
         logoutOpen.value = true;
         return;
     }
+    if (key === 'toggleFullscreen') {
+        toggleFullscreen();
+        return;
+    }
     activeMenu.value = key;
 }
 
@@ -103,12 +115,14 @@ async function confirmLogout() {
 </script>
 
 <template>
+    <div class="im-page" :class="{ 'im-page--window': !fullscreen }">
     <div class="im-layout">
         <!-- 左侧主菜单 -->
         <SideMenu
             :active-menu="activeMenu"
             :unread-total="chatStore.unreadTotal"
             :pending-count="contactStore.pendingCount"
+            :fullscreen="fullscreen"
             @select="handleMenu"
         />
 
@@ -116,12 +130,15 @@ async function confirmLogout() {
         <ConversationList
             v-if="activeMenu === 'message'"
             :conversations="chatStore.conversations"
-            :current-chat-id="friendOpen ? '__friend_requests__' : chatStore.currentChatId"
-            :pending-count="contactStore.pendingCount"
+            :current-chat-id="chatStore.currentChatId"
             @select="selectConversation"
+        />
+        <ContactPanel
+            v-else-if="activeMenu === 'contact'"
+            :pending-count="contactStore.pendingCount"
+            @chat="chatWithContact"
             @open-friend-requests="openFriendRequests"
         />
-        <ContactPanel v-else-if="activeMenu === 'contact'" @chat="chatWithContact" />
         <div v-else-if="activeMenu === 'file'" class="file-panel">
             <AiEmpty
                 icon="📁"
@@ -185,9 +202,36 @@ async function confirmLogout() {
             确定要退出 NovaRTC IM 吗？
         </Modal>
     </div>
+    </div>
 </template>
 
 <style lang="less" scoped>
+// 页面容器：全屏占满；窗口化时退为带留白的背景，聊天区收缩成圆角窗口
+.im-page {
+    height: 100%;
+    background: var(--bg);
+    transition: background var(--d-base) var(--ease);
+
+    &--window {
+        // 动森标志性波点背景
+        background-color: #a8ded2;
+        background-image: radial-gradient(rgba(255, 255, 255, 0.35) 6px, transparent 6px);
+        background-size: 42px 42px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 32px;
+
+        .im-layout {
+            height: min(760px, 100%);
+            width: min(1200px, 100%);
+            border-radius: var(--r-lg);
+            border: 3px solid var(--border-strong);
+            overflow: hidden;
+        }
+    }
+}
+
 .chat-main {
     display: flex;
     flex: 1;

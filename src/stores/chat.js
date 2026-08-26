@@ -95,8 +95,31 @@ export const useChatStore = defineStore('chat', {
             this.currentChatId = chatId;
             if (!this.messagesByChat[chatId]) {
                 await this.loadHistory(chatId);
+            } else {
+                // 已加载过的会话：拉取一次历史以刷新已读回执（后端为拉取式）
+                this.refreshReadStatus(chatId);
             }
             this.markRead(chatId);
+        },
+
+        // 重新拉取最新一页历史，按 messageId 更新已读状态（不触发整列表重建）
+        async refreshReadStatus(chatId) {
+            try {
+                const page = await chatApi.getHistory(chatId, null, HISTORY_LIMIT);
+                const list = this.messagesByChat[chatId];
+                if (!list) return;
+                const readMap = new Map(
+                    (page.records || []).map((record) => [record.messageId, record.read])
+                );
+                list.forEach((message) => {
+                    if (readMap.has(message.messageId)) {
+                        const value = readMap.get(message.messageId);
+                        message.read = value === null || value === undefined ? null : !!value;
+                    }
+                });
+            } catch {
+                // 刷新失败不影响当前展示
+            }
         },
 
         // 从联系人发起单聊
@@ -190,6 +213,8 @@ export const useChatStore = defineStore('chat', {
                 },
                 timestamp: Date.now(),
                 status: 'sending',
+                // 已读回执为拉取式：发出时对方必然未读，重新打开会话拉历史后更新
+                read: chat.chatType === 'single' ? false : null,
             };
             this.pushMessage(chat.chatId, message);
             this.touchConversation(chat.chatId, summaryOf(message), message.timestamp);

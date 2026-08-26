@@ -43,14 +43,18 @@ function onScroll() {
     stickBottom.value = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
 }
 
-// 新消息到达：若用户停留在底部则自动滚动
+// 新消息到达：自己发送的消息始终滚动到底；收到的消息仅在用户停留底部时跟随
 watch(
     () => props.messages.length,
-    () => {
-        if (stickBottom.value) {
+    (len) => {
+        if (!len) return;
+        const last = props.messages[len - 1];
+        const mine = !!(last && last.sender && last.sender.userId === props.myId);
+        if (mine || stickBottom.value) {
             scrollToBottom();
         }
-    }
+    },
+    { flush: 'post' }
 );
 
 // 切换会话：直接到底部

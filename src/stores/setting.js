@@ -14,6 +14,7 @@ export const useSettingStore = defineStore('setting', {
                 sound: this.sound,
                 browserNotify: this.browserNotify,
                 theme: this.theme,
+                fullscreen: this.fullscreen,
             });
         },
     },

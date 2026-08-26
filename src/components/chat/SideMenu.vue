@@ -10,6 +10,7 @@ defineProps({
     activeMenu: { type: String, default: 'message' },
     unreadTotal: { type: Number, default: 0 },
     pendingCount: { type: Number, default: 0 },
+    fullscreen: { type: Boolean, default: true },
 });
 
 const emit = defineEmits(['select']);
@@ -63,6 +64,11 @@ function select(key) {
         </div>
 
         <div class="side-menu__bottom">
+            <Tooltip :title="fullscreen ? '窗口化' : '最大化'" placement="right">
+                <button class="side-menu__item" @click="select('toggleFullscreen')">
+                    <span class="side-menu__icon">{{ fullscreen ? '🗔' : '🗖' }}</span>
+                </button>
+            </Tooltip>
             <Tooltip title="设置" placement="right">
                 <button
                     class="side-menu__item"

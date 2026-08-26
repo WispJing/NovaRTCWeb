@@ -24,6 +24,8 @@ const statusText = computed(() => {
     if (!isMine.value) return '';
     if (props.message.status === 'sending') return '发送中…';
     if (props.message.status === 'failed') return '发送失败';
+    // 群聊后端恒返回 read=FALSE，无已读回执语义，不展示
+    if (props.message.isGroup) return '';
     if (props.message.read === true) return '已读';
     if (props.message.read === false) return '未读';
     return '';

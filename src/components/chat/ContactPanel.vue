@@ -1,13 +1,18 @@
 <script setup>
-// 联系人面板：好友列表 + 添加好友
+// 联系人面板：好友列表 + 新的朋友（好友申请）+ 添加好友
 
 import { computed, ref } from 'vue';
-import { Button, Input, Modal } from 'animal-island-vue';
+import { Input, Modal } from 'animal-island-vue';
 import AiAvatar from '@/components/animal/AiAvatar.vue';
+import AiBadge from '@/components/animal/AiBadge.vue';
 import AiEmpty from '@/components/animal/AiEmpty.vue';
 import { useContactStore } from '@/stores/contact.js';
 
-const emit = defineEmits(['chat']);
+defineProps({
+    pendingCount: { type: Number, default: 0 },
+});
+
+const emit = defineEmits(['chat', 'openFriendRequests']);
 
 const contactStore = useContactStore();
 
@@ -53,7 +58,16 @@ async function submitAdd() {
             <Input v-model="keyword" placeholder="搜索联系人" allow-clear size="small">
                 <template #prefix>🔍</template>
             </Input>
-            <Button type="dashed" size="small" @click="openAdd">＋ 添加好友</Button>
+        </div>
+
+        <div class="contact-panel__actions">
+            <button class="action-entry" @click="emit('openFriendRequests')">
+                <span class="action-entry__label">🤝 新的朋友</span>
+                <AiBadge :count="pendingCount" />
+            </button>
+            <button class="action-entry" @click="openAdd">
+                <span class="action-entry__label">＋ 添加好友</span>
+            </button>
         </div>
 
         <div class="contact-panel__scroll">
@@ -61,7 +75,7 @@ async function submitAdd() {
                 v-if="!filtered.length"
                 icon="🦉"
                 title="暂无联系人"
-                description="点击右上角「添加好友」，通过用户编号发送好友申请"
+                description="点击上方「添加好友」，通过用户编号发送好友申请"
             />
             <div
                 v-for="contact in filtered"
@@ -110,20 +124,46 @@ async function submitAdd() {
     border-right: 2px solid var(--border);
 
     &__header {
+        padding: 14px 14px 8px;
+    }
+
+    &__actions {
         display: flex;
         gap: 8px;
-        align-items: center;
-        padding: 14px;
-
-        > :first-child {
-            flex: 1;
-        }
+        padding: 0 14px 10px;
     }
 
     &__scroll {
         flex: 1;
         overflow-y: auto;
         padding: 0 10px 14px;
+    }
+}
+
+// 「新的朋友 / 添加好友」并排入口按钮
+.action-entry {
+    flex: 1;
+    display: flex;
+    gap: 6px;
+    align-items: center;
+    justify-content: center;
+    padding: 9px 8px;
+    border-radius: var(--r-sm);
+    border: 2px dashed var(--border);
+    background: transparent;
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--text);
+    cursor: pointer;
+    transition: all var(--d-fast) var(--ease);
+
+    &:hover {
+        background: #efe9d2;
+        border-color: var(--border-hover);
+    }
+
+    &__label {
+        .ellipsis();
     }
 }
 

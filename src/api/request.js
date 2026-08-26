@@ -8,7 +8,8 @@ import { Notification } from 'animal-island-vue';
 import { getToken, clearAuth } from '@/utils/storage';
 
 const request = axios.create({
-    baseURL: '/api',
+    // Web 部署走同域 /api；Tauri 桌面端通过 VITE_API_BASE 注入绝对地址
+    baseURL: import.meta.env.VITE_API_BASE || '/api',
     timeout: 30000,
     headers: {
         'Content-Type': 'application/json',

@@ -18,6 +18,10 @@ import { useChatStore } from '@/stores/chat.js';
 import { useContactStore } from '@/stores/contact.js';
 import { useUserStore } from '@/stores/user.js';
 import { useSettingStore } from '@/stores/setting.js';
+import { getCurrentWindow } from '@tauri-apps/api/window';
+
+// Tauri 桌面端检测：桌面端窗口操作走 OS 窗口 API，Web 端保持 CSS 全屏切换
+const isTauri = typeof window !== 'undefined' && !!window.__TAURI_INTERNALS__;
 
 const router = useRouter();
 const chatStore = useChatStore();
@@ -27,7 +31,11 @@ const settingStore = useSettingStore();
 
 const fullscreen = computed(() => settingStore.fullscreen !== false);
 
-function toggleFullscreen() {
+async function toggleFullscreen() {
+    if (isTauri) {
+        await getCurrentWindow().toggleMaximize();
+        return;
+    }
     settingStore.update({ fullscreen: !fullscreen.value });
 }
 
@@ -46,6 +54,15 @@ onMounted(() => {
         contactStore.fetchContacts(),
         contactStore.fetchFriendRequests(),
     ]).catch(() => {});
+    // 桌面端：「全屏/窗口化」状态与 OS 窗口最大化状态双向同步
+    if (isTauri) {
+        const win = getCurrentWindow();
+        const syncMaximized = async () => {
+            settingStore.update({ fullscreen: await win.isMaximized() });
+        };
+        syncMaximized();
+        win.onResized(syncMaximized);
+    }
 });
 
 watch(

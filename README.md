@@ -53,6 +53,31 @@ yarn build
 | --- | --- |
 | `VITE_API_PROXY` | 开发代理目标（NovaRTC REST，默认 `http://localhost:7000`） |
 | `VITE_WS_URL` | IM WebSocket 地址（默认 `ws://localhost:9688/ws`） |
+| `VITE_API_BASE` | REST 绝对地址，仅桌面端 `.env.tauri` 使用（Web 部署走同域 `/api`） |
+
+## Tauri 桌面打包
+
+`src-tauri/` 已接入 Tauri 2：无边框窗口 + 自定义标题栏（拖拽、最小化/最大化/关闭），桌面端构建模式 `tauri` 通过 `.env.tauri` 直连后端绝对地址。
+
+Windows 打包步骤（国内镜像）：
+
+```bash
+# 1. 安装 Rust：https://rsproxy.cn 下载 rustup-init.exe，安装前设置环境变量
+#    RUSTUP_DIST_SERVER=https://rsproxy.cn
+#    RUSTUP_UPDATE_ROOT=https://rsproxy.cn/rustup
+# 2. crates 镜像：~/.cargo/config.toml 写入
+#    [source.crates-io]
+#    replace-with = 'rsproxy-sparse'
+#    [source.rsproxy-sparse]
+#    registry = "sparse+https://rsproxy.cn/index/"
+# 3. 前端依赖（npmmirror）
+yarn install --registry=https://registry.npmmirror.com
+# 4. 打包 NSIS 安装包（产物在 src-tauri/target/release/bundle/nsis/）
+yarn tauri build
+# 开发联调用：yarn tauri dev
+```
+
+前置条件：Visual Studio「使用 C++ 的桌面开发」工作负载（MSVC 构建工具）；WebView2 运行时（Win10/11 一般自带，安装包也会引导安装）。
 
 后端协议变更后重新生成 protobuf 静态模块：
 
@@ -85,5 +110,5 @@ yarn proto
 
 ## 验证情况
 
-- `yarn build` 生产构建通过；
+- `yarn build` / `yarn build:tauri` 两种模式构建通过（exe 打包需在 Windows 原生环境执行）；
 - 已对接运行中的后端完成协议级联调：登录 → 会话列表 → WS 认证 → 单聊消息实时收发（U1001↔U1002）→ 历史消息 → 已读回执，全部通过。

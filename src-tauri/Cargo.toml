@@ -1,0 +1,26 @@
+[package]
+name = "novartc-im"
+version = "0.1.0"
+description = "NovaRTC IM 桌面客户端（Tauri + Vue3）"
+authors = ["xiaotang"]
+edition = "2021"
+
+# Windows 平台发布时隐藏控制台窗口
+[lib]
+name = "novartc_im_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.release]
+panic = "abort"
+codegen-units = 1
+lto = true
+opt-level = "s"
+strip = true

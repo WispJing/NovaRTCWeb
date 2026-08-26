@@ -52,6 +52,7 @@ const DEFAULT_SETTING = {
     sound: true, // 新消息声音提醒
     browserNotify: false, // 浏览器桌面通知
     theme: 'default',
+    fullscreen: false, // 主聊天页默认窗口化（true 为全屏）
 };
 
 export function getSetting() {

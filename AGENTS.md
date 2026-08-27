@@ -1,0 +1,135 @@
+# AGENTS.md — NovaRTCWeb（novartc-im-web）
+
+本文件面向 AI 编码代理，描述本项目的真实架构、命令与约定。阅读者无需任何项目背景。
+
+## 项目概述
+
+本项目是 **NovaRTC IM 的 Web/桌面前端**：动物森友会（动森）风格的即时聊天应用。
+
+- UI 基于组件库 [animal-island-vue](https://github.com/guokaikdg/animal-island-vue)（Vue 3，动森风格）。**组件使用约束：animal-island-vue 已有的组件直接使用，不要重复造轮子；组件库缺失的组件（头像、角标、空态、右键菜单等）必须使用 animal-island-vue Skill 开发**，按其设计规范在本仓库自研（`Ai*` 前缀，放 `components/animal/`）。
+- 对接外部仓库 **NovaRTC 后端**（不在本仓库内）：REST `:7000 /api/*`（JSON）+ Netty WebSocket `:9688 /ws`（Protobuf 二进制帧）。
+- 后端已支持的能力真实对接；**后端暂未支持的能力保留 UI 入口，点击统一提示「功能待补」**（见 `src/utils/pending.js`），不要删除这些入口。
+- 同时支持 Web 部署与 Tauri 2 桌面打包（无边框窗口 + 自定义标题栏）。
+
+技术栈：Vue 3 + Vite 5 + Vue Router 4（hash 模式）+ Pinia 2 + Less + axios + protobufjs；桌面端 `@tauri-apps/api` + Rust（`src-tauri/`）。纯 JavaScript，**无 TypeScript**。
+
+## 构建与运行命令
+
+包管理器为 **yarn**（仓库有 `yarn.lock`，勿用 npm/pnpm 混装）；Node 22 验证可用。
+
+```bash
+yarn install          # 安装依赖
+yarn dev              # 开发：http://localhost:3000，/api 代理 → VITE_API_PROXY（默认 http://localhost:7000）
+yarn build            # Web 生产构建 → dist/
+yarn build:tauri      # 桌面端构建（--mode tauri，读 .env.tauri）
+yarn preview          # 预览构建产物
+yarn tauri dev        # Tauri 开发联调（需 Rust 工具链）
+yarn tauri build      # 打包 NSIS 安装包（Windows 产物在 src-tauri/target/release/bundle/nsis/）
+yarn proto            # pbjs 重新生成 src/im/proto/ChatMessage.js（后端协议变更后执行）
+```
+
+**无自动化测试、无 ESLint/Prettier 配置**。验证手段为 `yarn build`（两种模式都要过）+ 对接运行中的后端手工联调（种子账号 `U1001~U1006 / 123456`）。
+
+环境变量（已入库，均只含 localhost 默认值，无敏感信息）：
+
+| 变量 | 文件 | 说明 |
+| --- | --- | --- |
+| `VITE_API_PROXY` | `.env.development` / `.env.production` | 开发 dev-server 代理目标；生产留空表示同域 `/api` |
+| `VITE_WS_URL` | 三个 env 均有 | IM WebSocket 地址（默认 `ws://localhost:9688/ws`） |
+| `VITE_API_BASE` | 仅 `.env.tauri` | 桌面端无代理，REST 绝对地址（`http://localhost:7000/api`） |
+
+## 目录结构
+
+```
+src/
+├── api/            # REST 层：每个后端 Controller 一个文件（auth/chat/contact），request.js 为 axios 统一封装
+├── im/             # IM 协议层
+│   ├── proto/      # ChatMessage.proto（从后端仓库复制）+ pbjs 生成的 ChatMessage.js（勿手改）
+│   ├── messageCodec.js   # MsgBody 组帧 / 解码 / 规范化（收发共用前端消息模型）
+│   └── wsClient.js       # ImWebSocket：首帧 AUTH、心跳、断线重连、事件分发
+├── stores/         # Pinia：user / chat（核心，含 WS 生命周期）/ contact / setting
+├── components/
+│   ├── animal/     # 自研动森风格基础组件：AiAvatar / AiBadge / AiEmpty / AiContextMenu
+│   ├── chat/       # 聊天域组件：ConversationList / MessageList / MessageBubble / ChatEditor /
+│   │               #   EmojiPicker / ChatHeader / SideMenu / ContactPanel / FriendRequestPanel /
+│   │               #   GroupPanel / SettingDrawer
+│   └── common/     # WindowTitleBar（Tauri 自定义标题栏：拖拽 + 最小化/最大化/关闭）
+├── views/          # Login / Register / Home（三栏主聊天）/ Manage（占位）/ NotFound
+├── router/         # hash 模式 + beforeEach 登录守卫
+├── styles/         # animal-tokens.less（设计 token）/ main.less / mixins.less
+└── utils/          # storage(localStorage) / time / notify / pending / emoji / id(uuid)
+src-tauri/          # Tauri 2 桌面壳：Rust 侧极简（无自定义命令），配置见 tauri.conf.json
+scripts/            # setup-windows-tauri-env.ps1（Windows Rust 环境一键安装）
+docs/               # 移动端 app 页面开发计划（状态：待开发，目标目录 src/views/app/ 尚未创建）
+```
+
+## 运行时架构要点
+
+### REST（`src/api/`）
+
+- 全部接口为 `POST` JSON（后端 `@RequestBody`），统一响应 `{code, msg, data}`：`code === 0` 时 `request.js` 直接返回 `data`；其余弹 `Notification.error` 并 reject（error 上带 `code`）。
+- **`Authorization` 头携带裸 JWT（无 `Bearer` 前缀）**——这是后端约定，不要"修正"。
+- 401 / `code===401`：清凭据 + `window.location.hash = '#/login'`（刻意不 import router，避免与 api 层循环依赖）。
+- token / 用户信息存 localStorage（key：`authToken` / `UserInfo` / `ImSetting` / `LoginAccount`，见 `utils/storage.js`）。
+
+### WebSocket（`src/im/`）
+
+- 二进制 Protobuf 帧（`MsgBody`），协议来源 `proto/ChatMessage.proto`（与后端 `novartc-server/src/main/proto/` 同步）。
+- 连接流程：连接 → **首帧必须 `AUTH{user_id, token}`**（否则后端直接断开）→ 收到 `AUTH{success=true}` 后 `ready`；认证超时 10s。
+- 心跳：响应服务端 `PING` 回 `PONG`（携带原 pingId）；客户端另每 25s 主动 `PING`。
+- 重连：非主动断开最多 10 次，退避 `2s*n` 上限 20s；**认证失败不重连**（token 失效/被挤下线，由上层强制登出）。
+- `MessageType` 枚举：TEXT=0 IMAGE=1 VIDEO=2 AUDIO=3 FILE=4 TEXT_AND_IMAGE=5 SYSTEM=6 PING=7 PONG=8 AUTH=9 PRESENCE=10 FRIEND_REQUEST=11。
+- 单聊组帧：`single_chat_info{chat_id, user1_id=自己, user2_id=对方}`（后端按 user2 做好友校验）；`chat_id` 必填，来自 `/api/chat/list` 或 `/api/contact/start`。
+- `normalizeIncoming` / `normalizeHistory` 把 WS 消息与 `/api/chat/history` 记录规范化为同一前端消息模型（`{messageId, type, chatId, text, imageUrl, sender, timestamp, read, status...}`）。
+
+### 状态（`src/stores/`，Pinia options 风格）
+
+- `chat.js` 是核心：会话列表、`messagesByChat`、游标分页（`chatSeq`，每页 20）、发送/接收、在线状态（PRESENCE）、好友申请推送、已读逻辑。
+- **`wsClient` 实例放在模块级变量，不进响应式 state**（避免 Proxy 包装 WebSocket）。
+- 已读策略（对齐 QQ/微信，勿随意改动）：打开/切换会话 = 全部已读；其余场景需「窗口可见 + 消息列表滚动到底」才算已读（由 `MessageList` 判定）；已读回执是**拉取式**——发送方通过重拉 history 的 `read` 字段刷新（切回会话、回到前台且无未读、5 秒轮询补偿三种触发点；有未读时跳过，因为后端 history 会顺带标已读）。
+- `user.js`：登录时 `clientType: 'WEB'`；`forceLogout()` 由 WS 认证失败触发。
+
+### 路由
+
+- `createWebHashHistory`（hash 模式，Tauri file:// 与静态部署均兼容）。
+- `beforeEach`：无 token 且非 `meta.public` 页 → `/login`；有 token 访问登录/注册页 → `/`；并按 `meta.title` 设置 `document.title`（格式 `标题 - NovaRTC IM`）。
+
+## Tauri 桌面端
+
+- 无边框窗口（`decorations: false`）+ 前端自绘标题栏 `components/common/WindowTitleBar.vue`；窗口操作权限白名单在 `src-tauri/capabilities/default.json`（仅 minimize/maximize/close/start-dragging/set-title 等）。
+- 桌面端走 `.env.tauri` 的绝对后端地址（无 dev 代理）；`tauri.conf.json` 的 **CSP 白名单目前只放行 `localhost/127.0.0.1` 的 7000/9688/3000 端口**——改后端地址必须同步改 CSP。
+- Rust 侧（`src-tauri/src/lib.rs`）只有默认 builder，无自定义 command；新增桌面能力优先评估是否能纯前端完成。
+- 打包目标仅 NSIS（Windows）；release profile 按体积优化（`opt-level="s"` + lto + strip）。
+- exe 打包必须在 Windows 原生环境（MSVC C++ 构建工具 + WebView2）；当前开发机为 Linux（WSL 挂载 `/mnt/d`），**未安装 Rust 工具链**。Windows 环境一键脚本：`powershell -ExecutionPolicy Bypass -File scripts\setup-windows-tauri-env.ps1`（可加 `-Build`）。
+
+## 代码风格约定（沿用现状）
+
+- **语言与格式**：纯 JavaScript ESM；4 空格缩进、单引号、带分号、多行尾逗号；无格式化工具配置，保持一致即可。
+- **导入**：路径别名 `@` → `src`（vite.config.js 配置）；import 路径带 `.js` 后缀（如 `@/utils/storage.js`）。
+- **组件**：SFC 用 `<script setup>`（Composition API）；自研基础组件放 `components/animal/` 并以 `Ai` 前缀命名；`<style lang="less" scoped>`，类名 BEM 风格（`.ai-avatar__img`、`--online` 修饰）。
+- **Store**：Pinia 用 options 写法（`state/getters/actions`），与现有四个 store 保持一致。
+- **样式**：颜色/圆角/阴影只用 `styles/animal-tokens.less` 中的 CSS 变量（`var(--primary)`、`var(--text)`、`var(--bg-content)` 等），不硬编码主题色；`mixins.less` 已由 vite 全局注入，可直接用 `.ellipsis()`。
+- **注释**：中文。每个文件顶部一段注释说明职责与关键协议约定（后端字段、枚举值），行内注释解释「为什么」。这是本项目既有惯例，新文件请照做。
+- **提示框**：用户可见提示统一用 animal-island-vue 的 `Notification`（`position: 'topRight'`）。
+- **API 层**：一个文件对应一个后端 Controller 域，每个导出函数上方注释请求/响应结构；新增接口先确认后端是否已支持，未支持则走 `pendingFeature()`。
+- **Protobuf**：协议变更时先从后端仓库同步 `ChatMessage.proto` 到 `src/im/proto/`，再 `yarn proto`；`proto/ChatMessage.js` 是生成产物，**禁止手改**。
+- **提交信息**：单行中文，习惯以 `NovaRTCWeb-` 开头（见 git log），如 `NovaRTCWeb-已读判定收紧为可见且滚动到底`。
+
+## 测试与验证
+
+- 无单测框架。改动后的最低验证：`yarn build`（必要时加 `yarn build:tauri`）通过。
+- 联调依赖运行中的 NovaRTC 后端（REST `:7000`、WS `:9688`），种子账号 `U1001~U1006 / 123456`；关键回归路径：登录 → 会话列表 → WS 认证 → 单聊实时收发 → 历史消息 → 已读回执。
+- 后端不在时勿伪造数据「假装通过」，如实说明未能联调。
+
+## 安全注意事项
+
+- JWT 存 localStorage（`authToken`），注意 XSS；日志与提示中不得输出 token。
+- Tauri CSP 与 capabilities 是最小权限白名单，放宽需有明确理由。
+- `.env*` 已入库且只含 localhost 默认值；改生产地址时不要把真实凭据写入仓库。
+- **许可证**：animal-island-vue 声明仅限个人学习/研究/非商业用途，商业使用前需与作者确认（README 已有提示）。
+
+## 遗留与规划（避免误判为 bug）
+
+- `views/Manage.vue` 为占位页（后台管理是后端独立 /admin 体系，未对接）。
+- 功能待补（入口保留、点击提示）：消息撤回/转发/引用/删除/@、语音视频文件消息、文件上传、群组管理（建群/成员/公告/禁言）、会话置顶与免打扰服务端同步、修改资料密码、音视频通话、后台管理。
+- 移动端 IM 界面：`docs/移动端app页面开发计划.md`（状态：待开发），规划目录 `src/views/app/` 尚未创建；实施时复用现有 store / api / `Ai*` 组件，遵循该文档决策。

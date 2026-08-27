@@ -2,6 +2,19 @@
 // - 会话列表：/api/chat/list
 // - 历史消息：/api/chat/history（chatSeq 游标分页）
 // - 实时收发：wsClient（Protobuf），发送组帧规则见 im/messageCodec.js
+//
+// 已读判定策略（对齐 QQ/微信，核心是「新消息真正被看到才算已读」）：
+// 1. 打开/切换到某会话 = 已读该会话全部消息；
+// 2. 其余场景标记已读需同时满足：窗口可见（未最小化、页面未隐藏，被其他窗口
+//    遮挡但会话仍打开视为可见）且消息列表视图停留在底部；视图不在底部时
+//    累计未读，直到用户滚动到底部才标记已读（由 MessageList 判定）；
+// 3. 窗口最小化/页面隐藏期间收到的消息不算已读，未读数累计，回到前台后按第 2 条判定。
+// 4. 群聊后端恒返回 read=false，无已读回执语义，不参与回执刷新。
+//
+// 已读回执为拉取式：后端标记已读时不推送，发送方通过 /api/chat/history 返回的
+// read 字段（自己的单聊消息 = 对方是否已读）刷新，触发点：切回会话、
+// 回到前台且无未读、5 秒轮询补偿（有未读时跳过，因后端 history 会顺带标已读，
+// 未真正看到不能算已读）。
 
 import { defineStore } from 'pinia';
 import { Notification } from 'animal-island-vue';
@@ -17,6 +30,9 @@ import { useSettingStore } from './setting.js';
 
 // ws 实例不进响应式 state，避免 Proxy 包装 WebSocket 对象
 let wsClient = null;
+
+// 已读回执轮询定时器（连接时启动，断开时清理）
+let readPollTimer = null;
 
 const HISTORY_LIMIT = 20;
 
@@ -192,6 +208,36 @@ export const useChatStore = defineStore('chat', {
             chatApi.markRead(chatId).catch(() => {});
         },
 
+        // 当前会话是否存在我发出且未确认已读的单聊消息（回执轮询条件）
+        hasPendingReadReceipts(chatId) {
+            const list = this.messagesByChat[chatId] || [];
+            return list.some((message) => message.status === 'sent' && message.read === false);
+        },
+
+        // 页面回到前台：仅刷新未确认的已读回执（标记已读由 MessageList 按可见+到底判定）
+        onVisibilityChange() {
+            if (document.visibilityState !== 'visible') return;
+            const chat = this.currentChat;
+            if (!chat || chat.chatType !== 'single') return;
+            // 存在未读时不拉历史：后端 history 会顺带标已读，未真正看到不能算已读
+            if (chat.unreadCount > 0) return;
+            if (this.hasPendingReadReceipts(chat.chatId)) {
+                this.refreshReadStatus(chat.chatId);
+            }
+        },
+
+        // 已读回执轮询补偿：发送方停留页面时定期拉取对方已读状态（拉取式回执）
+        pollReadReceipts() {
+            if (document.visibilityState !== 'visible') return;
+            const chat = this.currentChat;
+            if (!chat || chat.chatType !== 'single') return;
+            // 存在未读时不拉历史：后端 history 会顺带标已读，未真正看到不能算已读
+            if (chat.unreadCount > 0) return;
+            if (this.hasPendingReadReceipts(chat.chatId)) {
+                this.refreshReadStatus(chat.chatId);
+            }
+        },
+
         // ---- 发送 ----
 
         async sendText(text) {
@@ -273,10 +319,10 @@ export const useChatStore = defineStore('chat', {
             this.pushMessage(chatId, { ...message, status: 'sent' });
             this.touchConversation(chatId, summaryOf(message), message.timestamp);
 
-            if (chatId === this.currentChatId) {
-                this.markRead(chatId);
-            } else {
-                chat.unreadCount = (chat.unreadCount || 0) + 1;
+            // 新消息先累计未读；当前会话由 MessageList 在「可见且滚动到底」时
+            // 标记已读，视图不在底部或窗口隐藏时保持未读（对齐 QQ/微信）
+            chat.unreadCount = (chat.unreadCount || 0) + 1;
+            if (chatId !== this.currentChatId) {
                 const setting = useSettingStore();
                 if (setting.sound) {
                     playNotifySound();
@@ -406,9 +452,21 @@ export const useChatStore = defineStore('chat', {
                 });
 
             wsClient.connect();
+
+            // 前台可见性监听：回到前台补已读（先移除再绑定，避免重连重复绑定）
+            document.removeEventListener('visibilitychange', this.onVisibilityChange);
+            document.addEventListener('visibilitychange', this.onVisibilityChange);
+
+            // 已读回执轮询补偿：5 秒一次，仅在可见 + 单聊 + 存在未回执消息时真正请求
+            readPollTimer = setInterval(this.pollReadReceipts, 5000);
         },
 
         disconnectWs() {
+            if (readPollTimer) {
+                clearInterval(readPollTimer);
+                readPollTimer = null;
+            }
+            document.removeEventListener('visibilitychange', this.onVisibilityChange);
             if (wsClient) {
                 wsClient.close();
                 wsClient = null;

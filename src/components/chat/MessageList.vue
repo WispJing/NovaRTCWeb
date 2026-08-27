@@ -1,10 +1,13 @@
 <script setup>
-// 消息列表：时间分组、自动滚动到底、上拉加载更早消息
+// 消息列表：时间分组、自动滚动到底、上拉加载更早消息、可见且到底时标记已读
 
-import { nextTick, ref, watch } from 'vue';
+import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import MessageBubble from './MessageBubble.vue';
 import AiEmpty from '@/components/animal/AiEmpty.vue';
 import { formatMessageTime } from '@/utils/time.js';
+import { useChatStore } from '@/stores/chat.js';
+
+const chatStore = useChatStore();
 
 const props = defineProps({
     messages: { type: Array, default: () => [] },
@@ -36,11 +39,22 @@ function scrollToBottom() {
     });
 }
 
+// 已读判定（对齐 QQ/微信）：新消息真正被看到才算已读，即窗口可见且视图停留在底部
+function tryMarkRead() {
+    const chat = props.chat;
+    if (!chat || !chat.unreadCount) return;
+    if (document.visibilityState !== 'visible') return;
+    if (!stickBottom.value) return;
+    chatStore.markRead(chat.chatId);
+}
+
 function onScroll() {
     const el = scrollRef.value;
     if (!el) return;
     // 距离底部 80px 内视为跟随
     stickBottom.value = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+    // 滚动到底部 = 新消息被看到，补标已读
+    tryMarkRead();
 }
 
 // 新消息到达：自己发送的消息始终滚动到底；收到的消息仅在用户停留底部时跟随
@@ -51,11 +65,29 @@ watch(
         const last = props.messages[len - 1];
         const mine = !!(last && last.sender && last.sender.userId === props.myId);
         if (mine || stickBottom.value) {
+            // 滚动到底后视图即处于底部，同步跟随状态供已读判定使用
+            stickBottom.value = true;
             scrollToBottom();
+            tryMarkRead();
         }
     },
     { flush: 'post' }
 );
+
+// 回到前台：视图已在底部（新消息可见）才补标已读，否则等用户滚动到底部
+function onVisibilityChange() {
+    if (document.visibilityState === 'visible') {
+        tryMarkRead();
+    }
+}
+
+onMounted(() => {
+    document.addEventListener('visibilitychange', onVisibilityChange);
+});
+
+onBeforeUnmount(() => {
+    document.removeEventListener('visibilitychange', onVisibilityChange);
+});
 
 // 切换会话：直接到底部
 watch(

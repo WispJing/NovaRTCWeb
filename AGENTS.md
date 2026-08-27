@@ -100,6 +100,7 @@ docs/               # 移动端 app 页面开发计划（状态：待开发，�
 - 桌面端走 `.env.tauri` 的绝对后端地址（无 dev 代理）；`tauri.conf.json` 的 **CSP 白名单目前只放行 `localhost/127.0.0.1` 的 7000/9688/3000 端口**——改后端地址必须同步改 CSP。
 - Rust 侧（`src-tauri/src/lib.rs`）只有默认 builder，无自定义 command；新增桌面能力优先评估是否能纯前端完成。
 - 打包目标仅 NSIS（Windows）；release profile 按体积优化（`opt-level="s"` + lto + strip）。
+- 包标识按平台区分：Windows exe 的 ID 为 `io.github.xiaotang.novartc.web`（`tauri.conf.json`）；Android APP 包名 `io.github.xiaotang.novartc.app` 由 `tauri.android.conf.json` 覆盖（Tauri 2 平台级配置，仅 Android 目标构建/`tauri android init` 时合并，不影响桌面）。
 - exe 打包必须在 Windows 原生环境（MSVC C++ 构建工具 + WebView2）；当前开发机为 Linux（WSL 挂载 `/mnt/d`），**未安装 Rust 工具链**。Windows 环境一键脚本：`powershell -ExecutionPolicy Bypass -File scripts\setup-windows-tauri-env.ps1`（可加 `-Build`）。
 
 ## 代码风格约定（沿用现状）

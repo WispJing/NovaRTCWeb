@@ -20,7 +20,7 @@
 | 页面范围 | 完整 IM 套件：登录、注册、会话列表、聊天、联系人、好友申请、我的 + 底部 TabBar |
 | 组件策略 | `animal-island-vue` npm 库已有组件（Button/Input/Form/Modal/Notification/Checkbox 等）直接 import；库没有的移动端组件（TabBar、NavBar、列表 Cell）按 Skill 规范在 `src/components/animal/` 以 `Ai*` 前缀自研，与现有 `AiAvatar`/`AiBadge`/`AiEmpty` 保持一致 |
 | 打包目标 | Tauri 2 Android APP（APK）；iOS 需 macOS 构建机，不在本期范围 |
-| 应用标识 | `tauri.conf.json` 的 identifier 由 UUID 改为反域名风格（建议 `com.novartc.im`），Android 包名由其派生；当前版本 0.1.0 无升级兼容负担 |
+| 应用标识 | 已确定（已改）：`tauri.conf.json` 的 identifier 为 `io.github.xiaotang.novartc.web`（Windows 桌面），Android APP 包名 `io.github.xiaotang.novartc.app` 由 `src-tauri/tauri.android.conf.json` 覆盖；Android 包名由合并后的 identifier 派生 |
 | 移动端后端地址 | 新增 `.env.mobile`（真实可达的后端地址），以 `--mode mobile` 构建，不复用 `.env.tauri` 的 localhost |
 | 后台保活策略 | 断线重连增强：回前台自愈重连 + 消息补偿（四-6）；不做 Android 前台服务/后台任务（IM 无后台长驻需求，审核与功耗风险高） |
 | 推送方案 | 极光推送（JPush），聚合国内厂商通道，不走 FCM/Firebase；作为二期实施（见第五章） |
@@ -111,10 +111,10 @@
 
 前置环境：安装 Rust 工具链 + Android Studio/SDK/NDK，并添加 Rust Android 目标（`rustup target add aarch64-linux-android armv7-linux-android x86_64-linux-android i686-linux-android`）。当前开发机（Linux/WSL）未装 Rust，可参考 `scripts/setup-windows-tauri-env.ps1` 的思路扩展安装。
 
-1. **标识**：`tauri.conf.json` 的 `identifier` 改为反域名风格（建议 `com.novartc.im`），Android 包名由其派生；当前版本 0.1.0，无升级兼容负担
+1. **标识**（已完成）：`tauri.conf.json` 的 `identifier` 为 `io.github.xiaotang.novartc.web`（Windows exe），Android 包名 `io.github.xiaotang.novartc.app` 由 `src-tauri/tauri.android.conf.json` 覆盖；`tauri android init` 时按合并后的 identifier 派生 Android 工程包名，无需再改
 2. **环境变量**：新增 `.env.mobile`，`VITE_API_BASE` / `VITE_WS_URL` 指向真实可达的后端（局域网 IP 或公网域名）——真机上 `localhost` 指手机自身，不能复用 `.env.tauri`；`package.json` 新增脚本 `"build:mobile": "vite build --mode mobile"`
 3. **构建命令**：`yarn tauri android build --config '{"build":{"beforeBuildCommand":"yarn build:mobile"}}'`（覆盖 `tauri.conf.json` 中面向桌面的 `yarn build:tauri`，不影响 NSIS 打包）；开发联调用 `yarn tauri android dev`（devUrl 端口由 adb reverse 自动转发，无需改动）
-4. **CSP 放行**：`tauri.conf.json` 的 `connect-src`/`img-src` 目前只放行 localhost 的 7000/9688，移动端必须放行真实后端地址，否则请求被静默拦截。优先新增 `src-tauri/tauri.android.conf.json` 覆盖 `security.csp`（Tauri 2 平台专属配置，Android 构建时合并，不影响桌面）；若平台配置文件实测不可用，退化为构建时经 `--config` 一并内联覆盖
+4. **CSP 放行**：`tauri.conf.json` 的 `connect-src`/`img-src` 目前只放行 localhost 的 7000/9688，移动端必须放行真实后端地址，否则请求被静默拦截。优先在 `src-tauri/tauri.android.conf.json`（已创建，现含 identifier 覆盖）中追加 `security.csp`（Tauri 2 平台专属配置，Android 构建时合并，不影响桌面）；若平台配置文件实测不可用，退化为构建时经 `--config` 一并内联覆盖
 5. **明文流量**：`tauri android init` 后检查 `gen/android/app/src/main/AndroidManifest.xml` 是否含 `android:usesCleartextTraffic="true"`（开发期走 `http://`/`ws://` 必需），缺失则补；生产环境建议后端启用 HTTPS/WSS 后移除该项（后续接入 iOS 时 ATS 同样限制明文流量）
 6. **图标**：`src-tauri/icons/` 目前仅有桌面图标，需准备 ≥1024px 源图执行 `yarn tauri icon <源图>` 生成含 Android 自适应图标的全套图标
 
@@ -175,10 +175,10 @@
 | 新增 | `src/views/app/Login.vue`、`Register.vue`、`Layout.vue`、`Messages.vue`、`Chat.vue`、`Contacts.vue`、`FriendRequests.vue`、`Mine.vue` |
 | 新增 | `src/utils/device.js` |
 | 新增 | `.env.mobile`（移动端后端地址，真实环境值不入库，入库版本用占位/内网地址） |
-| 新增 | `src-tauri/tauri.android.conf.json`（Android 平台 CSP 覆盖；若平台配置实测不可用则改为 `--config` 内联） |
+| 新增（已建） | `src-tauri/tauri.android.conf.json`（现覆盖 Android 包名 identifier；后续 Android 平台 CSP 覆盖追加于此文件） |
 | 修改 | `src/router/index.js`、`index.html`、`src/App.vue`（移动端不渲染 `WindowTitleBar`）、`package.json`（`build:mobile` 脚本） |
 | 修改 | `src/im/wsClient.js`、`src/stores/chat.js`（后台保活：重连入口、回前台自愈、消息补偿） |
-| 修改 | `src-tauri/tauri.conf.json`（identifier 改反域名风格） |
+| 修改（已完成） | `src-tauri/tauri.conf.json`（identifier 改为 `io.github.xiaotang.novartc.web`，Android 包名另由 `tauri.android.conf.json` 覆盖） |
 | 生成 | `src-tauri/icons/` 全套图标（`yarn tauri icon`，需 ≥1024px 源图） |
 | 新增（二期） | `src-tauri/plugins/tauri-plugin-jpush/`（本地 Tauri 插件：Rust + android Kotlin，含极光 SDK 接入） |
 | 新增（二期） | `src/utils/push.js`（registrationId 上报、通知点击跳转） |

@@ -59,6 +59,8 @@ yarn build
 
 `src-tauri/` 已接入 Tauri 2：无边框窗口 + 自定义标题栏（拖拽、最小化/最大化/关闭），桌面端构建模式 `tauri` 通过 `.env.tauri` 直连后端绝对地址。
 
+一键脚本（推荐）：`powershell -ExecutionPolicy Bypass -File scripts\setup-windows-tauri-env.ps1`，加 `-Build` 参数装完直接打包。大件默认装 `D:\RustTools`（`-ToolDir` 可改），C 盘仅留 Windows SDK 约 2-3GB。手动步骤如下：
+
 Windows 打包步骤（国内镜像）：
 
 ```bash

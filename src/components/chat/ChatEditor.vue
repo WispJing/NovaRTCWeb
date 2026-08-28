@@ -1,18 +1,36 @@
 <script setup>
 // 输入区：工具栏 + 输入框 + 发送
-// 工具栏：表情可用；截图/图片/语音/视频/文件/消息管理器后端待补
+// 工具栏能力：
+// - 表情可用；消息管理器后端待补
+// - 发送图片/视频/文件：选择文件 → 上传（/api/file/upload）→ 发送对应消息
+// - 语音消息：桌面端插件录音（WAV，≤60s，试听后发送）；Web 端选择 mp3
+// - 截图：仅桌面端（tauri-plugin-screenshots），最小化窗口截全屏 → 预览 → 发送
+// - 输入区支持拖拽/粘贴图片直接发送
 
-import { ref } from 'vue';
-import { Button, Tooltip } from 'animal-island-vue';
+import { onUnmounted, ref } from 'vue';
+import { Button, Notification, Tooltip } from 'animal-island-vue';
 import EmojiPicker from './EmojiPicker.vue';
+import AiAttachmentPreview from '@/components/animal/AiAttachmentPreview.vue';
 import { pendingFeature } from '@/utils/pending.js';
+import { isTauri } from '@/utils/platform.js';
+import { uploadFile } from '@/api/file.js';
+import {
+    ALLOWED_EXTENSIONS,
+    IMAGE_EXTENSIONS,
+    MAX_FILE_MB,
+    getFileExtension,
+    notifyInvalidFile,
+    pickFile,
+    toAccept,
+    validateFile,
+} from '@/utils/upload.js';
 import { useSettingStore } from '@/stores/setting.js';
 
 const props = defineProps({
     disabled: { type: Boolean, default: false },
 });
 
-const emit = defineEmits(['send']);
+const emit = defineEmits(['send', 'send-image', 'send-attachment']);
 
 const settingStore = useSettingStore();
 
@@ -20,15 +38,22 @@ const text = ref('');
 const emojiOpen = ref(false);
 const editorRef = ref(null);
 
-// 工具按钮：截图/图片/语音/视频/文件/消息管理器（后端待补）
-const PENDING_TOOLS = [
-    { key: '截图', icon: '✂️' },
-    { key: '发送图片', icon: '🖼️' },
-    { key: '语音消息', icon: '🎤' },
-    { key: '视频消息', icon: '🎬' },
-    { key: '发送文件', icon: '📎' },
-    { key: '消息管理器', icon: '🗂️' },
-];
+// 上传进行中（禁用工具按钮防重复）
+const busy = ref(false);
+
+// ---- 桌面录音状态 ----
+const recording = ref(false);
+const recordSeconds = ref(0);
+let recorderModule = null;
+let recordTimer = null;
+
+// ---- 发送前预览（截图/录音）----
+const previewOpen = ref(false);
+const previewKind = ref('image');
+const previewUrl = ref('');
+const previewDuration = ref(0);
+const previewSending = ref(false);
+let previewFile = null;
 
 function canSend() {
     return !props.disabled && text.value.trim().length > 0;
@@ -62,10 +87,299 @@ function insertEmoji(emoji) {
     text.value += emoji;
     editorRef.value && editorRef.value.focus();
 }
+
+// ---- 选择文件上传发送 ----
+
+async function sendImagePick() {
+    await pickValidateUpload(IMAGE_EXTENSIONS, 'image');
+}
+
+async function sendVideoPick() {
+    await pickValidateUpload(['mp4'], 'video');
+}
+
+async function sendFilePick() {
+    await pickValidateUpload(ALLOWED_EXTENSIONS, 'file');
+}
+
+// 选择 → 前端校验 → 上传 → 按业务类型发送对应消息
+async function pickValidateUpload(extensions, bizType) {
+    if (props.disabled || busy.value) return;
+    const file = await pickFile(toAccept(extensions));
+    if (!file) return;
+    const error = validateFile(file, extensions, MAX_FILE_MB);
+    if (error) {
+        notifyInvalidFile(error);
+        return;
+    }
+    await uploadAndSend(file, bizType);
+}
+
+async function uploadAndSend(file, bizType, duration = 0) {
+    busy.value = true;
+    try {
+        const result = await uploadFile(file, bizType);
+        if (bizType === 'image') {
+            emit('send-image', { url: result.url });
+        } else {
+            emit('send-attachment', {
+                type: bizType,
+                url: result.url,
+                name: file.name,
+                size: file.size,
+                contentType: file.type || '',
+                duration,
+            });
+        }
+    } catch {
+        // 上传错误提示由 request.js 统一弹出
+    } finally {
+        busy.value = false;
+    }
+}
+
+// ---- 语音消息 ----
+
+async function voiceTool() {
+    if (props.disabled || busy.value || recording.value) return;
+    if (isTauri()) {
+        await startRecordingFlow();
+        return;
+    }
+    // Web 端无录音插件：选择 mp3 作为语音消息发送
+    const file = await pickFile('.mp3');
+    if (!file) return;
+    const error = validateFile(file, ['mp3'], MAX_FILE_MB);
+    if (error) {
+        notifyInvalidFile(error);
+        return;
+    }
+    const duration = await probeAudioDuration(file);
+    await uploadAndSend(file, 'audio', duration);
+}
+
+// 通过临时 Audio 元素探测时长（秒），失败返回 0
+function probeAudioDuration(file) {
+    return new Promise((resolve) => {
+        const url = URL.createObjectURL(file);
+        const audio = new Audio(url);
+        const cleanup = () => URL.revokeObjectURL(url);
+        audio.onloadedmetadata = () => {
+            const seconds = Math.round(audio.duration || 0);
+            cleanup();
+            resolve(Number.isFinite(seconds) ? seconds : 0);
+        };
+        audio.onerror = () => {
+            cleanup();
+            resolve(0);
+        };
+    });
+}
+
+// 桌面端开始录音（输出 WAV，最长 60 秒由插件控制）
+async function startRecordingFlow() {
+    try {
+        recorderModule = await import('tauri-plugin-audio-recorder-api');
+    } catch {
+        pendingFeature('语音消息（录音插件未安装）');
+        return;
+    }
+    try {
+        const { tempDir, join } = await import('@tauri-apps/api/path');
+        const outputPath = await join(await tempDir(), 'novartc-voice');
+        await recorderModule.startRecording({
+            outputPath,
+            quality: 'medium',
+            maxDuration: 60,
+        });
+    } catch {
+        Notification.error({
+            message: '录音失败',
+            description: '无法访问麦克风，请检查系统权限',
+            position: 'topRight',
+        });
+        return;
+    }
+    recording.value = true;
+    recordSeconds.value = 0;
+    recordTimer = setInterval(() => {
+        recordSeconds.value += 1;
+    }, 1000);
+}
+
+// 停止录音 → 读取 WAV → 试听预览
+async function stopRecordingFlow() {
+    if (!recording.value) return;
+    if (recordTimer) {
+        clearInterval(recordTimer);
+        recordTimer = null;
+    }
+    recording.value = false;
+    let result;
+    try {
+        result = await recorderModule.stopRecording();
+    } catch {
+        Notification.error({ message: '录音失败', description: '停止录音时出错', position: 'topRight' });
+        return;
+    }
+    if (!result || !result.filePath) return;
+    try {
+        const { readFile } = await import('@tauri-apps/plugin-fs');
+        const bytes = await readFile(result.filePath);
+        const blob = new Blob([bytes], { type: 'audio/wav' });
+        previewFile = new File([blob], 'voice-message.wav', { type: 'audio/wav' });
+        previewDuration.value = Math.round((result.durationMs || recordSeconds.value * 1000) / 1000);
+        previewKind.value = 'audio';
+        previewUrl.value = URL.createObjectURL(blob);
+        previewOpen.value = true;
+    } catch {
+        Notification.error({ message: '录音读取失败', description: '请重试', position: 'topRight' });
+    }
+}
+
+onUnmounted(() => {
+    if (recordTimer) {
+        clearInterval(recordTimer);
+        recordTimer = null;
+    }
+    if (recording.value && recorderModule) {
+        recording.value = false;
+        recorderModule.stopRecording().catch(() => {});
+    }
+});
+
+// ---- 截图（仅桌面端）----
+
+async function screenshotTool() {
+    if (props.disabled || busy.value) return;
+    if (!isTauri()) {
+        pendingFeature('截图（仅桌面端支持）');
+        return;
+    }
+    let win = null;
+    try {
+        const { getCurrentWindow } = await import('@tauri-apps/api/window');
+        win = getCurrentWindow();
+        // 先最小化，避免截图包含本应用窗口
+        await win.minimize();
+        await new Promise((resolve) => setTimeout(resolve, 300));
+
+        const { getScreenshotableMonitors, getMonitorScreenshot } = await import(
+            'tauri-plugin-screenshots-api'
+        );
+        const monitors = await getScreenshotableMonitors();
+        if (!monitors.length) {
+            await win.unminimize();
+            return;
+        }
+        // 插件未暴露主屏标识，取第一个监视器
+        const imagePath = await getMonitorScreenshot(monitors[0].id);
+        await win.unminimize();
+
+        const { readFile } = await import('@tauri-apps/plugin-fs');
+        const bytes = await readFile(imagePath);
+        const blob = new Blob([bytes], { type: 'image/png' });
+        previewFile = new File([blob], `screenshot-${Date.now()}.png`, { type: 'image/png' });
+        previewDuration.value = 0;
+        previewKind.value = 'image';
+        previewUrl.value = URL.createObjectURL(blob);
+        previewOpen.value = true;
+    } catch {
+        if (win) {
+            win.unminimize().catch(() => {});
+        }
+        Notification.error({ message: '截图失败', description: '请重试', position: 'topRight' });
+    }
+}
+
+// ---- 预览确认发送 ----
+
+async function sendPreview() {
+    const file = previewFile;
+    if (!file || previewSending.value) return;
+    previewSending.value = true;
+    try {
+        if (previewKind.value === 'audio') {
+            const result = await uploadFile(file, 'audio');
+            emit('send-attachment', {
+                type: 'audio',
+                url: result.url,
+                name: file.name,
+                size: file.size,
+                contentType: file.type,
+                duration: previewDuration.value,
+            });
+        } else {
+            const result = await uploadFile(file, 'image');
+            emit('send-image', { url: result.url });
+        }
+        closePreview();
+    } catch {
+        // 上传错误提示由 request.js 统一弹出
+        closePreview();
+    } finally {
+        previewSending.value = false;
+    }
+}
+
+function closePreview() {
+    previewOpen.value = false;
+    if (previewUrl.value) {
+        URL.revokeObjectURL(previewUrl.value);
+        previewUrl.value = '';
+    }
+    previewFile = null;
+}
+
+// ---- 拖拽 / 粘贴图片 ----
+
+function findImageFile(files) {
+    return Array.from(files || []).find((file) =>
+        IMAGE_EXTENSIONS.includes(getFileExtension(file.name))
+    );
+}
+
+async function handleDrop(event) {
+    event.preventDefault();
+    if (props.disabled || busy.value) return;
+    const files = event.dataTransfer ? event.dataTransfer.files : null;
+    const file = findImageFile(files);
+    if (!file) {
+        if (files && files.length) {
+            notifyInvalidFile('仅支持拖拽图片发送');
+        }
+        return;
+    }
+    await uploadImageFile(file);
+}
+
+async function handlePaste(event) {
+    if (props.disabled || busy.value) return;
+    const files = event.clipboardData ? event.clipboardData.files : null;
+    const file = findImageFile(files);
+    // 无图片时不拦截，保留文本粘贴行为
+    if (!file) return;
+    event.preventDefault();
+    await uploadImageFile(file);
+}
+
+async function uploadImageFile(file) {
+    const error = validateFile(file, IMAGE_EXTENSIONS, MAX_FILE_MB);
+    if (error) {
+        notifyInvalidFile(error);
+        return;
+    }
+    await uploadAndSend(file, 'image');
+}
 </script>
 
 <template>
-    <div class="chat-editor">
+    <div
+        class="chat-editor"
+        @drop="handleDrop"
+        @dragover.prevent
+        @paste="handlePaste"
+    >
         <div class="chat-editor__toolbar">
             <div class="chat-editor__tool chat-editor__tool--emoji">
                 <Tooltip title="表情" placement="top">
@@ -75,19 +389,48 @@ function insertEmoji(emoji) {
                     <EmojiPicker @select="insertEmoji" />
                 </div>
             </div>
-            <Tooltip
-                v-for="tool in PENDING_TOOLS"
-                :key="tool.key"
-                :title="tool.key"
-                placement="top"
-            >
+            <Tooltip title="截图" placement="top">
                 <button
-                    class="chat-editor__tool-btn ai-pending-btn"
-                    @click="pendingFeature(tool.key)"
+                    class="chat-editor__tool-btn"
+                    :class="{ 'ai-pending-btn': !isTauri() }"
+                    :disabled="busy"
+                    @click="screenshotTool"
                 >
-                    {{ tool.icon }}
+                    {{ busy ? '⏳' : '✂️' }}
                 </button>
             </Tooltip>
+            <Tooltip title="发送图片" placement="top">
+                <button class="chat-editor__tool-btn" :disabled="busy" @click="sendImagePick">
+                    {{ busy ? '⏳' : '🖼️' }}
+                </button>
+            </Tooltip>
+            <Tooltip title="语音消息" placement="top">
+                <button class="chat-editor__tool-btn" :disabled="busy" @click="voiceTool">
+                    {{ busy ? '⏳' : '🎤' }}
+                </button>
+            </Tooltip>
+            <Tooltip title="视频消息" placement="top">
+                <button class="chat-editor__tool-btn" :disabled="busy" @click="sendVideoPick">
+                    {{ busy ? '⏳' : '🎬' }}
+                </button>
+            </Tooltip>
+            <Tooltip title="发送文件" placement="top">
+                <button class="chat-editor__tool-btn" :disabled="busy" @click="sendFilePick">
+                    {{ busy ? '⏳' : '📎' }}
+                </button>
+            </Tooltip>
+            <Tooltip title="消息管理器" placement="top">
+                <button class="chat-editor__tool-btn ai-pending-btn" @click="pendingFeature('消息管理器')">
+                    🗂️
+                </button>
+            </Tooltip>
+        </div>
+
+        <!-- 录音中状态条：点击停止进入试听预览 -->
+        <div v-if="recording" class="chat-editor__recording">
+            <span class="chat-editor__recording-dot" />
+            录音中 {{ recordSeconds }}s（最长 60s）
+            <Button size="small" type="primary" @click="stopRecordingFlow">停止</Button>
         </div>
 
         <textarea
@@ -95,7 +438,7 @@ function insertEmoji(emoji) {
             v-model="text"
             class="chat-editor__input"
             :disabled="disabled"
-            placeholder="输入消息，按 Enter 发送"
+            placeholder="输入消息，按 Enter 发送；可拖拽或粘贴图片"
             @keydown="onKeydown"
         />
 
@@ -107,6 +450,17 @@ function insertEmoji(emoji) {
                 发送
             </Button>
         </div>
+
+        <!-- 截图/录音发送前预览 -->
+        <AiAttachmentPreview
+            v-model:open="previewOpen"
+            :kind="previewKind"
+            :preview-url="previewUrl"
+            :duration="previewDuration"
+            :sending="previewSending"
+            :title="previewKind === 'audio' ? '试听语音' : '截图预览'"
+            @send="sendPreview"
+        />
     </div>
 </template>
 
@@ -146,6 +500,32 @@ function insertEmoji(emoji) {
         &:hover {
             background: #efe9d2;
         }
+
+        &:disabled {
+            cursor: not-allowed;
+            opacity: 0.6;
+        }
+    }
+
+    &__recording {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 6px 10px;
+        margin-bottom: 6px;
+        border-radius: var(--r-sm);
+        background: rgba(224, 93, 75, 0.1);
+        color: var(--error);
+        font-size: 13px;
+        font-weight: 600;
+    }
+
+    &__recording-dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: var(--error);
+        animation: chat-editor-blink 1s infinite;
     }
 
     &__emoji-panel {
@@ -189,6 +569,16 @@ function insertEmoji(emoji) {
         margin-right: auto;
         font-size: 12px;
         color: var(--text-secondary);
+    }
+}
+
+@keyframes chat-editor-blink {
+    0%,
+    100% {
+        opacity: 1;
+    }
+    50% {
+        opacity: 0.3;
     }
 }
 </style>

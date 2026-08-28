@@ -24,6 +24,17 @@ const TYPE_NAMES = {
     [MessageType.FILE]: 'file',
     [MessageType.TEXT_AND_IMAGE]: 'textAndImage',
     [MessageType.SYSTEM]: 'system',
+    [MessageType.RECALL]: 'recall',
+};
+
+// 前端发送类型 → 协议枚举
+const FRAME_TYPES = {
+    text: MessageType.TEXT,
+    image: MessageType.IMAGE,
+    textAndImage: MessageType.TEXT_AND_IMAGE,
+    file: MessageType.FILE,
+    video: MessageType.VIDEO,
+    audio: MessageType.AUDIO,
 };
 
 export function encodeMsgBody(fields) {
@@ -58,9 +69,23 @@ export function buildPongFrame(pingId) {
 }
 
 // 组帧单聊/群聊消息。chat：规范化会话对象（见 stores/chat.js）；me：当前用户
-export function buildChatFrame({ chat, me, type, text = '', imageUrl = '', imageDescription = '' }) {
+// 附件消息（file/video/audio）使用 fileUrl/fileName/fileSize/contentType/duration，
+// 对应后端 FileContent/VideoContent/AudioContent（url 为文件上传接口返回的 MinIO 直链）
+export function buildChatFrame({
+    chat,
+    me,
+    type,
+    text = '',
+    imageUrl = '',
+    imageDescription = '',
+    fileUrl = '',
+    fileName = '',
+    fileSize = 0,
+    contentType = '',
+    duration = 0,
+}) {
     const fields = {
-        messageType: type === 'text' ? MessageType.TEXT : type === 'image' ? MessageType.IMAGE : MessageType.TEXT_AND_IMAGE,
+        messageType: FRAME_TYPES[type] || MessageType.TEXT,
         timestamp: Date.now(),
         isGroup: chat.chatType === 'group',
         sender: { userId: me.userId, username: me.username, avatarUrl: me.avatarUrl || '' },
@@ -81,11 +106,17 @@ export function buildChatFrame({ chat, me, type, text = '', imageUrl = '', image
         fields.textContent = { text };
     } else if (fields.messageType === MessageType.IMAGE) {
         fields.imageContent = { imageUrl, imageDescription };
-    } else {
+    } else if (fields.messageType === MessageType.TEXT_AND_IMAGE) {
         fields.textAndImageContent = {
             textContent: { text },
             imageContent: { imageUrl, imageDescription },
         };
+    } else if (fields.messageType === MessageType.FILE) {
+        fields.fileContent = { fileUrl, fileName, fileSize, contentType };
+    } else if (fields.messageType === MessageType.VIDEO) {
+        fields.videoContent = { videoUrl: fileUrl, fileName, fileSize };
+    } else if (fields.messageType === MessageType.AUDIO) {
+        fields.audioContent = { audioUrl: fileUrl, fileName, fileSize, durationSeconds: duration };
     }
 
     return encodeMsgBody(fields);
@@ -107,6 +138,13 @@ export function normalizeIncoming(msg, myUserId) {
         text: '',
         imageUrl: '',
         imageDescription: '',
+        // 附件消息（文件/视频/语音）共用以下字段，recall 使用最后两个字段
+        fileUrl: '',
+        fileName: '',
+        fileSize: 0,
+        duration: 0,
+        recallMessageId: '',
+        operatorId: '',
         sender: null,
         timestamp: Number(msg.timestamp) || Date.now(),
     };
@@ -147,6 +185,26 @@ export function normalizeIncoming(msg, myUserId) {
                 result.imageDescription = msg.textAndImageContent.imageContent.imageDescription;
             }
             break;
+        case 'fileContent':
+            result.fileUrl = msg.fileContent.fileUrl;
+            result.fileName = msg.fileContent.fileName;
+            result.fileSize = Number(msg.fileContent.fileSize) || 0;
+            break;
+        case 'videoContent':
+            result.fileUrl = msg.videoContent.videoUrl;
+            result.fileName = msg.videoContent.fileName;
+            result.fileSize = Number(msg.videoContent.fileSize) || 0;
+            break;
+        case 'audioContent':
+            result.fileUrl = msg.audioContent.audioUrl;
+            result.fileName = msg.audioContent.fileName;
+            result.fileSize = Number(msg.audioContent.fileSize) || 0;
+            result.duration = Number(msg.audioContent.durationSeconds) || 0;
+            break;
+        case 'recallContent':
+            result.recallMessageId = msg.recallContent.recallMessageId;
+            result.operatorId = msg.recallContent.operatorId;
+            break;
         default:
             break;
     }
@@ -169,7 +227,8 @@ export function normalizeHistory(record) {
     return {
         messageId: record.messageId,
         chatSeq: record.chatSeq,
-        type: typeMap[record.messageType] || 'unknown',
+        // 已撤回消息统一按 recall 占位展示，不再还原原内容
+        type: record.recalled ? 'recall' : typeMap[record.messageType] || 'unknown',
         isGroup: !!record.isGroup,
         chatId: record.chatId,
         groupId: record.groupId || '',
@@ -177,6 +236,14 @@ export function normalizeHistory(record) {
         text: record.messageText || content.text || '',
         imageUrl: content.imageUrl || '',
         imageDescription: content.imageDescription || '',
+        // 附件消息字段与后端 contentJson key 对齐（file/video/audio 任一）
+        fileUrl: content.fileUrl || content.videoUrl || content.audioUrl || '',
+        fileName: content.fileName || '',
+        fileSize: Number(content.fileSize) || 0,
+        duration: Number(content.durationSeconds) || 0,
+        // 撤回消息的操作人即原消息发送者
+        recallMessageId: record.recalled ? record.messageId : '',
+        operatorId: record.recalled ? record.senderId || '' : '',
         sender: record.senderId
             ? {
                   userId: record.senderId,

@@ -1,11 +1,17 @@
 <script setup>
-// 消息气泡：文本/图片/图文/系统/不支持类型
-// 悬停操作：复制可用，撤回/转发/引用/删除后端待补
+// 消息气泡：文本/图片/图文/视频/语音/文件/撤回占位/系统/未知类型
+// 悬停操作：复制/撤回（自己的消息 2 分钟内）可用，转发/引用/删除后端待补
+// 失败重试：自己发送失败的消息显示「↻ 重试」，按原内容重新组帧发送
 
-import { computed } from 'vue';
-import { Tooltip } from 'animal-island-vue';
+import { computed, ref } from 'vue';
+import { Button, Modal, Tooltip } from 'animal-island-vue';
 import AiAvatar from '@/components/animal/AiAvatar.vue';
 import { pendingFeature } from '@/utils/pending.js';
+import { formatBytes } from '@/utils/upload.js';
+import { useChatStore } from '@/stores/chat.js';
+
+// 撤回时限：与后端一致（2 分钟）
+const RECALL_WINDOW_MS = 2 * 60 * 1000;
 
 const props = defineProps({
     message: { type: Object, required: true },
@@ -14,10 +20,24 @@ const props = defineProps({
     showName: { type: Boolean, default: false },
 });
 
+const chatStore = useChatStore();
+
 const isMine = computed(() => props.message.sender && props.message.sender.userId === props.myId);
 
-const unsupported = computed(() =>
-    ['video', 'audio', 'file', 'unknown'].includes(props.message.type)
+const unsupported = computed(() => props.message.type === 'unknown');
+
+// 撤回入口可见性：仅自己的普通消息且在 2 分钟窗口内（服务端仍会二次校验）
+const canRecall = computed(() => {
+    if (!isMine.value) return false;
+    if (['recall', 'system', 'unknown'].includes(props.message.type)) return false;
+    return Date.now() - (props.message.timestamp || 0) <= RECALL_WINDOW_MS;
+});
+
+// 撤回提示文案：区分自己撤回与对方撤回
+const recallText = computed(() =>
+    props.message.operatorId && props.message.operatorId === props.myId
+        ? '你撤回了一条消息'
+        : '对方撤回了一条消息'
 );
 
 const statusText = computed(() => {
@@ -31,6 +51,8 @@ const statusText = computed(() => {
     return '';
 });
 
+const recallConfirmOpen = ref(false);
+
 function copyText() {
     const text = props.message.text || '';
     if (!text) return;
@@ -39,9 +61,21 @@ function copyText() {
     }
 }
 
+function retry() {
+    chatStore.retryMessage(props.message.messageId);
+}
+
+async function confirmRecall() {
+    recallConfirmOpen.value = false;
+    try {
+        await chatStore.recallMessage(props.message.messageId);
+    } catch {
+        // 错误提示由 request.js 统一处理（如「已超过撤回时限」）
+    }
+}
+
 function pending(key) {
     const names = {
-        undo: '消息撤回',
         forward: '消息转发',
         quote: '引用消息',
         remove: '消息删除',
@@ -54,6 +88,11 @@ function pending(key) {
     <!-- 系统消息：居中灰色条 -->
     <div v-if="message.type === 'system'" class="msg-system">
         <span>{{ message.text || '系统消息' }}</span>
+    </div>
+
+    <!-- 撤回占位：居中灰色条，文案区分自己/对方 -->
+    <div v-else-if="message.type === 'recall'" class="msg-system">
+        <span>{{ recallText }}</span>
     </div>
 
     <div v-else class="msg-row" :class="{ 'msg-row--mine': isMine }">
@@ -75,8 +114,8 @@ function pending(key) {
                     <Tooltip v-if="message.text" title="复制" placement="top">
                         <button class="msg-actions__btn" @click="copyText">📋</button>
                     </Tooltip>
-                    <Tooltip title="撤回" placement="top">
-                        <button class="msg-actions__btn" @click="pending('undo')">↩️</button>
+                    <Tooltip v-if="canRecall" title="撤回" placement="top">
+                        <button class="msg-actions__btn" @click="recallConfirmOpen = true">↩️</button>
                     </Tooltip>
                     <Tooltip title="转发" placement="top">
                         <button class="msg-actions__btn" @click="pending('forward')">📤</button>
@@ -104,7 +143,41 @@ function pending(key) {
                         <img :src="message.imageUrl" :alt="message.imageDescription || '图片'" />
                     </a>
 
-                    <!-- 后端暂无对应内容结构的消息类型 -->
+                    <!-- 视频消息 -->
+                    <video
+                        v-if="message.type === 'video'"
+                        class="bubble__video"
+                        :src="message.fileUrl"
+                        controls
+                        preload="metadata"
+                    />
+
+                    <!-- 语音消息 -->
+                    <div v-if="message.type === 'audio'" class="bubble__audio">
+                        <audio :src="message.fileUrl" controls />
+                        <span v-if="message.duration > 0" class="bubble__audio-duration">
+                            {{ message.duration }}″
+                        </span>
+                    </div>
+
+                    <!-- 文件消息 -->
+                    <div v-if="message.type === 'file'" class="bubble__file">
+                        <div class="bubble__file-icon">📄</div>
+                        <div class="bubble__file-info">
+                            <div class="bubble__file-name">{{ message.fileName || '文件' }}</div>
+                            <div class="bubble__file-size">{{ formatBytes(message.fileSize) }}</div>
+                        </div>
+                        <a
+                            class="bubble__file-download"
+                            :href="message.fileUrl"
+                            target="_blank"
+                            rel="noopener"
+                        >
+                            下载
+                        </a>
+                    </div>
+
+                    <!-- 未知消息类型 -->
                     <div v-if="unsupported" class="bubble__unsupported">
                         [{{ message.type }} 消息] 该类型暂不支持展示
                     </div>
@@ -121,13 +194,43 @@ function pending(key) {
                     >
                         {{ statusText }}
                     </span>
+                    <!-- 发送失败重试：按原内容重新组帧发送 -->
+                    <button
+                        v-if="message.status === 'failed'"
+                        class="msg-row__retry"
+                        @click="retry"
+                    >
+                        ↻ 重试
+                    </button>
                 </div>
             </div>
         </div>
     </div>
+
+    <!-- 撤回确认：撤回后消息与关联文件均不可恢复 -->
+    <Modal
+        :open="recallConfirmOpen"
+        title="撤回消息"
+        :width="340"
+        @close="recallConfirmOpen = false"
+    >
+        <p class="recall-confirm">
+            确定撤回这条消息吗？撤回后不可恢复，消息中的文件也会被删除。
+        </p>
+        <template #footer>
+            <Button size="small" @click="recallConfirmOpen = false">取消</Button>
+            <Button type="primary" size="small" @click="confirmRecall">撤回</Button>
+        </template>
+    </Modal>
 </template>
 
 <style lang="less" scoped>
+.recall-confirm {
+    margin: 0;
+    font-size: 13px;
+    color: var(--text-body);
+    line-height: 1.6;
+}
 .msg-system {
     display: flex;
     justify-content: center;
@@ -186,6 +289,21 @@ function pending(key) {
 
         &--failed {
             color: var(--error);
+        }
+    }
+
+    &__retry {
+        border: none;
+        background: transparent;
+        font-size: 12px;
+        font-weight: 700;
+        color: var(--error);
+        cursor: pointer;
+        padding: 0;
+        margin-left: 6px;
+
+        &:hover {
+            text-decoration: underline;
         }
     }
 
@@ -273,6 +391,79 @@ function pending(key) {
     &__unsupported {
         color: var(--text-secondary);
         font-size: 13px;
+    }
+
+    &__video {
+        display: block;
+        max-width: 260px;
+        max-height: 220px;
+        border-radius: var(--r-sm);
+        background: #000;
+    }
+
+    &__audio {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        min-width: 220px;
+
+        audio {
+            flex: 1;
+            height: 32px;
+        }
+    }
+
+    &__audio-duration {
+        font-size: 12px;
+        color: var(--text-secondary);
+        white-space: nowrap;
+    }
+
+    &__file {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        min-width: 220px;
+        max-width: 280px;
+    }
+
+    &__file-icon {
+        font-size: 26px;
+        line-height: 1;
+    }
+
+    &__file-info {
+        flex: 1;
+        min-width: 0;
+    }
+
+    &__file-name {
+        font-size: 13px;
+        font-weight: 600;
+        color: var(--text);
+        .ellipsis();
+    }
+
+    &__file-size {
+        font-size: 12px;
+        color: var(--text-secondary);
+        margin-top: 2px;
+    }
+
+    &__file-download {
+        flex-shrink: 0;
+        font-size: 12px;
+        font-weight: 700;
+        color: var(--primary);
+        text-decoration: none;
+        padding: 4px 10px;
+        border-radius: var(--r-sm);
+        border: 2px solid var(--primary);
+        transition: all var(--d-fast) var(--ease);
+
+        &:hover {
+            background: var(--primary-bg);
+        }
     }
 }
 </style>

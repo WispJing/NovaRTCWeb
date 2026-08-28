@@ -43,6 +43,7 @@ export const io = $root.io = (() => {
                             values[valuesById[9] = "AUTH"] = 9;
                             values[valuesById[10] = "PRESENCE"] = 10;
                             values[valuesById[11] = "FRIEND_REQUEST"] = 11;
+                            values[valuesById[12] = "RECALL"] = 12;
                             return values;
                         })();
 
@@ -619,6 +620,685 @@ export const io = $root.io = (() => {
                             };
 
                             return TextAndImageContent;
+                        })();
+
+                        proto.FileContent = (function() {
+
+                            function FileContent(properties) {
+                                if (properties)
+                                    for (let keys = Object.keys(properties), i = 0; i < keys.length; ++i)
+                                        if (properties[keys[i]] != null && keys[i] !== "__proto__")
+                                            this[keys[i]] = properties[keys[i]];
+                            }
+
+                            FileContent.prototype.fileUrl = "";
+                            FileContent.prototype.fileName = "";
+                            FileContent.prototype.fileSize = $util.Long ? $util.Long.fromBits(0,0,false) : 0;
+                            FileContent.prototype.contentType = "";
+
+                            FileContent.create = function create(properties) {
+                                return new FileContent(properties);
+                            };
+
+                            FileContent.encode = function encode(message, writer, q) {
+                                if (!writer)
+                                    writer = $Writer.create();
+                                if (q === undefined)
+                                    q = 0;
+                                if (q > $util.recursionLimit)
+                                    throw Error("max depth exceeded");
+                                if (message.fileUrl != null && Object.hasOwnProperty.call(message, "fileUrl"))
+                                    writer.uint32(10).string(message.fileUrl);
+                                if (message.fileName != null && Object.hasOwnProperty.call(message, "fileName"))
+                                    writer.uint32(18).string(message.fileName);
+                                if (message.fileSize != null && Object.hasOwnProperty.call(message, "fileSize"))
+                                    writer.uint32(24).int64(message.fileSize);
+                                if (message.contentType != null && Object.hasOwnProperty.call(message, "contentType"))
+                                    writer.uint32(34).string(message.contentType);
+                                return writer;
+                            };
+
+                            FileContent.encodeDelimited = function encodeDelimited(message, writer) {
+                                return this.encode(message, writer && writer.len ? writer.fork() : writer).ldelim();
+                            };
+
+                            FileContent.decode = function decode(reader, length, error, long) {
+                                if (!(reader instanceof $Reader))
+                                    reader = $Reader.create(reader);
+                                if (long === undefined)
+                                    long = 0;
+                                if (long > $Reader.recursionLimit)
+                                    throw Error("maximum nesting depth exceeded");
+                                let end = length === undefined ? reader.len : reader.pos + length, message = new $root.io.github.xiaotang.novartc.server.proto.FileContent();
+                                while (reader.pos < end) {
+                                    let tag = reader.uint32();
+                                    if (tag === error)
+                                        break;
+                                    switch (tag >>> 3) {
+                                    case 1: {
+                                            message.fileUrl = reader.string();
+                                            break;
+                                        }
+                                    case 2: {
+                                            message.fileName = reader.string();
+                                            break;
+                                        }
+                                    case 3: {
+                                            message.fileSize = reader.int64();
+                                            break;
+                                        }
+                                    case 4: {
+                                            message.contentType = reader.string();
+                                            break;
+                                        }
+                                    default:
+                                        reader.skipType(tag & 7, long);
+                                        break;
+                                    }
+                                }
+                                return message;
+                            };
+
+                            FileContent.decodeDelimited = function decodeDelimited(reader) {
+                                if (!(reader instanceof $Reader))
+                                    reader = new $Reader(reader);
+                                return this.decode(reader, reader.uint32());
+                            };
+
+                            FileContent.verify = function verify(message, long) {
+                                if (typeof message !== "object" || message === null)
+                                    return "object expected";
+                                if (long === undefined)
+                                    long = 0;
+                                if (long > $util.recursionLimit)
+                                    return "maximum nesting depth exceeded";
+                                if (message.fileUrl != null && Object.hasOwnProperty.call(message, "fileUrl"))
+                                    if (!$util.isString(message.fileUrl))
+                                        return "fileUrl: string expected";
+                                if (message.fileName != null && Object.hasOwnProperty.call(message, "fileName"))
+                                    if (!$util.isString(message.fileName))
+                                        return "fileName: string expected";
+                                if (message.fileSize != null && Object.hasOwnProperty.call(message, "fileSize"))
+                                    if (!$util.isInteger(message.fileSize) && !(message.fileSize && $util.isInteger(message.fileSize.low) && $util.isInteger(message.fileSize.high)))
+                                        return "fileSize: integer|Long expected";
+                                if (message.contentType != null && Object.hasOwnProperty.call(message, "contentType"))
+                                    if (!$util.isString(message.contentType))
+                                        return "contentType: string expected";
+                                return null;
+                            };
+
+                            FileContent.fromObject = function fromObject(object, long) {
+                                if (object instanceof $root.io.github.xiaotang.novartc.server.proto.FileContent)
+                                    return object;
+                                if (!$util.isObject(object))
+                                    throw TypeError(".io.github.xiaotang.novartc.server.proto.FileContent: object expected");
+                                if (long === undefined)
+                                    long = 0;
+                                if (long > $util.recursionLimit)
+                                    throw Error("maximum nesting depth exceeded");
+                                let message = new $root.io.github.xiaotang.novartc.server.proto.FileContent();
+                                if (object.fileUrl != null)
+                                    message.fileUrl = String(object.fileUrl);
+                                if (object.fileName != null)
+                                    message.fileName = String(object.fileName);
+                                if (object.fileSize != null)
+                                    if ($util.Long)
+                                        message.fileSize = $util.Long.fromValue(object.fileSize, false);
+                                    else if (typeof object.fileSize === "string")
+                                        message.fileSize = parseInt(object.fileSize, 10);
+                                    else if (typeof object.fileSize === "number")
+                                        message.fileSize = object.fileSize;
+                                    else if (typeof object.fileSize === "object")
+                                        message.fileSize = new $util.LongBits(object.fileSize.low >>> 0, object.fileSize.high >>> 0).toNumber();
+                                if (object.contentType != null)
+                                    message.contentType = String(object.contentType);
+                                return message;
+                            };
+
+                            FileContent.toObject = function toObject(message, options, q) {
+                                if (!options)
+                                    options = {};
+                                if (q === undefined)
+                                    q = 0;
+                                if (q > $util.recursionLimit)
+                                    throw Error("max depth exceeded");
+                                let object = {};
+                                if (options.defaults) {
+                                    object.fileUrl = "";
+                                    object.fileName = "";
+                                    if ($util.Long) {
+                                        let long = new $util.Long(0, 0, false);
+                                        object.fileSize = options.longs === String ? long.toString() : options.longs === Number ? long.toNumber() : typeof BigInt !== "undefined" && options.longs === BigInt ? long.toBigInt() : long;
+                                    } else
+                                        object.fileSize = options.longs === String ? "0" : typeof BigInt !== "undefined" && options.longs === BigInt ? BigInt("0") : 0;
+                                    object.contentType = "";
+                                }
+                                if (message.fileUrl != null && Object.hasOwnProperty.call(message, "fileUrl"))
+                                    object.fileUrl = message.fileUrl;
+                                if (message.fileName != null && Object.hasOwnProperty.call(message, "fileName"))
+                                    object.fileName = message.fileName;
+                                if (message.fileSize != null && Object.hasOwnProperty.call(message, "fileSize"))
+                                    if (typeof BigInt !== "undefined" && options.longs === BigInt)
+                                        object.fileSize = typeof message.fileSize === "number" ? BigInt(message.fileSize) : $util.Long.fromBits(message.fileSize.low >>> 0, message.fileSize.high >>> 0, false).toBigInt();
+                                    else if (typeof message.fileSize === "number")
+                                        object.fileSize = options.longs === String ? String(message.fileSize) : message.fileSize;
+                                    else
+                                        object.fileSize = options.longs === String ? $util.Long.prototype.toString.call(message.fileSize) : options.longs === Number ? new $util.LongBits(message.fileSize.low >>> 0, message.fileSize.high >>> 0).toNumber() : message.fileSize;
+                                if (message.contentType != null && Object.hasOwnProperty.call(message, "contentType"))
+                                    object.contentType = message.contentType;
+                                return object;
+                            };
+
+                            FileContent.prototype.toJSON = function toJSON() {
+                                return this.constructor.toObject(this, $protobuf.util.toJSONOptions);
+                            };
+
+                            FileContent.getTypeUrl = function getTypeUrl(typeUrlPrefix) {
+                                if (typeUrlPrefix === undefined) {
+                                    typeUrlPrefix = "type.googleapis.com";
+                                }
+                                return typeUrlPrefix + "/io.github.xiaotang.novartc.server.proto.FileContent";
+                            };
+
+                            return FileContent;
+                        })();
+
+                        proto.VideoContent = (function() {
+
+                            function VideoContent(properties) {
+                                if (properties)
+                                    for (let keys = Object.keys(properties), i = 0; i < keys.length; ++i)
+                                        if (properties[keys[i]] != null && keys[i] !== "__proto__")
+                                            this[keys[i]] = properties[keys[i]];
+                            }
+
+                            VideoContent.prototype.videoUrl = "";
+                            VideoContent.prototype.fileName = "";
+                            VideoContent.prototype.fileSize = $util.Long ? $util.Long.fromBits(0,0,false) : 0;
+
+                            VideoContent.create = function create(properties) {
+                                return new VideoContent(properties);
+                            };
+
+                            VideoContent.encode = function encode(message, writer, q) {
+                                if (!writer)
+                                    writer = $Writer.create();
+                                if (q === undefined)
+                                    q = 0;
+                                if (q > $util.recursionLimit)
+                                    throw Error("max depth exceeded");
+                                if (message.videoUrl != null && Object.hasOwnProperty.call(message, "videoUrl"))
+                                    writer.uint32(10).string(message.videoUrl);
+                                if (message.fileName != null && Object.hasOwnProperty.call(message, "fileName"))
+                                    writer.uint32(18).string(message.fileName);
+                                if (message.fileSize != null && Object.hasOwnProperty.call(message, "fileSize"))
+                                    writer.uint32(24).int64(message.fileSize);
+                                return writer;
+                            };
+
+                            VideoContent.encodeDelimited = function encodeDelimited(message, writer) {
+                                return this.encode(message, writer && writer.len ? writer.fork() : writer).ldelim();
+                            };
+
+                            VideoContent.decode = function decode(reader, length, error, long) {
+                                if (!(reader instanceof $Reader))
+                                    reader = $Reader.create(reader);
+                                if (long === undefined)
+                                    long = 0;
+                                if (long > $Reader.recursionLimit)
+                                    throw Error("maximum nesting depth exceeded");
+                                let end = length === undefined ? reader.len : reader.pos + length, message = new $root.io.github.xiaotang.novartc.server.proto.VideoContent();
+                                while (reader.pos < end) {
+                                    let tag = reader.uint32();
+                                    if (tag === error)
+                                        break;
+                                    switch (tag >>> 3) {
+                                    case 1: {
+                                            message.videoUrl = reader.string();
+                                            break;
+                                        }
+                                    case 2: {
+                                            message.fileName = reader.string();
+                                            break;
+                                        }
+                                    case 3: {
+                                            message.fileSize = reader.int64();
+                                            break;
+                                        }
+                                    default:
+                                        reader.skipType(tag & 7, long);
+                                        break;
+                                    }
+                                }
+                                return message;
+                            };
+
+                            VideoContent.decodeDelimited = function decodeDelimited(reader) {
+                                if (!(reader instanceof $Reader))
+                                    reader = new $Reader(reader);
+                                return this.decode(reader, reader.uint32());
+                            };
+
+                            VideoContent.verify = function verify(message, long) {
+                                if (typeof message !== "object" || message === null)
+                                    return "object expected";
+                                if (long === undefined)
+                                    long = 0;
+                                if (long > $util.recursionLimit)
+                                    return "maximum nesting depth exceeded";
+                                if (message.videoUrl != null && Object.hasOwnProperty.call(message, "videoUrl"))
+                                    if (!$util.isString(message.videoUrl))
+                                        return "videoUrl: string expected";
+                                if (message.fileName != null && Object.hasOwnProperty.call(message, "fileName"))
+                                    if (!$util.isString(message.fileName))
+                                        return "fileName: string expected";
+                                if (message.fileSize != null && Object.hasOwnProperty.call(message, "fileSize"))
+                                    if (!$util.isInteger(message.fileSize) && !(message.fileSize && $util.isInteger(message.fileSize.low) && $util.isInteger(message.fileSize.high)))
+                                        return "fileSize: integer|Long expected";
+                                return null;
+                            };
+
+                            VideoContent.fromObject = function fromObject(object, long) {
+                                if (object instanceof $root.io.github.xiaotang.novartc.server.proto.VideoContent)
+                                    return object;
+                                if (!$util.isObject(object))
+                                    throw TypeError(".io.github.xiaotang.novartc.server.proto.VideoContent: object expected");
+                                if (long === undefined)
+                                    long = 0;
+                                if (long > $util.recursionLimit)
+                                    throw Error("maximum nesting depth exceeded");
+                                let message = new $root.io.github.xiaotang.novartc.server.proto.VideoContent();
+                                if (object.videoUrl != null)
+                                    message.videoUrl = String(object.videoUrl);
+                                if (object.fileName != null)
+                                    message.fileName = String(object.fileName);
+                                if (object.fileSize != null)
+                                    if ($util.Long)
+                                        message.fileSize = $util.Long.fromValue(object.fileSize, false);
+                                    else if (typeof object.fileSize === "string")
+                                        message.fileSize = parseInt(object.fileSize, 10);
+                                    else if (typeof object.fileSize === "number")
+                                        message.fileSize = object.fileSize;
+                                    else if (typeof object.fileSize === "object")
+                                        message.fileSize = new $util.LongBits(object.fileSize.low >>> 0, object.fileSize.high >>> 0).toNumber();
+                                return message;
+                            };
+
+                            VideoContent.toObject = function toObject(message, options, q) {
+                                if (!options)
+                                    options = {};
+                                if (q === undefined)
+                                    q = 0;
+                                if (q > $util.recursionLimit)
+                                    throw Error("max depth exceeded");
+                                let object = {};
+                                if (options.defaults) {
+                                    object.videoUrl = "";
+                                    object.fileName = "";
+                                    if ($util.Long) {
+                                        let long = new $util.Long(0, 0, false);
+                                        object.fileSize = options.longs === String ? long.toString() : options.longs === Number ? long.toNumber() : typeof BigInt !== "undefined" && options.longs === BigInt ? long.toBigInt() : long;
+                                    } else
+                                        object.fileSize = options.longs === String ? "0" : typeof BigInt !== "undefined" && options.longs === BigInt ? BigInt("0") : 0;
+                                }
+                                if (message.videoUrl != null && Object.hasOwnProperty.call(message, "videoUrl"))
+                                    object.videoUrl = message.videoUrl;
+                                if (message.fileName != null && Object.hasOwnProperty.call(message, "fileName"))
+                                    object.fileName = message.fileName;
+                                if (message.fileSize != null && Object.hasOwnProperty.call(message, "fileSize"))
+                                    if (typeof BigInt !== "undefined" && options.longs === BigInt)
+                                        object.fileSize = typeof message.fileSize === "number" ? BigInt(message.fileSize) : $util.Long.fromBits(message.fileSize.low >>> 0, message.fileSize.high >>> 0, false).toBigInt();
+                                    else if (typeof message.fileSize === "number")
+                                        object.fileSize = options.longs === String ? String(message.fileSize) : message.fileSize;
+                                    else
+                                        object.fileSize = options.longs === String ? $util.Long.prototype.toString.call(message.fileSize) : options.longs === Number ? new $util.LongBits(message.fileSize.low >>> 0, message.fileSize.high >>> 0).toNumber() : message.fileSize;
+                                return object;
+                            };
+
+                            VideoContent.prototype.toJSON = function toJSON() {
+                                return this.constructor.toObject(this, $protobuf.util.toJSONOptions);
+                            };
+
+                            VideoContent.getTypeUrl = function getTypeUrl(typeUrlPrefix) {
+                                if (typeUrlPrefix === undefined) {
+                                    typeUrlPrefix = "type.googleapis.com";
+                                }
+                                return typeUrlPrefix + "/io.github.xiaotang.novartc.server.proto.VideoContent";
+                            };
+
+                            return VideoContent;
+                        })();
+
+                        proto.AudioContent = (function() {
+
+                            function AudioContent(properties) {
+                                if (properties)
+                                    for (let keys = Object.keys(properties), i = 0; i < keys.length; ++i)
+                                        if (properties[keys[i]] != null && keys[i] !== "__proto__")
+                                            this[keys[i]] = properties[keys[i]];
+                            }
+
+                            AudioContent.prototype.audioUrl = "";
+                            AudioContent.prototype.fileName = "";
+                            AudioContent.prototype.fileSize = $util.Long ? $util.Long.fromBits(0,0,false) : 0;
+                            AudioContent.prototype.durationSeconds = $util.Long ? $util.Long.fromBits(0,0,false) : 0;
+
+                            AudioContent.create = function create(properties) {
+                                return new AudioContent(properties);
+                            };
+
+                            AudioContent.encode = function encode(message, writer, q) {
+                                if (!writer)
+                                    writer = $Writer.create();
+                                if (q === undefined)
+                                    q = 0;
+                                if (q > $util.recursionLimit)
+                                    throw Error("max depth exceeded");
+                                if (message.audioUrl != null && Object.hasOwnProperty.call(message, "audioUrl"))
+                                    writer.uint32(10).string(message.audioUrl);
+                                if (message.fileName != null && Object.hasOwnProperty.call(message, "fileName"))
+                                    writer.uint32(18).string(message.fileName);
+                                if (message.fileSize != null && Object.hasOwnProperty.call(message, "fileSize"))
+                                    writer.uint32(24).int64(message.fileSize);
+                                if (message.durationSeconds != null && Object.hasOwnProperty.call(message, "durationSeconds"))
+                                    writer.uint32(32).int64(message.durationSeconds);
+                                return writer;
+                            };
+
+                            AudioContent.encodeDelimited = function encodeDelimited(message, writer) {
+                                return this.encode(message, writer && writer.len ? writer.fork() : writer).ldelim();
+                            };
+
+                            AudioContent.decode = function decode(reader, length, error, long) {
+                                if (!(reader instanceof $Reader))
+                                    reader = $Reader.create(reader);
+                                if (long === undefined)
+                                    long = 0;
+                                if (long > $Reader.recursionLimit)
+                                    throw Error("maximum nesting depth exceeded");
+                                let end = length === undefined ? reader.len : reader.pos + length, message = new $root.io.github.xiaotang.novartc.server.proto.AudioContent();
+                                while (reader.pos < end) {
+                                    let tag = reader.uint32();
+                                    if (tag === error)
+                                        break;
+                                    switch (tag >>> 3) {
+                                    case 1: {
+                                            message.audioUrl = reader.string();
+                                            break;
+                                        }
+                                    case 2: {
+                                            message.fileName = reader.string();
+                                            break;
+                                        }
+                                    case 3: {
+                                            message.fileSize = reader.int64();
+                                            break;
+                                        }
+                                    case 4: {
+                                            message.durationSeconds = reader.int64();
+                                            break;
+                                        }
+                                    default:
+                                        reader.skipType(tag & 7, long);
+                                        break;
+                                    }
+                                }
+                                return message;
+                            };
+
+                            AudioContent.decodeDelimited = function decodeDelimited(reader) {
+                                if (!(reader instanceof $Reader))
+                                    reader = new $Reader(reader);
+                                return this.decode(reader, reader.uint32());
+                            };
+
+                            AudioContent.verify = function verify(message, long) {
+                                if (typeof message !== "object" || message === null)
+                                    return "object expected";
+                                if (long === undefined)
+                                    long = 0;
+                                if (long > $util.recursionLimit)
+                                    return "maximum nesting depth exceeded";
+                                if (message.audioUrl != null && Object.hasOwnProperty.call(message, "audioUrl"))
+                                    if (!$util.isString(message.audioUrl))
+                                        return "audioUrl: string expected";
+                                if (message.fileName != null && Object.hasOwnProperty.call(message, "fileName"))
+                                    if (!$util.isString(message.fileName))
+                                        return "fileName: string expected";
+                                if (message.fileSize != null && Object.hasOwnProperty.call(message, "fileSize"))
+                                    if (!$util.isInteger(message.fileSize) && !(message.fileSize && $util.isInteger(message.fileSize.low) && $util.isInteger(message.fileSize.high)))
+                                        return "fileSize: integer|Long expected";
+                                if (message.durationSeconds != null && Object.hasOwnProperty.call(message, "durationSeconds"))
+                                    if (!$util.isInteger(message.durationSeconds) && !(message.durationSeconds && $util.isInteger(message.durationSeconds.low) && $util.isInteger(message.durationSeconds.high)))
+                                        return "durationSeconds: integer|Long expected";
+                                return null;
+                            };
+
+                            AudioContent.fromObject = function fromObject(object, long) {
+                                if (object instanceof $root.io.github.xiaotang.novartc.server.proto.AudioContent)
+                                    return object;
+                                if (!$util.isObject(object))
+                                    throw TypeError(".io.github.xiaotang.novartc.server.proto.AudioContent: object expected");
+                                if (long === undefined)
+                                    long = 0;
+                                if (long > $util.recursionLimit)
+                                    throw Error("maximum nesting depth exceeded");
+                                let message = new $root.io.github.xiaotang.novartc.server.proto.AudioContent();
+                                if (object.audioUrl != null)
+                                    message.audioUrl = String(object.audioUrl);
+                                if (object.fileName != null)
+                                    message.fileName = String(object.fileName);
+                                if (object.fileSize != null)
+                                    if ($util.Long)
+                                        message.fileSize = $util.Long.fromValue(object.fileSize, false);
+                                    else if (typeof object.fileSize === "string")
+                                        message.fileSize = parseInt(object.fileSize, 10);
+                                    else if (typeof object.fileSize === "number")
+                                        message.fileSize = object.fileSize;
+                                    else if (typeof object.fileSize === "object")
+                                        message.fileSize = new $util.LongBits(object.fileSize.low >>> 0, object.fileSize.high >>> 0).toNumber();
+                                if (object.durationSeconds != null)
+                                    if ($util.Long)
+                                        message.durationSeconds = $util.Long.fromValue(object.durationSeconds, false);
+                                    else if (typeof object.durationSeconds === "string")
+                                        message.durationSeconds = parseInt(object.durationSeconds, 10);
+                                    else if (typeof object.durationSeconds === "number")
+                                        message.durationSeconds = object.durationSeconds;
+                                    else if (typeof object.durationSeconds === "object")
+                                        message.durationSeconds = new $util.LongBits(object.durationSeconds.low >>> 0, object.durationSeconds.high >>> 0).toNumber();
+                                return message;
+                            };
+
+                            AudioContent.toObject = function toObject(message, options, q) {
+                                if (!options)
+                                    options = {};
+                                if (q === undefined)
+                                    q = 0;
+                                if (q > $util.recursionLimit)
+                                    throw Error("max depth exceeded");
+                                let object = {};
+                                if (options.defaults) {
+                                    object.audioUrl = "";
+                                    object.fileName = "";
+                                    if ($util.Long) {
+                                        let long = new $util.Long(0, 0, false);
+                                        object.fileSize = options.longs === String ? long.toString() : options.longs === Number ? long.toNumber() : typeof BigInt !== "undefined" && options.longs === BigInt ? long.toBigInt() : long;
+                                    } else
+                                        object.fileSize = options.longs === String ? "0" : typeof BigInt !== "undefined" && options.longs === BigInt ? BigInt("0") : 0;
+                                    if ($util.Long) {
+                                        let long = new $util.Long(0, 0, false);
+                                        object.durationSeconds = options.longs === String ? long.toString() : options.longs === Number ? long.toNumber() : typeof BigInt !== "undefined" && options.longs === BigInt ? long.toBigInt() : long;
+                                    } else
+                                        object.durationSeconds = options.longs === String ? "0" : typeof BigInt !== "undefined" && options.longs === BigInt ? BigInt("0") : 0;
+                                }
+                                if (message.audioUrl != null && Object.hasOwnProperty.call(message, "audioUrl"))
+                                    object.audioUrl = message.audioUrl;
+                                if (message.fileName != null && Object.hasOwnProperty.call(message, "fileName"))
+                                    object.fileName = message.fileName;
+                                if (message.fileSize != null && Object.hasOwnProperty.call(message, "fileSize"))
+                                    if (typeof BigInt !== "undefined" && options.longs === BigInt)
+                                        object.fileSize = typeof message.fileSize === "number" ? BigInt(message.fileSize) : $util.Long.fromBits(message.fileSize.low >>> 0, message.fileSize.high >>> 0, false).toBigInt();
+                                    else if (typeof message.fileSize === "number")
+                                        object.fileSize = options.longs === String ? String(message.fileSize) : message.fileSize;
+                                    else
+                                        object.fileSize = options.longs === String ? $util.Long.prototype.toString.call(message.fileSize) : options.longs === Number ? new $util.LongBits(message.fileSize.low >>> 0, message.fileSize.high >>> 0).toNumber() : message.fileSize;
+                                if (message.durationSeconds != null && Object.hasOwnProperty.call(message, "durationSeconds"))
+                                    if (typeof BigInt !== "undefined" && options.longs === BigInt)
+                                        object.durationSeconds = typeof message.durationSeconds === "number" ? BigInt(message.durationSeconds) : $util.Long.fromBits(message.durationSeconds.low >>> 0, message.durationSeconds.high >>> 0, false).toBigInt();
+                                    else if (typeof message.durationSeconds === "number")
+                                        object.durationSeconds = options.longs === String ? String(message.durationSeconds) : message.durationSeconds;
+                                    else
+                                        object.durationSeconds = options.longs === String ? $util.Long.prototype.toString.call(message.durationSeconds) : options.longs === Number ? new $util.LongBits(message.durationSeconds.low >>> 0, message.durationSeconds.high >>> 0).toNumber() : message.durationSeconds;
+                                return object;
+                            };
+
+                            AudioContent.prototype.toJSON = function toJSON() {
+                                return this.constructor.toObject(this, $protobuf.util.toJSONOptions);
+                            };
+
+                            AudioContent.getTypeUrl = function getTypeUrl(typeUrlPrefix) {
+                                if (typeUrlPrefix === undefined) {
+                                    typeUrlPrefix = "type.googleapis.com";
+                                }
+                                return typeUrlPrefix + "/io.github.xiaotang.novartc.server.proto.AudioContent";
+                            };
+
+                            return AudioContent;
+                        })();
+
+                        proto.RecallContent = (function() {
+
+                            function RecallContent(properties) {
+                                if (properties)
+                                    for (let keys = Object.keys(properties), i = 0; i < keys.length; ++i)
+                                        if (properties[keys[i]] != null && keys[i] !== "__proto__")
+                                            this[keys[i]] = properties[keys[i]];
+                            }
+
+                            RecallContent.prototype.recallMessageId = "";
+                            RecallContent.prototype.operatorId = "";
+
+                            RecallContent.create = function create(properties) {
+                                return new RecallContent(properties);
+                            };
+
+                            RecallContent.encode = function encode(message, writer, q) {
+                                if (!writer)
+                                    writer = $Writer.create();
+                                if (q === undefined)
+                                    q = 0;
+                                if (q > $util.recursionLimit)
+                                    throw Error("max depth exceeded");
+                                if (message.recallMessageId != null && Object.hasOwnProperty.call(message, "recallMessageId"))
+                                    writer.uint32(10).string(message.recallMessageId);
+                                if (message.operatorId != null && Object.hasOwnProperty.call(message, "operatorId"))
+                                    writer.uint32(18).string(message.operatorId);
+                                return writer;
+                            };
+
+                            RecallContent.encodeDelimited = function encodeDelimited(message, writer) {
+                                return this.encode(message, writer && writer.len ? writer.fork() : writer).ldelim();
+                            };
+
+                            RecallContent.decode = function decode(reader, length, error, long) {
+                                if (!(reader instanceof $Reader))
+                                    reader = $Reader.create(reader);
+                                if (long === undefined)
+                                    long = 0;
+                                if (long > $Reader.recursionLimit)
+                                    throw Error("maximum nesting depth exceeded");
+                                let end = length === undefined ? reader.len : reader.pos + length, message = new $root.io.github.xiaotang.novartc.server.proto.RecallContent();
+                                while (reader.pos < end) {
+                                    let tag = reader.uint32();
+                                    if (tag === error)
+                                        break;
+                                    switch (tag >>> 3) {
+                                    case 1: {
+                                            message.recallMessageId = reader.string();
+                                            break;
+                                        }
+                                    case 2: {
+                                            message.operatorId = reader.string();
+                                            break;
+                                        }
+                                    default:
+                                        reader.skipType(tag & 7, long);
+                                        break;
+                                    }
+                                }
+                                return message;
+                            };
+
+                            RecallContent.decodeDelimited = function decodeDelimited(reader) {
+                                if (!(reader instanceof $Reader))
+                                    reader = new $Reader(reader);
+                                return this.decode(reader, reader.uint32());
+                            };
+
+                            RecallContent.verify = function verify(message, long) {
+                                if (typeof message !== "object" || message === null)
+                                    return "object expected";
+                                if (long === undefined)
+                                    long = 0;
+                                if (long > $util.recursionLimit)
+                                    return "maximum nesting depth exceeded";
+                                if (message.recallMessageId != null && Object.hasOwnProperty.call(message, "recallMessageId"))
+                                    if (!$util.isString(message.recallMessageId))
+                                        return "recallMessageId: string expected";
+                                if (message.operatorId != null && Object.hasOwnProperty.call(message, "operatorId"))
+                                    if (!$util.isString(message.operatorId))
+                                        return "operatorId: string expected";
+                                return null;
+                            };
+
+                            RecallContent.fromObject = function fromObject(object, long) {
+                                if (object instanceof $root.io.github.xiaotang.novartc.server.proto.RecallContent)
+                                    return object;
+                                if (!$util.isObject(object))
+                                    throw TypeError(".io.github.xiaotang.novartc.server.proto.RecallContent: object expected");
+                                if (long === undefined)
+                                    long = 0;
+                                if (long > $util.recursionLimit)
+                                    throw Error("maximum nesting depth exceeded");
+                                let message = new $root.io.github.xiaotang.novartc.server.proto.RecallContent();
+                                if (object.recallMessageId != null)
+                                    message.recallMessageId = String(object.recallMessageId);
+                                if (object.operatorId != null)
+                                    message.operatorId = String(object.operatorId);
+                                return message;
+                            };
+
+                            RecallContent.toObject = function toObject(message, options, q) {
+                                if (!options)
+                                    options = {};
+                                if (q === undefined)
+                                    q = 0;
+                                if (q > $util.recursionLimit)
+                                    throw Error("max depth exceeded");
+                                let object = {};
+                                if (options.defaults) {
+                                    object.recallMessageId = "";
+                                    object.operatorId = "";
+                                }
+                                if (message.recallMessageId != null && Object.hasOwnProperty.call(message, "recallMessageId"))
+                                    object.recallMessageId = message.recallMessageId;
+                                if (message.operatorId != null && Object.hasOwnProperty.call(message, "operatorId"))
+                                    object.operatorId = message.operatorId;
+                                return object;
+                            };
+
+                            RecallContent.prototype.toJSON = function toJSON() {
+                                return this.constructor.toObject(this, $protobuf.util.toJSONOptions);
+                            };
+
+                            RecallContent.getTypeUrl = function getTypeUrl(typeUrlPrefix) {
+                                if (typeUrlPrefix === undefined) {
+                                    typeUrlPrefix = "type.googleapis.com";
+                                }
+                                return typeUrlPrefix + "/io.github.xiaotang.novartc.server.proto.RecallContent";
+                            };
+
+                            return RecallContent;
                         })();
 
                         proto.Presence = (function() {
@@ -1240,11 +1920,15 @@ export const io = $root.io = (() => {
                             MsgBody.prototype.authMessage = null;
                             MsgBody.prototype.presenceMessage = null;
                             MsgBody.prototype.friendRequestEvent = null;
+                            MsgBody.prototype.fileContent = null;
+                            MsgBody.prototype.videoContent = null;
+                            MsgBody.prototype.audioContent = null;
+                            MsgBody.prototype.recallContent = null;
 
                             let $oneOfFields;
 
                             Object.defineProperty(MsgBody.prototype, "content", {
-                                get: $util.oneOfGetter($oneOfFields = ["textContent", "imageContent", "textAndImageContent", "pongPing", "pongResponse", "authMessage", "presenceMessage", "friendRequestEvent"]),
+                                get: $util.oneOfGetter($oneOfFields = ["textContent", "imageContent", "textAndImageContent", "pongPing", "pongResponse", "authMessage", "presenceMessage", "friendRequestEvent", "fileContent", "videoContent", "audioContent", "recallContent"]),
                                 set: $util.oneOfSetter($oneOfFields)
                             });
 
@@ -1289,6 +1973,14 @@ export const io = $root.io = (() => {
                                     $root.io.github.xiaotang.novartc.server.proto.Presence.encode(message.presenceMessage, writer.uint32(114).fork(), q + 1).ldelim();
                                 if (message.friendRequestEvent != null && Object.hasOwnProperty.call(message, "friendRequestEvent"))
                                     $root.io.github.xiaotang.novartc.server.proto.FriendRequestEvent.encode(message.friendRequestEvent, writer.uint32(122).fork(), q + 1).ldelim();
+                                if (message.fileContent != null && Object.hasOwnProperty.call(message, "fileContent"))
+                                    $root.io.github.xiaotang.novartc.server.proto.FileContent.encode(message.fileContent, writer.uint32(130).fork(), q + 1).ldelim();
+                                if (message.videoContent != null && Object.hasOwnProperty.call(message, "videoContent"))
+                                    $root.io.github.xiaotang.novartc.server.proto.VideoContent.encode(message.videoContent, writer.uint32(138).fork(), q + 1).ldelim();
+                                if (message.audioContent != null && Object.hasOwnProperty.call(message, "audioContent"))
+                                    $root.io.github.xiaotang.novartc.server.proto.AudioContent.encode(message.audioContent, writer.uint32(146).fork(), q + 1).ldelim();
+                                if (message.recallContent != null && Object.hasOwnProperty.call(message, "recallContent"))
+                                    $root.io.github.xiaotang.novartc.server.proto.RecallContent.encode(message.recallContent, writer.uint32(154).fork(), q + 1).ldelim();
                                 return writer;
                             };
 
@@ -1369,6 +2061,22 @@ export const io = $root.io = (() => {
                                             message.friendRequestEvent = $root.io.github.xiaotang.novartc.server.proto.FriendRequestEvent.decode(reader, reader.uint32(), undefined, long + 1);
                                             break;
                                         }
+                                    case 16: {
+                                            message.fileContent = $root.io.github.xiaotang.novartc.server.proto.FileContent.decode(reader, reader.uint32(), undefined, long + 1);
+                                            break;
+                                        }
+                                    case 17: {
+                                            message.videoContent = $root.io.github.xiaotang.novartc.server.proto.VideoContent.decode(reader, reader.uint32(), undefined, long + 1);
+                                            break;
+                                        }
+                                    case 18: {
+                                            message.audioContent = $root.io.github.xiaotang.novartc.server.proto.AudioContent.decode(reader, reader.uint32(), undefined, long + 1);
+                                            break;
+                                        }
+                                    case 19: {
+                                            message.recallContent = $root.io.github.xiaotang.novartc.server.proto.RecallContent.decode(reader, reader.uint32(), undefined, long + 1);
+                                            break;
+                                        }
                                     default:
                                         reader.skipType(tag & 7, long);
                                         break;
@@ -1410,6 +2118,7 @@ export const io = $root.io = (() => {
                                     case 9:
                                     case 10:
                                     case 11:
+                                    case 12:
                                         break;
                                     }
                                 if (message.sender != null && Object.hasOwnProperty.call(message, "sender")) {
@@ -1511,6 +2220,46 @@ export const io = $root.io = (() => {
                                             return "friendRequestEvent." + error;
                                     }
                                 }
+                                if (message.fileContent != null && Object.hasOwnProperty.call(message, "fileContent")) {
+                                    if (properties.content === 1)
+                                        return "content: multiple values";
+                                    properties.content = 1;
+                                    {
+                                        let error = $root.io.github.xiaotang.novartc.server.proto.FileContent.verify(message.fileContent, long + 1);
+                                        if (error)
+                                            return "fileContent." + error;
+                                    }
+                                }
+                                if (message.videoContent != null && Object.hasOwnProperty.call(message, "videoContent")) {
+                                    if (properties.content === 1)
+                                        return "content: multiple values";
+                                    properties.content = 1;
+                                    {
+                                        let error = $root.io.github.xiaotang.novartc.server.proto.VideoContent.verify(message.videoContent, long + 1);
+                                        if (error)
+                                            return "videoContent." + error;
+                                    }
+                                }
+                                if (message.audioContent != null && Object.hasOwnProperty.call(message, "audioContent")) {
+                                    if (properties.content === 1)
+                                        return "content: multiple values";
+                                    properties.content = 1;
+                                    {
+                                        let error = $root.io.github.xiaotang.novartc.server.proto.AudioContent.verify(message.audioContent, long + 1);
+                                        if (error)
+                                            return "audioContent." + error;
+                                    }
+                                }
+                                if (message.recallContent != null && Object.hasOwnProperty.call(message, "recallContent")) {
+                                    if (properties.content === 1)
+                                        return "content: multiple values";
+                                    properties.content = 1;
+                                    {
+                                        let error = $root.io.github.xiaotang.novartc.server.proto.RecallContent.verify(message.recallContent, long + 1);
+                                        if (error)
+                                            return "recallContent." + error;
+                                    }
+                                }
                                 return null;
                             };
 
@@ -1581,6 +2330,10 @@ export const io = $root.io = (() => {
                                 case 11:
                                     message.messageType = 11;
                                     break;
+                                case "RECALL":
+                                case 12:
+                                    message.messageType = 12;
+                                    break;
                                 }
                                 if (object.sender != null) {
                                     if (!$util.isObject(object.sender))
@@ -1647,6 +2400,26 @@ export const io = $root.io = (() => {
                                     if (!$util.isObject(object.friendRequestEvent))
                                         throw TypeError(".io.github.xiaotang.novartc.server.proto.MsgBody.friendRequestEvent: object expected");
                                     message.friendRequestEvent = $root.io.github.xiaotang.novartc.server.proto.FriendRequestEvent.fromObject(object.friendRequestEvent, long + 1);
+                                }
+                                if (object.fileContent != null) {
+                                    if (!$util.isObject(object.fileContent))
+                                        throw TypeError(".io.github.xiaotang.novartc.server.proto.MsgBody.fileContent: object expected");
+                                    message.fileContent = $root.io.github.xiaotang.novartc.server.proto.FileContent.fromObject(object.fileContent, long + 1);
+                                }
+                                if (object.videoContent != null) {
+                                    if (!$util.isObject(object.videoContent))
+                                        throw TypeError(".io.github.xiaotang.novartc.server.proto.MsgBody.videoContent: object expected");
+                                    message.videoContent = $root.io.github.xiaotang.novartc.server.proto.VideoContent.fromObject(object.videoContent, long + 1);
+                                }
+                                if (object.audioContent != null) {
+                                    if (!$util.isObject(object.audioContent))
+                                        throw TypeError(".io.github.xiaotang.novartc.server.proto.MsgBody.audioContent: object expected");
+                                    message.audioContent = $root.io.github.xiaotang.novartc.server.proto.AudioContent.fromObject(object.audioContent, long + 1);
+                                }
+                                if (object.recallContent != null) {
+                                    if (!$util.isObject(object.recallContent))
+                                        throw TypeError(".io.github.xiaotang.novartc.server.proto.MsgBody.recallContent: object expected");
+                                    message.recallContent = $root.io.github.xiaotang.novartc.server.proto.RecallContent.fromObject(object.recallContent, long + 1);
                                 }
                                 return message;
                             };
@@ -1730,6 +2503,26 @@ export const io = $root.io = (() => {
                                     object.friendRequestEvent = $root.io.github.xiaotang.novartc.server.proto.FriendRequestEvent.toObject(message.friendRequestEvent, options, q + 1);
                                     if (options.oneofs)
                                         object.content = "friendRequestEvent";
+                                }
+                                if (message.fileContent != null && Object.hasOwnProperty.call(message, "fileContent")) {
+                                    object.fileContent = $root.io.github.xiaotang.novartc.server.proto.FileContent.toObject(message.fileContent, options, q + 1);
+                                    if (options.oneofs)
+                                        object.content = "fileContent";
+                                }
+                                if (message.videoContent != null && Object.hasOwnProperty.call(message, "videoContent")) {
+                                    object.videoContent = $root.io.github.xiaotang.novartc.server.proto.VideoContent.toObject(message.videoContent, options, q + 1);
+                                    if (options.oneofs)
+                                        object.content = "videoContent";
+                                }
+                                if (message.audioContent != null && Object.hasOwnProperty.call(message, "audioContent")) {
+                                    object.audioContent = $root.io.github.xiaotang.novartc.server.proto.AudioContent.toObject(message.audioContent, options, q + 1);
+                                    if (options.oneofs)
+                                        object.content = "audioContent";
+                                }
+                                if (message.recallContent != null && Object.hasOwnProperty.call(message, "recallContent")) {
+                                    object.recallContent = $root.io.github.xiaotang.novartc.server.proto.RecallContent.toObject(message.recallContent, options, q + 1);
+                                    if (options.oneofs)
+                                        object.content = "recallContent";
                                 }
                                 return object;
                             };

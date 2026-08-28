@@ -60,6 +60,10 @@ function normalizeChat(vo) {
 function summaryOf(message) {
     if (message.type === 'image') return '[图片]';
     if (message.type === 'textAndImage') return message.text || '[图文]';
+    if (message.type === 'video') return '[视频]';
+    if (message.type === 'audio') return '[语音]';
+    if (message.type === 'file') return '[文件]';
+    if (message.type === 'recall') return '[消息已撤回]';
     if (message.type === 'system') return message.text || '[系统消息]';
     return message.text || '';
 }
@@ -241,6 +245,28 @@ export const useChatStore = defineStore('chat', {
         // ---- 发送 ----
 
         async sendText(text) {
+            await this.sendMessage({ type: 'text', text });
+        },
+
+        // 发送图片消息（imageUrl 为文件上传接口返回的地址）
+        async sendImage(imageUrl) {
+            await this.sendMessage({ type: 'image', imageUrl });
+        },
+
+        // 发送附件消息：type ∈ file/video/audio，url/name/size 来自上传结果
+        async sendAttachment({ type, url, name, size, contentType, duration }) {
+            await this.sendMessage({
+                type,
+                fileUrl: url,
+                fileName: name,
+                fileSize: size,
+                contentType,
+                duration,
+            });
+        },
+
+        // 通用发送：本地先推消息占位，再组帧经 WS 发送（文本/图片/附件共用）
+        async sendMessage(payload) {
             const chat = this.currentChat;
             const userStore = useUserStore();
             if (!chat || !userStore.userInfo) {
@@ -248,10 +274,15 @@ export const useChatStore = defineStore('chat', {
             }
             const message = {
                 messageId: uuid(),
-                type: 'text',
+                type: payload.type,
                 isGroup: chat.chatType === 'group',
                 chatId: chat.chatId,
-                text,
+                text: payload.text || '',
+                imageUrl: payload.imageUrl || '',
+                fileUrl: payload.fileUrl || '',
+                fileName: payload.fileName || '',
+                fileSize: payload.fileSize || 0,
+                duration: payload.duration || 0,
                 sender: {
                     userId: userStore.userInfo.userId,
                     username: userStore.userInfo.username,
@@ -264,17 +295,82 @@ export const useChatStore = defineStore('chat', {
             };
             this.pushMessage(chat.chatId, message);
             this.touchConversation(chat.chatId, summaryOf(message), message.timestamp);
+            await this.transmitMessage(message, payload);
+        },
 
+        // 失败重试：按消息上保留的原内容重新组帧发送
+        async retryMessage(messageId) {
+            const list = this.messagesByChat[this.currentChatId] || [];
+            const message = list.find((item) => item.messageId === messageId);
+            if (!message || message.status !== 'failed') {
+                return;
+            }
+            message.status = 'sending';
+            await this.transmitMessage(message, message);
+        },
+
+        // 组帧并经 WS 发送，回写发送状态（发送与重试共用）
+        async transmitMessage(message, payload) {
+            const chat = this.findChat(message.chatId);
+            const userStore = useUserStore();
+            if (!chat || !userStore.userInfo) {
+                message.status = 'failed';
+                return;
+            }
             if (!wsClient || !wsClient.ready) {
                 message.status = 'failed';
                 Notification.warning({ message: '发送失败', description: 'IM 连接未就绪，请稍后重试', position: 'topRight' });
                 return;
             }
-            const frame = buildChatFrame({ chat, me: userStore.userInfo, type: 'text', text });
+            const frame = buildChatFrame({
+                chat,
+                me: userStore.userInfo,
+                type: payload.type,
+                text: payload.text || '',
+                imageUrl: payload.imageUrl || '',
+                fileUrl: payload.fileUrl || '',
+                fileName: payload.fileName || '',
+                fileSize: payload.fileSize || 0,
+                contentType: payload.contentType || '',
+                duration: payload.duration || 0,
+            });
             const sent = wsClient.send(frame);
             message.status = sent ? 'sent' : 'failed';
             if (!sent) {
                 Notification.warning({ message: '发送失败', description: 'IM 连接已断开', position: 'topRight' });
+            }
+        },
+
+        // 撤回自己 2 分钟内的消息：后端校验时限与身份、删除关联文件，成功后本地替换为撤回占位
+        async recallMessage(messageId) {
+            const chat = this.currentChat;
+            if (!chat) {
+                return;
+            }
+            await chatApi.recallMessage(chat.chatId, messageId);
+            const userStore = useUserStore();
+            this.applyRecallToList(chat.chatId, messageId, userStore.userInfo ? userStore.userInfo.userId : '');
+        },
+
+        // 将指定消息替换为撤回占位，并在其为最后一条时更新会话摘要
+        applyRecallToList(chatId, recallMessageId, operatorId) {
+            const list = this.messagesByChat[chatId];
+            if (list) {
+                const index = list.findIndex((item) => item.messageId === recallMessageId);
+                if (index >= 0) {
+                    list.splice(index, 1, {
+                        ...list[index],
+                        type: 'recall',
+                        recallMessageId,
+                        operatorId,
+                        status: 'sent',
+                    });
+                }
+            }
+            const chat = this.findChat(chatId);
+            const last = list && list.length ? list[list.length - 1] : null;
+            if (chat && last && last.messageId === recallMessageId) {
+                chat.lastMessage = '[消息已撤回]';
             }
         },
 
@@ -298,6 +394,14 @@ export const useChatStore = defineStore('chat', {
         // ---- 接收 ----
 
         handleIncoming(message) {
+            // 撤回通知：替换本地对应消息为撤回占位（历史未加载时忽略，重载历史自然可见）
+            if (message.type === 'recall') {
+                if (message.chatId && message.recallMessageId) {
+                    this.applyRecallToList(message.chatId, message.recallMessageId, message.operatorId);
+                }
+                return;
+            }
+
             const chatId = message.chatId;
             if (!chatId) {
                 // 无会话归属的系统消息在 ws 层已单独提示

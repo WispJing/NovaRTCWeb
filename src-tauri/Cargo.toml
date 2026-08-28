@@ -17,6 +17,12 @@ tauri-build = { version = "2", features = [] }
 tauri = { version = "2", features = [] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# 截图（发送图片消息，社区插件 ayangweb/tauri-plugin-screenshots）
+tauri-plugin-screenshots = "2"
+# 麦克风录音（语音消息，社区插件，桌面端输出 WAV）
+tauri-plugin-audio-recorder = "0.1"
+# 读取截图/录音产物用于上传
+tauri-plugin-fs = "2"
 
 [profile.release]
 panic = "abort"

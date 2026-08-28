@@ -1,6 +1,7 @@
 <script setup>
 // 设置抽屉：账号信息 + 通用设置
-// 资料修改后端待补；快捷键/声音/浏览器通知为本地设置
+// 头像修改已对接后端（上传 avatar + /api/user/update-avatar）；
+// 昵称等资料修改后端待补；快捷键/声音/浏览器通知为本地设置
 
 import { ref } from 'vue';
 import { Button, Drawer, Notification, Radio, Switch } from 'animal-island-vue';
@@ -9,6 +10,17 @@ import { useUserStore } from '@/stores/user.js';
 import { useSettingStore } from '@/stores/setting.js';
 import { pendingFeature } from '@/utils/pending.js';
 import { requestNotifyPermission } from '@/utils/notify.js';
+import { uploadFile } from '@/api/file.js';
+import { updateAvatar } from '@/api/user.js';
+import { setUserInfo } from '@/utils/storage.js';
+import {
+    IMAGE_EXTENSIONS,
+    MAX_AVATAR_MB,
+    notifyInvalidFile,
+    pickFile,
+    toAccept,
+    validateFile,
+} from '@/utils/upload.js';
 
 const props = defineProps({
     open: { type: Boolean, default: false },
@@ -18,6 +30,37 @@ const emit = defineEmits(['update:open']);
 
 const userStore = useUserStore();
 const settingStore = useSettingStore();
+
+// 头像上传进行中
+const avatarUploading = ref(false);
+
+// 更换头像：选图 → 上传（bizType=avatar）→ 后端按 fileId 落库 → 本地同步
+async function changeAvatar() {
+    if (avatarUploading.value || !userStore.userInfo) return;
+    const file = await pickFile(toAccept(IMAGE_EXTENSIONS));
+    if (!file) return;
+    const error = validateFile(file, IMAGE_EXTENSIONS, MAX_AVATAR_MB);
+    if (error) {
+        notifyInvalidFile(error);
+        return;
+    }
+    avatarUploading.value = true;
+    try {
+        const uploaded = await uploadFile(file, 'avatar');
+        const result = await updateAvatar(uploaded.fileId);
+        userStore.userInfo = { ...userStore.userInfo, avatarUrl: result.avatarUrl };
+        setUserInfo(userStore.userInfo);
+        Notification.success({
+            message: '头像已更新',
+            position: 'topRight',
+            duration: 2,
+        });
+    } catch {
+        // 错误提示由 request.js 统一弹出
+    } finally {
+        avatarUploading.value = false;
+    }
+}
 
 const SEND_KEY_OPTIONS = [
     { label: 'Enter 发送（Shift+Enter 换行）', value: 'enter' },
@@ -59,11 +102,17 @@ function close() {
             <div class="setting__section">
                 <div class="setting__label">账号信息</div>
                 <div class="setting__account">
-                    <AiAvatar
-                        :name="userStore.userInfo ? userStore.userInfo.username : ''"
-                        :src="userStore.userInfo ? userStore.userInfo.avatarUrl : ''"
-                        :size="52"
-                    />
+                    <!-- 头像：悬停显示「更换头像」，点击上传新头像 -->
+                    <div class="setting__avatar-wrap" @click="changeAvatar">
+                        <AiAvatar
+                            :name="userStore.userInfo ? userStore.userInfo.username : ''"
+                            :src="userStore.userInfo ? userStore.userInfo.avatarUrl : ''"
+                            :size="52"
+                        />
+                        <div class="setting__avatar-mask">
+                            {{ avatarUploading ? '上传中…' : '更换头像' }}
+                        </div>
+                    </div>
                     <div class="setting__account-info">
                         <div class="setting__name">
                             {{ userStore.userInfo ? userStore.userInfo.username : '' }}
@@ -147,6 +196,36 @@ function close() {
         display: flex;
         gap: 12px;
         align-items: center;
+    }
+
+    &__avatar-wrap {
+        position: relative;
+        width: 52px;
+        height: 52px;
+        flex-shrink: 0;
+        border-radius: 50%;
+        cursor: pointer;
+
+        &:hover .setting__avatar-mask {
+            opacity: 1;
+        }
+    }
+
+    &__avatar-mask {
+        position: absolute;
+        inset: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        border-radius: 50%;
+        background: rgba(61, 52, 40, 0.55);
+        color: #fff;
+        font-size: 11px;
+        font-weight: 700;
+        text-align: center;
+        opacity: 0;
+        transition: opacity var(--d-fast) var(--ease);
+        pointer-events: none;
     }
 
     &__account-info {

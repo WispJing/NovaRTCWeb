@@ -341,7 +341,7 @@
   resolved "https://registry.yarnpkg.com/@rollup/rollup-win32-x64-msvc/-/rollup-win32-x64-msvc-4.63.0.tgz#2cfd1741b6693f78debdde1a5d4faa05bb75a349"
   integrity sha512-hncn90N4sOky0L2LKE5oESKLbxCPeVo4eLA2LSMoDzM+879ml4WSr+Rr4DWknNIVVvS1Hirkc9hx02W6YxS8rQ==
 
-"@tauri-apps/api@^2.11.1":
+"@tauri-apps/api@>=2.0.0-beta.6", "@tauri-apps/api@^2.11.0", "@tauri-apps/api@^2.11.1":
   version "2.11.1"
   resolved "https://registry.npmmirror.com/@tauri-apps/api/-/api-2.11.1.tgz#cd6b13fc26403ca095a02e39ecdbec8048d2872d"
   integrity sha512-M2FPuYND2m+wh5hfW9ZpSdxMPdEJovPBWwoHJmwUpysTYNHaOkVFN419m/K0LIgjb/7KU2vBgsUepJWugQCvAA==
@@ -417,6 +417,13 @@
     "@tauri-apps/cli-win32-arm64-msvc" "2.11.4"
     "@tauri-apps/cli-win32-ia32-msvc" "2.11.4"
     "@tauri-apps/cli-win32-x64-msvc" "2.11.4"
+
+"@tauri-apps/plugin-fs@^2.5.1":
+  version "2.5.1"
+  resolved "https://registry.npmmirror.com/@tauri-apps/plugin-fs/-/plugin-fs-2.5.1.tgz#e1b8643d41c74251699fcdecc800877d18a4a6fc"
+  integrity sha512-9Lz+Jopp6QyeEWhlpkMx4R/+P9HgR+AVAI4vOZhlT8Xaymtz8iVI/Ov984/XTqgJz/5gz5NretqPB/XEMS3NhQ==
+  dependencies:
+    "@tauri-apps/api" "^2.11.0"
 
 "@types/estree@1.0.9":
   version "1.0.9"
@@ -1360,6 +1367,20 @@ supports-color@^7.1.0:
   integrity sha512-qpCAvRl9stuOHveKsn7HncJRvv501qIacKzQlO/+Lwxc9+0q2wLyv4Dfvt80/DPn2pqOBsJdDiogXGR9+OvwRw==
   dependencies:
     has-flag "^4.0.0"
+
+tauri-plugin-audio-recorder-api@^0.1.2:
+  version "0.1.2"
+  resolved "https://registry.npmmirror.com/tauri-plugin-audio-recorder-api/-/tauri-plugin-audio-recorder-api-0.1.2.tgz#a6b859a43bcec0cc2edba07704e4784b6e2a8dee"
+  integrity sha512-uONGYZizGpdu50NMx0ucOva2TAWv5lUPINg5vZs7GEzWcNfsJi6DrUPr/QWQV4QBmwuhM9NeulZp5ssQ3QDBQw==
+  dependencies:
+    "@tauri-apps/api" "^2.11.1"
+
+tauri-plugin-screenshots-api@^2.2.0:
+  version "2.2.0"
+  resolved "https://registry.npmmirror.com/tauri-plugin-screenshots-api/-/tauri-plugin-screenshots-api-2.2.0.tgz#84c5b4b8499e963f7f89c045ec67f13c05f8b1d0"
+  integrity sha512-xNG5yH6kl+Mk/969tFimIxZa6y6eVgarbsEVAJIpERYBlYoNfWCDdI3nW111UOQjWi6zG/RkGjUMLlVy12a3Sg==
+  dependencies:
+    "@tauri-apps/api" ">=2.0.0-beta.6"
 
 tmp@^0.2.1:
   version "0.2.7"

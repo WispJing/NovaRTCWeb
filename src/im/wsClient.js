@@ -197,6 +197,7 @@ export class ImWebSocket {
             case MessageType.VIDEO:
             case MessageType.AUDIO:
             case MessageType.FILE:
+            case MessageType.RECALL:
             case MessageType.SYSTEM: {
                 const normalized = normalizeIncoming(msg, this.userId);
                 if (normalized.type === 'system' && !normalized.chatId) {

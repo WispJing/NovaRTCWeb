@@ -20,3 +20,8 @@ export function getHistory(chatId, beforeChatSeq, limit = 20) {
 export function markRead(chatId) {
     return request.post('/chat/read', { chatId });
 }
+
+// 撤回自己 2 分钟内发送的消息（后端校验身份与时限，并删除关联文件）
+export function recallMessage(chatId, messageId) {
+    return request.post('/chat/recall', { chatId, messageId });
+}

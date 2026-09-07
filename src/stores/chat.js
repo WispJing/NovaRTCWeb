@@ -348,6 +348,7 @@ export const useChatStore = defineStore('chat', {
                 chat,
                 me: userStore.userInfo,
                 type: payload.type,
+                timestamp: message.timestamp,
                 text: payload.text || '',
                 imageUrl: payload.imageUrl || '',
                 fileUrl: payload.fileUrl || '',

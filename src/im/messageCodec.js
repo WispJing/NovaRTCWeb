@@ -75,6 +75,7 @@ export function buildChatFrame({
     chat,
     me,
     type,
+    timestamp = Date.now(),
     text = '',
     imageUrl = '',
     imageDescription = '',
@@ -86,7 +87,8 @@ export function buildChatFrame({
 }) {
     const fields = {
         messageType: FRAME_TYPES[type] || MessageType.TEXT,
-        timestamp: Date.now(),
+        // 复用本地临时消息的时间戳，服务端回推时才能准确替换发送中的气泡。
+        timestamp,
         isGroup: chat.chatType === 'group',
         sender: { userId: me.userId, username: me.username, avatarUrl: me.avatarUrl || '' },
     };

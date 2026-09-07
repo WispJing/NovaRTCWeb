@@ -133,7 +133,7 @@ async function loadOlder() {
             description="发送第一条消息，开始聊天吧"
         />
 
-        <template v-for="(message, index) in messages" :key="message.messageId || index">
+        <template v-for="(message, index) in messages" :key="message.messageId || message.localId || index">
             <div v-if="showTimeDivider(index)" class="msg-list__time">
                 {{ formatMessageTime(message.timestamp) }}
             </div>

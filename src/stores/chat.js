@@ -273,7 +273,9 @@ export const useChatStore = defineStore('chat', {
                 return;
             }
             const message = {
-                messageId: uuid(),
+                // messageId 仅接收服务端雪花 ID；localId 只用于发送确认前的本地渲染和重试。
+                messageId: '',
+                localId: uuid(),
                 type: payload.type,
                 isGroup: chat.chatType === 'group',
                 chatId: chat.chatId,
@@ -301,7 +303,9 @@ export const useChatStore = defineStore('chat', {
         // 失败重试：按消息上保留的原内容重新组帧发送
         async retryMessage(messageId) {
             const list = this.messagesByChat[this.currentChatId] || [];
-            const message = list.find((item) => item.messageId === messageId);
+            const message = list.find(
+                (item) => item.messageId === messageId || item.localId === messageId
+            );
             if (!message || message.status !== 'failed') {
                 return;
             }
@@ -335,7 +339,8 @@ export const useChatStore = defineStore('chat', {
                 duration: payload.duration || 0,
             });
             const sent = wsClient.send(frame);
-            message.status = sent ? 'sent' : 'failed';
+            // 写入 Socket 不代表服务端已持久化；收到带雪花 ID 的服务端消息后才标记成功。
+            message.status = sent ? 'sending' : 'failed';
             if (!sent) {
                 Notification.warning({ message: '发送失败', description: 'IM 连接已断开', position: 'topRight' });
             }
@@ -412,6 +417,39 @@ export const useChatStore = defineStore('chat', {
             if (!chat) {
                 chat = this.createConversationFromMessage(message);
                 if (!chat) return;
+            }
+
+            const userStore = useUserStore();
+            const isOwnMessage =
+                message.sender &&
+                userStore.userInfo &&
+                message.sender.userId === userStore.userInfo.userId;
+            if (isOwnMessage) {
+                const list = this.messagesByChat[chatId] || [];
+                // 群聊分发可能再次投递同一条确认消息，按正式 ID 去重。
+                if (message.messageId && list.some((item) => item.messageId === message.messageId)) {
+                    return;
+                }
+                // 服务端原样回传客户端时间戳，按会话内发送顺序合并本地临时气泡。
+                const pendingIndex = list.findIndex(
+                    (item) =>
+                        !item.messageId &&
+                        item.localId &&
+                        item.timestamp === message.timestamp &&
+                        item.type === message.type
+                );
+                if (pendingIndex >= 0) {
+                    list.splice(pendingIndex, 1, {
+                        ...list[pendingIndex],
+                        ...message,
+                        localId: list[pendingIndex].localId,
+                        status: 'sent',
+                    });
+                } else {
+                    this.pushMessage(chatId, { ...message, status: 'sent' });
+                }
+                this.touchConversation(chatId, summaryOf(message), message.timestamp);
+                return;
             }
 
             // 单聊收到对方消息时同步头像/昵称（后端会话列表无消息时头像可能为空）

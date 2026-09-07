@@ -29,6 +29,7 @@ const unsupported = computed(() => props.message.type === 'unknown');
 // 撤回入口可见性：仅自己的普通消息且在 2 分钟窗口内（服务端仍会二次校验）
 const canRecall = computed(() => {
     if (!isMine.value) return false;
+    if (!props.message.messageId || props.message.status !== 'sent') return false;
     if (['recall', 'system', 'unknown'].includes(props.message.type)) return false;
     return Date.now() - (props.message.timestamp || 0) <= RECALL_WINDOW_MS;
 });
@@ -62,7 +63,7 @@ function copyText() {
 }
 
 function retry() {
-    chatStore.retryMessage(props.message.messageId);
+    chatStore.retryMessage(props.message.messageId || props.message.localId);
 }
 
 async function confirmRecall() {

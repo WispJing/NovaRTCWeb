@@ -57,7 +57,7 @@ src/
 ├── views/          # Login / Register / Home（三栏主聊天）/ Manage（占位）/ NotFound
 ├── router/         # hash 模式 + beforeEach 登录守卫
 ├── styles/         # animal-tokens.less（设计 token）/ main.less / mixins.less
-└── utils/          # storage(localStorage) / time / notify / pending / emoji / id(uuid) / upload(选择/校验/白名单) / platform(是否 Tauri)
+└── utils/          # storage(session/localStorage) / time / notify / pending / emoji / id(uuid) / upload(选择/校验/白名单) / platform(是否 Tauri)
 src-tauri/          # Tauri 2 桌面壳：Rust 侧极简（无自定义命令），配置见 tauri.conf.json
 scripts/            # setup-windows-tauri-env.ps1（Windows Rust 环境一键安装）
 docs/               # 移动端 app 页面开发计划（状态：待开发，目标目录 src/views/app/ 尚未创建）
@@ -70,7 +70,7 @@ docs/               # 移动端 app 页面开发计划（状态：待开发，�
 - 全部接口为 `POST` JSON（后端 `@RequestBody`），统一响应 `{code, msg, data}`：`code === 0` 时 `request.js` 直接返回 `data`；其余弹 `Notification.error` 并 reject（error 上带 `code`）。
 - **`Authorization` 头携带裸 JWT（无 `Bearer` 前缀）**——这是后端约定，不要"修正"。
 - 401 / `code===401`：清凭据 + `window.location.hash = '#/login'`（刻意不 import router，避免与 api 层循环依赖）。
-- token / 用户信息存 localStorage（key：`authToken` / `UserInfo` / `ImSetting` / `LoginAccount`，见 `utils/storage.js`）。
+- token / 用户信息存 sessionStorage（key：`authToken` / `UserInfo`），登录身份按浏览器标签页隔离；个人设置 / 记住账号存 localStorage（key：`ImSetting` / `LoginAccount`，见 `utils/storage.js`）。
 
 ### 文件上传与附件消息（`src/api/file.js` / `src/utils/upload.js`）
 
@@ -130,7 +130,7 @@ docs/               # 移动端 app 页面开发计划（状态：待开发，�
 
 ## 安全注意事项
 
-- JWT 存 localStorage（`authToken`），注意 XSS；日志与提示中不得输出 token。
+- JWT 存 sessionStorage（`authToken`），按浏览器标签页隔离；仍需注意 XSS，日志与提示中不得输出 token。
 - Tauri CSP 与 capabilities 是最小权限白名单，放宽需有明确理由。
 - `.env*` 已入库且只含 localhost 默认值；改生产地址时不要把真实凭据写入仓库。
 - **许可证**：animal-island-vue 声明仅限个人学习/研究/非商业用途，商业使用前需与作者确认（README 已有提示）。

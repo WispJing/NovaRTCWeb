@@ -14,6 +14,7 @@ import ChatEditor from '@/components/chat/ChatEditor.vue';
 import GroupPanel from '@/components/chat/GroupPanel.vue';
 import SettingDrawer from '@/components/chat/SettingDrawer.vue';
 import AiEmpty from '@/components/animal/AiEmpty.vue';
+import AiFriendStatusCard from '@/components/animal/AiFriendStatusCard.vue';
 import { useChatStore } from '@/stores/chat.js';
 import { useContactStore } from '@/stores/contact.js';
 import { useUserStore } from '@/stores/user.js';
@@ -43,6 +44,7 @@ async function toggleFullscreen() {
 const activeMenu = ref('message');
 const friendOpen = ref(false);
 const groupPanelOpen = ref(false);
+const friendProfileOpen = ref(false);
 const settingOpen = ref(false);
 const logoutOpen = ref(false);
 const wsEverConnected = ref(false);
@@ -105,6 +107,7 @@ function selectConversation(chat) {
         return;
     }
     friendOpen.value = false;
+    friendProfileOpen.value = false;
     chatStore.openChat(chat.chatId);
 }
 
@@ -177,6 +180,7 @@ async function confirmLogout() {
                     :chat="currentChat"
                     :panel-open="groupPanelOpen"
                     @toggle-panel="groupPanelOpen = !groupPanelOpen"
+                    @open-profile="friendProfileOpen = true"
                 />
                 <MessageList
                     :messages="chatStore.currentMessages"
@@ -211,6 +215,23 @@ async function confirmLogout() {
 
         <!-- 弹层 -->
         <SettingDrawer v-model:open="settingOpen" />
+        <Modal
+            v-if="currentChat && currentChat.chatType === 'single'"
+            v-model:open="friendProfileOpen"
+            title="好友资料"
+            :width="420"
+            :show-footer="false"
+            :typewriter="false"
+            @close="friendProfileOpen = false"
+        >
+            <AiFriendStatusCard
+                :name="currentChat.title"
+                :avatar-url="currentChat.avatarUrl"
+                :online="currentChat.online"
+                :user-num="currentChat.targetUserNum"
+                :last-message-time="currentChat.lastMessageTime"
+            />
+        </Modal>
         <Modal
             v-model:open="logoutOpen"
             title="退出登录？"

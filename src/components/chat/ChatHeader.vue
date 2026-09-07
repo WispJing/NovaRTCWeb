@@ -9,15 +9,12 @@ const props = defineProps({
     panelOpen: { type: Boolean, default: false },
 });
 
-const emit = defineEmits(['togglePanel']);
+const emit = defineEmits(['togglePanel', 'openProfile']);
 
 function call(type) {
     pendingFeature(type === 'voice' ? '语音通话' : '视频通话');
 }
 
-function openGroupManage() {
-    pendingFeature('群管理');
-}
 </script>
 
 <template>
@@ -51,7 +48,7 @@ function openGroupManage() {
                 </Button>
             </Tooltip>
             <Tooltip v-else title="用户资料" placement="bottom">
-                <Button type="text" class="ai-pending-btn" @click="openGroupManage">👤</Button>
+                <Button type="text" @click="emit('openProfile')">👤</Button>
             </Tooltip>
         </div>
     </div>

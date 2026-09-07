@@ -73,6 +73,8 @@ export const useChatStore = defineStore('chat', {
         conversations: [],
         currentChatId: null,
         messagesByChat: {},
+        // 记录本次登录期间收到的撤回，防止并发历史请求或延迟 WS 消息恢复原内容。
+        recalledMessageIdsByChat: {},
         cursors: {},
         historyLoading: false,
         wsStatus: false,
@@ -165,6 +167,7 @@ export const useChatStore = defineStore('chat', {
                 const page = await chatApi.getHistory(chatId, null, HISTORY_LIMIT);
                 const records = (page.records || [])
                     .map((record) => this.normalizeRecord(record))
+                    .map((message) => this.applyKnownRecall(message))
                     .reverse(); // 接口倒序返回，前端按时间升序保存
                 this.messagesByChat[chatId] = records;
                 this.cursors[chatId] = {
@@ -187,6 +190,7 @@ export const useChatStore = defineStore('chat', {
                 const page = await chatApi.getHistory(chatId, cursor.next, HISTORY_LIMIT);
                 const older = (page.records || [])
                     .map((record) => this.normalizeRecord(record))
+                    .map((message) => this.applyKnownRecall(message))
                     .reverse();
                 this.messagesByChat[chatId] = [...older, ...(this.messagesByChat[chatId] || [])];
                 this.cursors[chatId] = {
@@ -200,6 +204,20 @@ export const useChatStore = defineStore('chat', {
 
         normalizeRecord(record) {
             return normalizeHistory(record);
+        },
+
+        // 历史接口可能与撤回请求并发返回旧快照，本地已确认撤回时必须继续显示占位。
+        applyKnownRecall(message) {
+            const recalledIds = this.recalledMessageIdsByChat[message.chatId] || [];
+            if (!message.messageId || !recalledIds.includes(message.messageId)) {
+                return message;
+            }
+            return {
+                ...message,
+                type: 'recall',
+                recallMessageId: message.messageId,
+                status: 'sent',
+            };
         },
 
         // ---- 已读 ----
@@ -359,6 +377,10 @@ export const useChatStore = defineStore('chat', {
 
         // 将指定消息替换为撤回占位，并在其为最后一条时更新会话摘要
         applyRecallToList(chatId, recallMessageId, operatorId) {
+            const recalledIds = this.recalledMessageIdsByChat[chatId] || [];
+            if (!recalledIds.includes(recallMessageId)) {
+                this.recalledMessageIdsByChat[chatId] = [...recalledIds, recallMessageId];
+            }
             const list = this.messagesByChat[chatId];
             if (list) {
                 const index = list.findIndex((item) => item.messageId === recallMessageId);
@@ -381,6 +403,10 @@ export const useChatStore = defineStore('chat', {
 
         pushMessage(chatId, message) {
             const list = this.messagesByChat[chatId] || [];
+            const recalledIds = this.recalledMessageIdsByChat[chatId] || [];
+            if (message.messageId && recalledIds.includes(message.messageId)) {
+                return;
+            }
             if (message.messageId && list.some((item) => item.messageId === message.messageId)) {
                 return;
             }
@@ -622,6 +648,7 @@ export const useChatStore = defineStore('chat', {
             this.conversations = [];
             this.currentChatId = null;
             this.messagesByChat = {};
+            this.recalledMessageIdsByChat = {};
             this.cursors = {};
             this.chatsLoaded = false;
         },

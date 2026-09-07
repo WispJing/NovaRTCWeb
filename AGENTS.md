@@ -6,7 +6,7 @@
 
 本项目是 **NovaRTC IM 的 Web/桌面前端**：动物森友会（动森）风格的即时聊天应用。
 
-- UI 基于组件库 [animal-island-vue](https://github.com/guokaikdg/animal-island-vue)（Vue 3，动森风格）。**组件使用约束：animal-island-vue 已有的组件直接使用，不要重复造轮子；组件库缺失的组件（头像、角标、空态、右键菜单等）必须使用 animal-island-vue Skill 开发**，按其设计规范在本仓库自研（`Ai*` 前缀，放 `components/animal/`）。
+- UI 基于组件库 [animal-island-vue](https://github.com/guokaikdg/animal-island-vue)（Vue 3，动森风格）。**组件使用约束：animal-island-vue 已有的组件直接使用，不要重复造轮子；组件库缺失的组件（头像、角标、空态、右键菜单等）遵循本地 [animal-island-vue Skill](.agents/skills/animal-island-vue/SKILL.md) 开发**，按其设计规范在本仓库自研（`Ai*` 前缀，放 `components/animal/`）。
 - 对接外部仓库 **NovaRTC 后端**（不在本仓库内）：REST `:7000 /api/*`（JSON）+ Netty WebSocket `:9688 /ws`（Protobuf 二进制帧）。
 - 后端已支持的能力真实对接；**后端暂未支持的能力保留 UI 入口，点击统一提示「功能待补」**（见 `src/utils/pending.js`），不要删除这些入口。
 - 同时支持 Web 部署与 Tauri 2 桌面打包（无边框窗口 + 自定义标题栏）。

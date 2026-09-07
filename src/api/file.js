@@ -1,6 +1,6 @@
 // 文件上传接口（后端 FileController，/api/file）
 // 后端为 MinIO 存储：multipart 上传 file + bizType，返回 {fileId, url, ...}，
-// url 为桶公共读直链（开发环境 http://localhost:6000/novartc/...）
+// url 为桶公共读直链（开发环境 http://localhost:9000/novartc/...）
 
 import request from './request';
 

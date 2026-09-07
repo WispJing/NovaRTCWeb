@@ -75,7 +75,7 @@ docs/               # 移动端 app 页面开发计划（状态：待开发，�
 ### 文件上传与附件消息（`src/api/file.js` / `src/utils/upload.js`）
 
 - `POST /api/file/upload` 为 multipart（`file` + `bizType ∈ avatar/image/video/audio/file`）；request.js 默认 Content-Type 为 application/json，**上传必须逐请求覆盖为 `multipart/form-data`**（axios 自动补 boundary），超时放宽到 120s。
-- 文件存 MinIO，返回的 `url` 是桶公共读直链（开发环境 `http://localhost:6000/novartc/...`），浏览器直接加载，不走 vite 代理；扩展名白名单与 20MB 上限必须与后端 `minio` 配置保持一致（`wav` 为桌面录音产物，头像前端收紧到 5MB）。
+- 文件存 MinIO，返回的 `url` 是桶公共读直链（开发环境 `http://localhost:9000/novartc/...`），浏览器直接加载，不走 vite 代理；扩展名白名单与 20MB 上限必须与后端 `minio` 配置保持一致（`wav` 为桌面录音产物，头像前端收紧到 5MB）。
 - 附件消息（FILE/VIDEO/AUDIO）走 proto `FileContent/VideoContent/AudioContent`（字段号 16-18）：先上传拿到 url，再组帧发送；撤回走 `POST /api/chat/recall`（仅自己 2 分钟内消息，服务端校验并删除关联 MinIO 文件与 `im_file` 记录），收到 `RECALL(=12)` 帧时把对应气泡替换为撤回占位。
 
 ### WebSocket（`src/im/`）
@@ -103,7 +103,7 @@ docs/               # 移动端 app 页面开发计划（状态：待开发，�
 ## Tauri 桌面端
 
 - 无边框窗口（`decorations: false`）+ 前端自绘标题栏 `components/common/WindowTitleBar.vue`；窗口操作权限白名单在 `src-tauri/capabilities/default.json`（minimize/maximize/close/start-dragging/set-title + 下述插件权限）。
-- 桌面端走 `.env.tauri` 的绝对后端地址（无 dev 代理）；`tauri.conf.json` 的 **CSP 白名单放行 `localhost/127.0.0.1` 的 7000（后端）/9688（WS）/3000（dev）/6000（MinIO 文件直链，img-src/media-src/connect-src）**——改后端或存储地址必须同步改 CSP。
+- 桌面端走 `.env.tauri` 的绝对后端地址（无 dev 代理）；`tauri.conf.json` 的 **CSP 白名单放行 `localhost/127.0.0.1` 的 7000（后端）/9688（WS）/3000（dev）/9000（MinIO 文件直链，img-src/media-src/connect-src）**——改后端或存储地址必须同步改 CSP。
 - Rust 侧（`src-tauri/src/lib.rs`）无自定义 command，注册了三个插件：`tauri-plugin-screenshots`（截图，capability `screenshots:default`）、`tauri-plugin-audio-recorder`（录音，桌面输出 WAV，capability `audio-recorder:default`）、`tauri-plugin-fs`（读取截图/录音产物，`fs:allow-read-file` 仅限 `$TEMP/**` 与 `$APPLOCALDATA/**`）；两个录制/截图插件为社区插件，录音产物上传依赖后端白名单含 `wav`。
 - 打包目标仅 NSIS（Windows）；release profile 按体积优化（`opt-level="s"` + lto + strip）。
 - 包标识按平台区分：Windows exe 的 ID 为 `io.github.xiaotang.novartc.web`（`tauri.conf.json`）；Android APP 包名 `io.github.xiaotang.novartc.app` 由 `tauri.android.conf.json` 覆盖（Tauri 2 平台级配置，仅 Android 目标构建/`tauri android init` 时合并，不影响桌面）。

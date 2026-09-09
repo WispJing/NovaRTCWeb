@@ -329,7 +329,8 @@ function pending(key) {
     display: none;
     align-items: center;
     gap: 2px;
-    order: -1;
+    // 对方消息按「气泡、操作栏」排列；自己的消息通过反向布局把操作栏放到气泡左侧
+    order: 1;
 
     &__btn {
         display: flex;

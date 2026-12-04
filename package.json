@@ -9,7 +9,7 @@
     "build": "vite build",
     "build:tauri": "vite build --mode tauri",
     "preview": "vite preview",
-    "tauri": "tauri",
+    "tauri": "node scripts/tauri-with-env.mjs",
     "proto": "pbjs -t static-module -w es6 --force-long --no-comments -o src/im/proto/ChatMessage.js src/im/proto/ChatMessage.proto"
   },
   "dependencies": {

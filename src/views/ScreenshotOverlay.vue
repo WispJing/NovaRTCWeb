@@ -71,6 +71,11 @@ function asArrayBuffer(value) {
     if (ArrayBuffer.isView(value)) {
         return value.buffer.slice(value.byteOffset, value.byteOffset + value.byteLength);
     }
+    // 某些打包版 WebView2/Tauri 组合会把 Rust Response 的 bytes 暴露为 JSON 数组；
+    // 开发模式下通常是 Uint8Array，因此同时兼容两种 IPC 表示。
+    if (Array.isArray(value) && value.every(byte => Number.isInteger(byte) && byte >= 0 && byte <= 255)) {
+        return Uint8Array.from(value).buffer;
+    }
     throw new Error('Tauri IPC 未返回二进制截图数据');
 }
 

@@ -23,6 +23,7 @@ import * as contactApi from '@/api/contact.js';
 import { ImWebSocket } from '@/im/wsClient.js';
 import { buildChatFrame, normalizeHistory } from '@/im/messageCodec.js';
 import { uuid } from '@/utils/id.js';
+import { normalizeAssetUrl } from '@/utils/assetUrl.js';
 import { playNotifySound, showBrowserNotification } from '@/utils/notify.js';
 import { useUserStore } from './user.js';
 import { useContactStore } from './contact.js';
@@ -298,15 +299,15 @@ export const useChatStore = defineStore('chat', {
                 isGroup: chat.chatType === 'group',
                 chatId: chat.chatId,
                 text: payload.text || '',
-                imageUrl: payload.imageUrl || '',
-                fileUrl: payload.fileUrl || '',
+                imageUrl: normalizeAssetUrl(payload.imageUrl || ''),
+                fileUrl: normalizeAssetUrl(payload.fileUrl || ''),
                 fileName: payload.fileName || '',
                 fileSize: payload.fileSize || 0,
                 duration: payload.duration || 0,
                 sender: {
                     userId: userStore.userInfo.userId,
                     username: userStore.userInfo.username,
-                    avatarUrl: userStore.userInfo.avatarUrl,
+                    avatarUrl: normalizeAssetUrl(userStore.userInfo.avatarUrl || ''),
                 },
                 timestamp: Date.now(),
                 status: 'sending',
@@ -350,8 +351,8 @@ export const useChatStore = defineStore('chat', {
                 type: payload.type,
                 timestamp: message.timestamp,
                 text: payload.text || '',
-                imageUrl: payload.imageUrl || '',
-                fileUrl: payload.fileUrl || '',
+                imageUrl: normalizeAssetUrl(payload.imageUrl || ''),
+                fileUrl: normalizeAssetUrl(payload.fileUrl || ''),
                 fileName: payload.fileName || '',
                 fileSize: payload.fileSize || 0,
                 contentType: payload.contentType || '',

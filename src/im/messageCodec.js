@@ -7,6 +7,7 @@
 // - chat_id 必填，取自 /api/chat/list 或 /api/contact/start 返回的 ChatInfoVO
 
 import { io } from './proto/ChatMessage.js';
+import { normalizeAssetUrl } from '@/utils/assetUrl.js';
 
 const proto = io.github.xiaotang.novartc.server.proto;
 const MsgBody = proto.MsgBody;
@@ -107,18 +108,18 @@ export function buildChatFrame({
     if (fields.messageType === MessageType.TEXT) {
         fields.textContent = { text };
     } else if (fields.messageType === MessageType.IMAGE) {
-        fields.imageContent = { imageUrl, imageDescription };
+        fields.imageContent = { imageUrl: normalizeAssetUrl(imageUrl), imageDescription };
     } else if (fields.messageType === MessageType.TEXT_AND_IMAGE) {
         fields.textAndImageContent = {
             textContent: { text },
-            imageContent: { imageUrl, imageDescription },
+            imageContent: { imageUrl: normalizeAssetUrl(imageUrl), imageDescription },
         };
     } else if (fields.messageType === MessageType.FILE) {
-        fields.fileContent = { fileUrl, fileName, fileSize, contentType };
+        fields.fileContent = { fileUrl: normalizeAssetUrl(fileUrl), fileName, fileSize, contentType };
     } else if (fields.messageType === MessageType.VIDEO) {
-        fields.videoContent = { videoUrl: fileUrl, fileName, fileSize };
+        fields.videoContent = { videoUrl: normalizeAssetUrl(fileUrl), fileName, fileSize };
     } else if (fields.messageType === MessageType.AUDIO) {
-        fields.audioContent = { audioUrl: fileUrl, fileName, fileSize, durationSeconds: duration };
+        fields.audioContent = { audioUrl: normalizeAssetUrl(fileUrl), fileName, fileSize, durationSeconds: duration };
     }
 
     return encodeMsgBody(fields);
@@ -166,7 +167,7 @@ export function normalizeIncoming(msg, myUserId) {
         result.sender = {
             userId: msg.sender.userId,
             username: msg.sender.username || '',
-            avatarUrl: msg.sender.avatarUrl || '',
+            avatarUrl: normalizeAssetUrl(msg.sender.avatarUrl || ''),
         };
     }
 
@@ -175,7 +176,7 @@ export function normalizeIncoming(msg, myUserId) {
             result.text = msg.textContent.text;
             break;
         case 'imageContent':
-            result.imageUrl = msg.imageContent.imageUrl;
+            result.imageUrl = normalizeAssetUrl(msg.imageContent.imageUrl);
             result.imageDescription = msg.imageContent.imageDescription;
             break;
         case 'textAndImageContent':
@@ -183,22 +184,22 @@ export function normalizeIncoming(msg, myUserId) {
                 ? msg.textAndImageContent.textContent.text
                 : '';
             if (msg.textAndImageContent.imageContent) {
-                result.imageUrl = msg.textAndImageContent.imageContent.imageUrl;
+                result.imageUrl = normalizeAssetUrl(msg.textAndImageContent.imageContent.imageUrl);
                 result.imageDescription = msg.textAndImageContent.imageContent.imageDescription;
             }
             break;
         case 'fileContent':
-            result.fileUrl = msg.fileContent.fileUrl;
+            result.fileUrl = normalizeAssetUrl(msg.fileContent.fileUrl);
             result.fileName = msg.fileContent.fileName;
             result.fileSize = Number(msg.fileContent.fileSize) || 0;
             break;
         case 'videoContent':
-            result.fileUrl = msg.videoContent.videoUrl;
+            result.fileUrl = normalizeAssetUrl(msg.videoContent.videoUrl);
             result.fileName = msg.videoContent.fileName;
             result.fileSize = Number(msg.videoContent.fileSize) || 0;
             break;
         case 'audioContent':
-            result.fileUrl = msg.audioContent.audioUrl;
+            result.fileUrl = normalizeAssetUrl(msg.audioContent.audioUrl);
             result.fileName = msg.audioContent.fileName;
             result.fileSize = Number(msg.audioContent.fileSize) || 0;
             result.duration = Number(msg.audioContent.durationSeconds) || 0;
@@ -236,10 +237,10 @@ export function normalizeHistory(record) {
         groupId: record.groupId || '',
         targetUserId: record.targetUserId || '',
         text: record.messageText || content.text || '',
-        imageUrl: content.imageUrl || '',
+        imageUrl: normalizeAssetUrl(content.imageUrl || ''),
         imageDescription: content.imageDescription || '',
         // 附件消息字段与后端 contentJson key 对齐（file/video/audio 任一）
-        fileUrl: content.fileUrl || content.videoUrl || content.audioUrl || '',
+        fileUrl: normalizeAssetUrl(content.fileUrl || content.videoUrl || content.audioUrl || ''),
         fileName: content.fileName || '',
         fileSize: Number(content.fileSize) || 0,
         duration: Number(content.durationSeconds) || 0,
@@ -250,7 +251,7 @@ export function normalizeHistory(record) {
             ? {
                   userId: record.senderId,
                   username: record.senderName || '',
-                  avatarUrl: record.senderAvatarUrl || '',
+                  avatarUrl: normalizeAssetUrl(record.senderAvatarUrl || ''),
               }
             : null,
         timestamp: record.serverTime ? new Date(record.serverTime).getTime() : Date.now(),

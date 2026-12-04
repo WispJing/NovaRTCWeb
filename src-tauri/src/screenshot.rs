@@ -210,7 +210,7 @@ async fn begin(app: &AppHandle, generation: u64) -> Result<(), String> {
     drop(window_guard);
     let captured = tauri::async_runtime::spawn_blocking(move || {
         // 给桌面合成器留出移除主窗口的时间，防止截图包含聊天窗口。
-        std::thread::sleep(std::time::Duration::from_millis(120));
+//         std::thread::sleep(std::time::Duration::from_millis(5));
         capture_target(target.into(), primary.into())
     }).await.map_err(|error| format!("Screenshot worker failed: {error}"))?;
     let _window_guard = lifecycle(app).await;

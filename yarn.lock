@@ -341,10 +341,15 @@
   resolved "https://registry.yarnpkg.com/@rollup/rollup-win32-x64-msvc/-/rollup-win32-x64-msvc-4.63.0.tgz#2cfd1741b6693f78debdde1a5d4faa05bb75a349"
   integrity sha512-hncn90N4sOky0L2LKE5oESKLbxCPeVo4eLA2LSMoDzM+879ml4WSr+Rr4DWknNIVVvS1Hirkc9hx02W6YxS8rQ==
 
-"@tauri-apps/api@^2.11.0", "@tauri-apps/api@^2.11.1":
+"@tauri-apps/api@^2.11.1":
   version "2.11.1"
   resolved "https://registry.npmmirror.com/@tauri-apps/api/-/api-2.11.1.tgz#cd6b13fc26403ca095a02e39ecdbec8048d2872d"
   integrity sha512-M2FPuYND2m+wh5hfW9ZpSdxMPdEJovPBWwoHJmwUpysTYNHaOkVFN419m/K0LIgjb/7KU2vBgsUepJWugQCvAA==
+
+"@tauri-apps/api@^2.13.0":
+  version "2.13.0"
+  resolved "https://registry.npmmirror.com/@tauri-apps/api/-/api-2.13.0.tgz#cc6d3d266205af240ab9ff83d30dda7f3a67d26f"
+  integrity sha512-O0uLpOZcFxbHMtkSv8sE6WNTuoUu4pOHtKQn0R6GPAFNJaOgaFa+LrR3emw1jRWA9ebVC8PZUS3Q2p881yFNrA==
 
 "@tauri-apps/cli-darwin-arm64@2.11.4":
   version "2.11.4"
@@ -418,12 +423,12 @@
     "@tauri-apps/cli-win32-ia32-msvc" "2.11.4"
     "@tauri-apps/cli-win32-x64-msvc" "2.11.4"
 
-"@tauri-apps/plugin-fs@^2.5.1":
-  version "2.5.1"
-  resolved "https://registry.npmmirror.com/@tauri-apps/plugin-fs/-/plugin-fs-2.5.1.tgz#e1b8643d41c74251699fcdecc800877d18a4a6fc"
-  integrity sha512-9Lz+Jopp6QyeEWhlpkMx4R/+P9HgR+AVAI4vOZhlT8Xaymtz8iVI/Ov984/XTqgJz/5gz5NretqPB/XEMS3NhQ==
+"@tauri-apps/plugin-fs@^2.8.0":
+  version "2.8.0"
+  resolved "https://registry.npmmirror.com/@tauri-apps/plugin-fs/-/plugin-fs-2.8.0.tgz#2104cefcfd21463372ad058f01eed1c0b3ddb0b3"
+  integrity sha512-CapOJxFvXx9hguQ0dOERgoHlpy6RwmEqafXZHWULWCkxYWSLmJOjLt5WZtyirbpMQVDWhYdHQUH4jSUoJ3oOow==
   dependencies:
-    "@tauri-apps/api" "^2.11.0"
+    "@tauri-apps/api" "^2.13.0"
 
 "@types/estree@1.0.9":
   version "1.0.9"

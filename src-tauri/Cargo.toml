@@ -17,12 +17,20 @@ tauri-build = { version = "2", features = [] }
 tauri = { version = "2", features = [] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-# 截图（发送图片消息，社区插件 ayangweb/tauri-plugin-screenshots）
-tauri-plugin-screenshots = "2"
 # 麦克风录音（语音消息，社区插件，桌面端输出 WAV）
 tauri-plugin-audio-recorder = "0.1"
 # 读取截图/录音产物用于上传
 tauri-plugin-fs = "2"
+
+# 桌面截图与系统快捷键不参与 Android/iOS 依赖构建。
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+xcap = "=0.9.11"
+image = { version = "0.25", default-features = false, features = ["png"] }
+tauri-plugin-global-shortcut = "2"
+tokio = { version = "1", features = ["time", "sync"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+tauri = { version = "2", features = ["macos-private-api"] }
 
 [profile.release]
 panic = "abort"

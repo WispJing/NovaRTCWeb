@@ -3,6 +3,7 @@
 
 import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import MessageBubble from './MessageBubble.vue';
+import ChatImageViewer from './ChatImageViewer.vue';
 import AiEmpty from '@/components/animal/AiEmpty.vue';
 import { formatMessageTime } from '@/utils/time.js';
 import { useChatStore } from '@/stores/chat.js';
@@ -21,6 +22,15 @@ const emit = defineEmits(['loadOlder']);
 
 const scrollRef = ref(null);
 const stickBottom = ref(true);
+const imageViewer = ref(null);
+
+// 使用消息位置而不是 URL 定位，避免相同图片地址的消息互相混淆。
+function previewImage(index) {
+    const messages = props.messages.map((message) =>
+        ['recall', 'system'].includes(message.type) ? null : message
+    );
+    imageViewer.value?.open(messages, index);
+}
 
 // 相邻消息间隔超过 5 分钟显示时间标签
 function showTimeDivider(index) {
@@ -93,6 +103,7 @@ onBeforeUnmount(() => {
 watch(
     () => props.chat && props.chat.chatId,
     () => {
+        imageViewer.value?.close();
         stickBottom.value = true;
         scrollToBottom();
     }
@@ -142,9 +153,11 @@ async function loadOlder() {
                     :message="message"
                     :my-id="myId"
                     :show-name="chat && chat.chatType === 'group'"
+                    @preview-image="previewImage(index)"
                 />
             </div>
         </template>
+        <ChatImageViewer ref="imageViewer" />
     </div>
 </template>
 

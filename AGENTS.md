@@ -58,7 +58,7 @@ src/
 ├── router/         # hash 模式 + beforeEach 登录守卫
 ├── styles/         # animal-tokens.less（设计 token）/ main.less / mixins.less
 └── utils/          # storage(session/localStorage) / time / notify / pending / emoji / id(uuid) / upload(选择/校验/白名单) / platform(是否 Tauri)
-src-tauri/          # Tauri 2 桌面壳：Rust 侧极简（无自定义命令），配置见 tauri.conf.json
+src-tauri/          # Tauri 2 桌面壳：截图生命周期与 xcap 内存截图命令在 Rust 侧实现，配置见 tauri.conf.json
 scripts/            # setup-windows-tauri-env.ps1（Windows Rust 环境一键安装）
 docs/               # 移动端 app 页面开发计划（状态：待开发，目标目录 src/views/app/ 尚未创建）
 ```
@@ -102,9 +102,9 @@ docs/               # 移动端 app 页面开发计划（状态：待开发，�
 
 ## Tauri 桌面端
 
-- 无边框窗口（`decorations: false`）+ 前端自绘标题栏 `components/common/WindowTitleBar.vue`；窗口操作权限白名单在 `src-tauri/capabilities/default.json`（minimize/maximize/close/start-dragging/set-title + 下述插件权限）。
+- 无边框窗口（`decorations: false`）+ 前端自绘标题栏 `components/common/WindowTitleBar.vue`；窗口操作与截图命令权限分别在 `src-tauri/capabilities/default.json`、`src-tauri/capabilities/screenshot.json` 最小化配置。
 - 桌面端走 `.env.tauri` 的绝对后端地址（无 dev 代理）；`tauri.conf.json` 的 **CSP 白名单放行 `localhost/127.0.0.1` 的 7000（后端）/9688（WS）/3000（dev）/9000（MinIO 文件直链，img-src/media-src/connect-src）**——改后端或存储地址必须同步改 CSP。
-- Rust 侧（`src-tauri/src/lib.rs`）无自定义 command，注册了三个插件：`tauri-plugin-screenshots`（截图，capability `screenshots:default`）、`tauri-plugin-audio-recorder`（录音，桌面输出 WAV，capability `audio-recorder:default`）、`tauri-plugin-fs`（读取截图/录音产物，`fs:allow-read-file` 仅限 `$TEMP/**` 与 `$APPLOCALDATA/**`）；两个录制/截图插件为社区插件，录音产物上传依赖后端白名单含 `wav`。
+- Rust 侧（`src-tauri/src/lib.rs`）注册 xcap 内存截图管线与 `Ctrl+Alt+A` 全局快捷键，以及 `tauri-plugin-audio-recorder`、`tauri-plugin-fs`；截图采用按需创建的独立 Tauri WebView 和 raw IPC，不落盘/不自动上传。截图命令权限由 `src-tauri/permissions/screenshot.toml` 定义，并通过 main/overlay capability 分离；录音仍由社区插件实现，桌面输出 WAV，临时文件读取仅限 `$TEMP/**` 与 `$APPLOCALDATA/**`。
 - 打包目标仅 NSIS（Windows）；release profile 按体积优化（`opt-level="s"` + lto + strip）。
 - 包标识按平台区分：Windows exe 的 ID 为 `io.github.xiaotang.novartc.web`（`tauri.conf.json`）；Android APP 包名 `io.github.xiaotang.novartc.app` 由 `tauri.android.conf.json` 覆盖（Tauri 2 平台级配置，仅 Android 目标构建/`tauri android init` 时合并，不影响桌面）。
 - exe 打包必须在 Windows 原生环境（MSVC C++ 构建工具 + WebView2）；当前开发机为 Linux（WSL 挂载 `/mnt/d`），**未安装 Rust 工具链**。Windows 环境一键脚本：`powershell -ExecutionPolicy Bypass -File scripts\setup-windows-tauri-env.ps1`（可加 `-Build`）。
@@ -138,6 +138,6 @@ docs/               # 移动端 app 页面开发计划（状态：待开发，�
 ## 遗留与规划（避免误判为 bug）
 
 - `views/Manage.vue` 为占位页（后台管理是后端独立 /admin 体系，未对接）。
-- 已对接：文件上传（图片/视频/语音/文件消息）、拖拽/粘贴图片、发送失败重试、消息撤回（自己 2 分钟内，含删文件）、修改头像、桌面截图与录音（见下文 Tauri 插件）。
+- 已对接：文件上传（图片/视频/语音/文件消息）、拖拽/粘贴图片、发送失败重试、消息撤回（自己 2 分钟内，含删文件）、修改头像、桌面端 xcap 截图与录音（截图管线见 Tauri 桌面端说明）。
 - 功能待补（入口保留、点击提示）：消息转发/引用/删除/@、消息管理器、群组管理（建群/成员/公告/禁言/群头像）、会话置顶与免打扰服务端同步、修改昵称等资料与密码、音视频通话、后台管理。
 - 移动端 IM 界面：`docs/移动端app页面开发计划.md`（状态：待开发），规划目录 `src/views/app/` 尚未创建；实施时复用现有 store / api / `Ai*` 组件，遵循该文档决策。

@@ -4,15 +4,16 @@
 // - 表情可用；消息管理器后端待补
 // - 发送图片/视频/文件：选择文件 → 上传（/api/file/upload）→ 发送对应消息
 // - 语音消息：桌面端插件录音（WAV，≤60s，试听后发送）；Web 端选择 mp3
-// - 截图：仅桌面端（tauri-plugin-screenshots），最小化窗口截全屏 → 预览 → 发送
+// - 截图：仅桌面端，xcap 冻结截图 → 独立覆盖层框选/标注 → 预览 → 发送
 // - 输入区支持拖拽/粘贴图片直接发送
 
-import { onUnmounted, ref } from 'vue';
+import { onMounted, onUnmounted, ref, watch } from 'vue';
 import { Button, Notification, Tooltip } from 'animal-island-vue';
 import EmojiPicker from './EmojiPicker.vue';
 import AiAttachmentPreview from '@/components/animal/AiAttachmentPreview.vue';
 import { pendingFeature } from '@/utils/pending.js';
 import { isTauri } from '@/utils/platform.js';
+import { syncScreenshotAccess } from '@/utils/screenshot.js';
 import { uploadFile } from '@/api/file.js';
 import {
     ALLOWED_EXTENSIONS,
@@ -28,6 +29,7 @@ import { useSettingStore } from '@/stores/setting.js';
 
 const props = defineProps({
     disabled: { type: Boolean, default: false },
+    chatId: { type: String, default: '' },
 });
 
 const emit = defineEmits(['send', 'send-image', 'send-attachment']);
@@ -249,6 +251,101 @@ onUnmounted(() => {
 });
 
 // ---- 截图（仅桌面端）----
+// 事件只通知完成，图片本体通过原始字节 IPC 一次性取走，不经 JSON/base64。
+const screenshotOwner = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+let screenshotContext = null;
+let screenshotInvoke = null;
+let screenshotStarting = false;
+let screenshotDisposed = false;
+let screenshotRevision = 0;
+let screenshotSync = Promise.resolve();
+let stopScreenshotWatch = null;
+const screenshotUnlisteners = [];
+
+function showScreenshotError(error) {
+    if (screenshotDisposed) return;
+    Notification.error({
+        message: '截图失败',
+        description: String(error || '请重试'),
+        position: 'topRight',
+    });
+}
+
+onMounted(async () => {
+    if (!isTauri()) return;
+    try {
+        const [{ invoke }, { listen }] = await Promise.all([
+            import('@tauri-apps/api/core'),
+            import('@tauri-apps/api/event'),
+        ]);
+        if (screenshotDisposed) return;
+        screenshotInvoke = invoke;
+        const completed = await listen('screenshot-completed', async (event) => {
+            const context = event.payload?.context;
+            if (!context || context !== screenshotContext || screenshotDisposed) return;
+            const revision = screenshotRevision;
+            try {
+                const bytes = await invoke('take_screenshot', { context });
+                // 等待 IPC 期间会话可能已切换，禁止把旧截图放入新会话。
+                if (screenshotDisposed || revision !== screenshotRevision || props.disabled) return;
+                const file = new File([bytes], `screenshot-${Date.now()}.png`, { type: 'image/png' });
+                const error = validateFile(file, IMAGE_EXTENSIONS, MAX_FILE_MB);
+                if (error) {
+                    notifyInvalidFile(error);
+                    return;
+                }
+                closePreview();
+                previewFile = file;
+                previewDuration.value = 0;
+                previewKind.value = 'image';
+                previewUrl.value = URL.createObjectURL(file);
+                previewOpen.value = true;
+            } catch (error) {
+                if (revision === screenshotRevision) showScreenshotError(error);
+            }
+        });
+        if (screenshotDisposed) {
+            completed();
+            return;
+        }
+        screenshotUnlisteners.push(completed);
+        const failed = await listen('screenshot-error', (event) => showScreenshotError(event.payload));
+        if (screenshotDisposed) {
+            failed();
+            return;
+        }
+        screenshotUnlisteners.push(failed);
+        const shortcutError = await invoke('take_screenshot_shortcut_error');
+        if (screenshotDisposed) return;
+        if (shortcutError) showScreenshotError(shortcutError);
+        stopScreenshotWatch = watch(
+            [() => props.chatId, () => props.disabled, busy, recording, previewOpen],
+            () => {
+                screenshotRevision += 1;
+                const enabled = !!props.chatId && !props.disabled && !busy.value
+                    && !recording.value && !previewOpen.value;
+                screenshotContext = enabled ? `${screenshotOwner}:${screenshotRevision}` : null;
+                screenshotSync = syncScreenshotAccess(screenshotOwner, screenshotContext).catch(showScreenshotError);
+            },
+            { immediate: true, flush: 'sync' }
+        );
+    } catch (error) {
+        screenshotUnlisteners.splice(0).forEach((unlisten) => unlisten());
+        showScreenshotError(error);
+    }
+});
+
+watch(() => props.chatId, () => closePreview());
+
+onUnmounted(() => {
+    screenshotDisposed = true;
+    screenshotRevision += 1;
+    stopScreenshotWatch?.();
+    screenshotUnlisteners.splice(0).forEach((unlisten) => unlisten());
+    screenshotContext = null;
+    if (screenshotInvoke) syncScreenshotAccess(screenshotOwner).catch(() => {});
+    closePreview();
+});
 
 async function screenshotTool() {
     if (props.disabled || busy.value) return;
@@ -256,39 +353,18 @@ async function screenshotTool() {
         pendingFeature('截图（仅桌面端支持）');
         return;
     }
-    let win = null;
+    if (!screenshotInvoke || screenshotStarting || previewOpen.value || recording.value) return;
+    screenshotStarting = true;
+    const context = screenshotContext;
     try {
-        const { getCurrentWindow } = await import('@tauri-apps/api/window');
-        win = getCurrentWindow();
-        // 先最小化，避免截图包含本应用窗口
-        await win.minimize();
-        await new Promise((resolve) => setTimeout(resolve, 300));
-
-        const { getScreenshotableMonitors, getMonitorScreenshot } = await import(
-            'tauri-plugin-screenshots-api'
-        );
-        const monitors = await getScreenshotableMonitors();
-        if (!monitors.length) {
-            await win.unminimize();
-            return;
-        }
-        // 插件未暴露主屏标识，取第一个监视器
-        const imagePath = await getMonitorScreenshot(monitors[0].id);
-        await win.unminimize();
-
-        const { readFile } = await import('@tauri-apps/plugin-fs');
-        const bytes = await readFile(imagePath);
-        const blob = new Blob([bytes], { type: 'image/png' });
-        previewFile = new File([blob], `screenshot-${Date.now()}.png`, { type: 'image/png' });
-        previewDuration.value = 0;
-        previewKind.value = 'image';
-        previewUrl.value = URL.createObjectURL(blob);
-        previewOpen.value = true;
-    } catch {
-        if (win) {
-            win.unminimize().catch(() => {});
-        }
-        Notification.error({ message: '截图失败', description: '请重试', position: 'topRight' });
+        // 等待会话授权同步，原生侧会拒绝重入并只创建一个临时覆盖层。
+        await screenshotSync;
+        if (!context || screenshotDisposed || context !== screenshotContext || props.disabled) return;
+        await screenshotInvoke('start_screenshot');
+    } catch (error) {
+        showScreenshotError(error);
+    } finally {
+        screenshotStarting = false;
     }
 }
 
@@ -296,11 +372,14 @@ async function screenshotTool() {
 
 async function sendPreview() {
     const file = previewFile;
-    if (!file || previewSending.value) return;
+    const chatId = props.chatId;
+    const revision = screenshotRevision;
+    if (!file || previewSending.value || props.disabled) return;
     previewSending.value = true;
     try {
         if (previewKind.value === 'audio') {
             const result = await uploadFile(file, 'audio');
+            if (screenshotDisposed || revision !== screenshotRevision || chatId !== props.chatId) return;
             emit('send-attachment', {
                 type: 'audio',
                 url: result.url,
@@ -311,6 +390,7 @@ async function sendPreview() {
             });
         } else {
             const result = await uploadFile(file, 'image');
+            if (screenshotDisposed || revision !== screenshotRevision || chatId !== props.chatId) return;
             emit('send-image', { url: result.url });
         }
         closePreview();

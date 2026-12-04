@@ -1,0 +1,10 @@
+# 自定义命令仍在 Rust 中按真实调用窗口 label 校验，不信任前端参数。
+[[permission]]
+identifier = "allow-screenshot-main"
+description = "仅主窗口设置会话截图授权、开始截图、一次性领取结果"
+commands.allow = ["set_screenshot_enabled", "start_screenshot", "take_screenshot", "take_screenshot_shortcut_error"]
+
+[[permission]]
+identifier = "allow-screenshot-overlay"
+description = "仅截图覆盖层读取当次捕获、显示、提交或取消"
+commands.allow = ["screenshot_info", "screenshot_image", "screenshot_ready", "complete_screenshot", "cancel_screenshot"]

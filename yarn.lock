@@ -341,7 +341,7 @@
   resolved "https://registry.yarnpkg.com/@rollup/rollup-win32-x64-msvc/-/rollup-win32-x64-msvc-4.63.0.tgz#2cfd1741b6693f78debdde1a5d4faa05bb75a349"
   integrity sha512-hncn90N4sOky0L2LKE5oESKLbxCPeVo4eLA2LSMoDzM+879ml4WSr+Rr4DWknNIVVvS1Hirkc9hx02W6YxS8rQ==
 
-"@tauri-apps/api@>=2.0.0-beta.6", "@tauri-apps/api@^2.11.0", "@tauri-apps/api@^2.11.1":
+"@tauri-apps/api@^2.11.0", "@tauri-apps/api@^2.11.1":
   version "2.11.1"
   resolved "https://registry.npmmirror.com/@tauri-apps/api/-/api-2.11.1.tgz#cd6b13fc26403ca095a02e39ecdbec8048d2872d"
   integrity sha512-M2FPuYND2m+wh5hfW9ZpSdxMPdEJovPBWwoHJmwUpysTYNHaOkVFN419m/K0LIgjb/7KU2vBgsUepJWugQCvAA==
@@ -1375,13 +1375,6 @@ tauri-plugin-audio-recorder-api@^0.1.2:
   dependencies:
     "@tauri-apps/api" "^2.11.1"
 
-tauri-plugin-screenshots-api@^2.2.0:
-  version "2.2.0"
-  resolved "https://registry.npmmirror.com/tauri-plugin-screenshots-api/-/tauri-plugin-screenshots-api-2.2.0.tgz#84c5b4b8499e963f7f89c045ec67f13c05f8b1d0"
-  integrity sha512-xNG5yH6kl+Mk/969tFimIxZa6y6eVgarbsEVAJIpERYBlYoNfWCDdI3nW111UOQjWi6zG/RkGjUMLlVy12a3Sg==
-  dependencies:
-    "@tauri-apps/api" ">=2.0.0-beta.6"
-
 tmp@^0.2.1:
   version "0.2.7"
   resolved "https://registry.yarnpkg.com/tmp/-/tmp-0.2.7.tgz#26f4db11d1601ce8012dcb8a798ece1c06a99059"
@@ -1413,6 +1406,18 @@ undici-types@~8.3.0:
   version "8.3.0"
   resolved "https://registry.yarnpkg.com/undici-types/-/undici-types-8.3.0.tgz#44e9fc9f3244648cdea35e4f9bb2d681e9410809"
   integrity sha512-j375ScV60dom+YkPFIfTLcOiPxkN/buHz5GobjLhixFuANaNs3C9l4GmrWqejgXWJ7BbJcFYpTEUkS1Ge8bpZQ==
+
+v-viewer@^5.0.0:
+  version "5.0.0"
+  resolved "https://registry.npmmirror.com/v-viewer/-/v-viewer-5.0.0.tgz#3bf914d658b992fdaf538b0bff3fbbfa52a64bec"
+  integrity sha512-qAFihXw3KfQwxmzstdIbV6tPFh7yaGz+eDRcZE/rcgZYLvv016K7Iq1d5d0Kknl91UnSXp7IAbIuUxi6lrz2VQ==
+  dependencies:
+    viewerjs "^1.11.7"
+
+viewerjs@^1.11.7:
+  version "1.15.2"
+  resolved "https://registry.npmmirror.com/viewerjs/-/viewerjs-1.15.2.tgz#70b97335075e4063448b10dbb75f2ab13e99d747"
+  integrity sha512-CYEqSFfPUSnmn1PjrhYxXOScaUC7n8+NpSqI+MrOSM8wcKPe35MlwQYwksuD5rjFkYv/ePmY5NsUa51uRNN2jA==
 
 vite@^5.4.11:
   version "5.4.21"

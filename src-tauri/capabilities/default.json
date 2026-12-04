@@ -1,7 +1,7 @@
 {
     "$schema": "../gen/schemas/desktop-schema.json",
     "identifier": "default",
-    "description": "NovaRTC IM 默认能力：窗口基础操作、截图、录音、读取临时文件",
+    "description": "NovaRTC IM 主窗口：基础操作、截图发起/领取、录音与临时文件读取",
     "windows": ["main"],
     "permissions": [
         "core:default",
@@ -13,7 +13,7 @@
         "core:window:allow-is-maximized",
         "core:window:allow-start-dragging",
         "core:window:allow-set-title",
-        "screenshots:default",
+        "allow-screenshot-main",
         "audio-recorder:default",
         {
             "identifier": "fs:allow-read-file",

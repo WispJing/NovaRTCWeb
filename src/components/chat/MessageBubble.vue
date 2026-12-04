@@ -4,7 +4,7 @@
 // 失败重试：自己发送失败的消息显示「↻ 重试」，按原内容重新组帧发送
 
 import { computed, ref } from 'vue';
-import { Button, Modal, Tooltip } from 'animal-island-vue';
+import { Button, Image, Modal, Tooltip } from 'animal-island-vue';
 import AiAvatar from '@/components/animal/AiAvatar.vue';
 import { pendingFeature } from '@/utils/pending.js';
 import { formatBytes } from '@/utils/upload.js';
@@ -19,6 +19,8 @@ const props = defineProps({
     // 群聊中显示发送者昵称
     showName: { type: Boolean, default: false },
 });
+
+const emit = defineEmits(['previewImage']);
 
 const chatStore = useChatStore();
 
@@ -134,15 +136,19 @@ function pending(key) {
                     <div v-if="message.text" class="bubble__text">{{ message.text }}</div>
 
                     <!-- 图片 / 图文 -->
-                    <a
+                    <button
                         v-if="message.imageUrl"
+                        type="button"
                         class="bubble__image"
-                        :href="message.imageUrl"
-                        target="_blank"
-                        rel="noopener"
+                        aria-label="预览图片"
+                        @click="emit('previewImage')"
                     >
-                        <img :src="message.imageUrl" :alt="message.imageDescription || '图片'" />
-                    </a>
+                        <Image
+                            :src="message.imageUrl"
+                            :alt="message.imageDescription || '图片'"
+                            :preview="false"
+                        />
+                    </button>
 
                     <!-- 视频消息 -->
                     <video
@@ -269,6 +275,7 @@ function pending(key) {
     }
 
     &__line {
+        position: relative;
         display: flex;
         align-items: flex-end;
         gap: 6px;
@@ -320,17 +327,20 @@ function pending(key) {
         }
 
         .msg-actions {
-            order: 1;
+            left: auto;
+            right: calc(100% + 6px);
         }
     }
 }
 
 .msg-actions {
+    // 悬停操作栏不参与消息布局，避免图片因可用宽度变化而缩放
+    position: absolute;
+    left: calc(100% + 6px);
+    bottom: 0;
     display: none;
     align-items: center;
     gap: 2px;
-    // 对方消息按「气泡、操作栏」排列；自己的消息通过反向布局把操作栏放到气泡左侧
-    order: 1;
 
     &__btn {
         display: flex;
@@ -376,13 +386,27 @@ function pending(key) {
     }
 
     &__image {
-        display: block;
+        display: inline-flex;
+        max-width: 220px;
+        padding: 0;
+        border: 0;
+        border-radius: var(--r-sm);
+        background: transparent;
+        cursor: zoom-in;
 
-        img {
+        :deep(.animal-image) {
+            max-width: 100%;
+            padding: 0;
+            border-radius: var(--r-sm);
+            box-shadow: none;
+        }
+
+        :deep(.animal-image__img) {
+            width: auto;
+            height: auto;
             max-width: 220px;
             max-height: 220px;
-            border-radius: var(--r-sm);
-            display: block;
+            object-fit: contain;
         }
     }
 

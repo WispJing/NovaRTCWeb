@@ -1,7 +1,7 @@
 <script setup>
 // 主聊天页：三栏布局（左菜单栏 | 会话/联系人列表 | 消息区 | 群右侧面板）
 
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { Modal } from 'animal-island-vue';
 import SideMenu from '@/components/chat/SideMenu.vue';
@@ -48,6 +48,8 @@ const friendProfileOpen = ref(false);
 const settingOpen = ref(false);
 const logoutOpen = ref(false);
 const wsEverConnected = ref(false);
+let resizeUnlisten = null;
+let homeDisposed = false;
 
 onMounted(() => {
     chatStore.connectWs();
@@ -60,11 +62,24 @@ onMounted(() => {
     if (isTauri) {
         const win = getCurrentWindow();
         const syncMaximized = async () => {
-            settingStore.update({ fullscreen: await win.isMaximized() });
+            try {
+                settingStore.update({ fullscreen: await win.isMaximized() });
+            } catch {
+                // 窗口销毁或切换期间忽略状态同步错误。
+            }
         };
         syncMaximized();
-        win.onResized(syncMaximized);
+        win.onResized(syncMaximized).then((unlisten) => {
+            if (homeDisposed) unlisten();
+            else resizeUnlisten = unlisten;
+        }).catch(() => {});
     }
+});
+
+onBeforeUnmount(() => {
+    homeDisposed = true;
+    resizeUnlisten?.();
+    resizeUnlisten = null;
 });
 
 watch(
@@ -191,6 +206,7 @@ async function confirmLogout() {
                     @load-older="chatStore.loadOlder(currentChat.chatId)"
                 />
                 <ChatEditor
+                    :chat-id="currentChat.chatId"
                     :disabled="!chatStore.wsStatus"
                     @send="(text) => chatStore.sendText(text)"
                     @send-image="(payload) => chatStore.sendImage(payload.url)"

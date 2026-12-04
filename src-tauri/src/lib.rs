@@ -1,15 +1,57 @@
-/// NovaRTC IM 桌面端入口
-/// 前端为同目录 ../dist 的 Vue3 构建产物，后端地址由前端 env 控制
-/// 插件：
-/// - tauri-plugin-screenshots：截图（发送图片消息）
-/// - tauri-plugin-audio-recorder：麦克风录音（语音消息，桌面输出 WAV）
-/// - tauri-plugin-fs：读取截图/录音产物用于上传
+/// NovaRTC IM 入口；桌面截图只在 Rust 内存中流转，不落盘或自动上传。
+#[cfg(desktop)]
+mod screenshot;
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
-        .plugin(tauri_plugin_screenshots::init())
+    let builder = tauri::Builder::default()
         .plugin(tauri_plugin_audio_recorder::init())
-        .plugin(tauri_plugin_fs::init())
-        .run(tauri::generate_context!())
+        .plugin(tauri_plugin_fs::init());
+
+    #[cfg(desktop)]
+    let builder = {
+        use tauri::Manager;
+        use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
+
+        builder
+            .manage(screenshot::ScreenshotState::default())
+            .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+            .setup(|app| {
+                // Rust 注册，不授予 Webview 注册/注销系统快捷键的权限。
+                if let Err(error) = app.global_shortcut().on_shortcut("Ctrl+Alt+A", |app, _, event| {
+                    if event.state == ShortcutState::Pressed && screenshot::is_enabled(app) {
+                        let app = app.clone();
+                        tauri::async_runtime::spawn(async move {
+                            if let Err(error) = screenshot::start(app.clone()).await {
+                                screenshot::report_error(&app, error);
+                            }
+                        });
+                    }
+                }) {
+                    // 前端监听器挂载较晚，先保存错误供主窗口查询，避免启动事件丢失。
+                    screenshot::set_shortcut_error(app.handle(), format!("Register Ctrl+Alt+A: {error}"));
+                }
+                Ok(())
+            })
+            .on_window_event(|window, event| {
+                if window.label() == "main"
+                    && matches!(event, tauri::WindowEvent::CloseRequested { .. } | tauri::WindowEvent::Destroyed) {
+                    screenshot::on_main_closed(window.app_handle());
+                }
+            })
+            .invoke_handler(tauri::generate_handler![
+                screenshot::start_screenshot,
+                screenshot::take_screenshot_shortcut_error,
+                screenshot::set_screenshot_enabled,
+                screenshot::screenshot_info,
+                screenshot::screenshot_image,
+                screenshot::screenshot_ready,
+                screenshot::complete_screenshot,
+                screenshot::take_screenshot,
+                screenshot::cancel_screenshot,
+            ])
+    };
+
+    builder.run(tauri::generate_context!())
         .expect("error while running tauri application");
 }

@@ -372,7 +372,7 @@ pub async fn screenshot_ready(app: AppHandle, window: WebviewWindow) -> Result<(
         (state.generation, capture.position, capture.size)
     };
     let result: Result<(), String> = (|| {
-        // Builder 默认尺寸是逻辑像素；显示前再次设置物理屏幕坐标/尺寸.
+        // Builder 默认尺寸是逻辑像素；显示前再次设置物理屏幕坐标/尺寸。
         window.set_position(position).map_err(|error| error.to_string())?;
         window.set_size(size).map_err(|error| error.to_string())?;
         if lock(&app).generation != generation {

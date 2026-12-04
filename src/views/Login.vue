@@ -4,7 +4,7 @@
 
 import { reactive, ref } from 'vue';
 import { useRouter } from 'vue-router';
-import { Button, Checkbox, Form, FormItem, Input, Notification, useForm } from 'animal-island-vue';
+import { Button, Checkbox, Form, FormItem, Input, useForm } from 'animal-island-vue';
 import { useUserStore } from '@/stores/user.js';
 import { getLoginAccount } from '@/utils/storage.js';
 import { pendingFeature } from '@/utils/pending.js';
@@ -36,7 +36,6 @@ async function handleFinish(values) {
             password: values.password,
             remember: remember.value.includes('remember'),
         });
-        Notification.success({ message: '登录成功', description: '欢迎来到 NovaRTC 小岛', position: 'topRight' });
         router.push('/');
     } catch {
         // request.js 已统一提示错误

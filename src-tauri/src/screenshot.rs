@@ -400,8 +400,10 @@ pub async fn complete_screenshot(app: AppHandle, window: WebviewWindow, request:
     require_window(&window, OVERLAY)?;
     let _window_guard = lifecycle(&app).await;
     let bytes = match request.body() {
-        InvokeBody::Raw(bytes) if bytes.len() <= MAX_PNG_BYTES && bytes.starts_with(b"\x89PNG\r\n\x1a\n") => bytes.clone(),
-        _ => return Err("Expected a raw PNG ArrayBuffer (at most 64 MiB)".into()),
+        InvokeBody::Raw(bytes) if bytes.len() > MAX_PNG_BYTES => return Err("截图数据超过 64 MiB".into()),
+        InvokeBody::Raw(bytes) if !bytes.starts_with(b"\x89PNG\r\n\x1a\n") => return Err("截图数据不是有效的 PNG".into()),
+        InvokeBody::Raw(bytes) => bytes.clone(),
+        _ => return Err("截图 IPC 未使用二进制传输，请检查 WebView 的 IPC 连接和 CSP 配置".into()),
     };
     // 只读取 PNG 尺寸、不分配解码位图；原样保留前端提交的 PNG bytes。
     let (width, height) = image::ImageReader::with_format(Cursor::new(&bytes), ImageFormat::Png)

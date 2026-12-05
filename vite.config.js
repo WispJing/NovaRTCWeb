@@ -23,6 +23,10 @@ export default defineConfig(({ mode }) => {
         server: {
             host: '0.0.0.0',
             port: 3000,
+            watch: {
+                // Rust 编译期间会锁定 target 中的文件，前端无需监听 Tauri 目录。
+                ignored: ['**/src-tauri/**'],
+            },
             proxy: {
                 '/api': {
                     target: env.VITE_API_PROXY || 'http://localhost:7000',

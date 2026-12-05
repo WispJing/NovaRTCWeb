@@ -14,6 +14,7 @@ import AiAttachmentPreview from '@/components/animal/AiAttachmentPreview.vue';
 import { pendingFeature } from '@/utils/pending.js';
 import { isTauri } from '@/utils/platform.js';
 import { syncScreenshotAccess } from '@/utils/screenshot.js';
+import { screenshotBytes } from '@/utils/screenshotBytes.js';
 import { uploadFile } from '@/api/file.js';
 import {
     ALLOWED_EXTENSIONS,
@@ -288,7 +289,7 @@ onMounted(async () => {
                 const bytes = await invoke('take_screenshot', { context });
                 // 等待 IPC 期间会话可能已切换，禁止把旧截图放入新会话。
                 if (screenshotDisposed || revision !== screenshotRevision || props.disabled) return;
-                const file = new File([bytes], `screenshot-${Date.now()}.png`, { type: 'image/png' });
+                const file = new File([screenshotBytes(bytes)], `screenshot-${Date.now()}.png`, { type: 'image/png' });
                 const error = validateFile(file, IMAGE_EXTENSIONS, MAX_FILE_MB);
                 if (error) {
                     notifyInvalidFile(error);

@@ -3,6 +3,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
 import { Button, Input } from 'animal-island-vue';
 import { invoke } from '@tauri-apps/api/core';
+import { screenshotBytes } from '@/utils/screenshotBytes.js';
 import 'animal-island-vue/style';
 import '@/styles/animal-tokens.less';
 
@@ -64,19 +65,6 @@ let previousBodyOverflow = '';
 
 function describeError(value) {
     return value instanceof Error ? value.message : String(value || '未知错误');
-}
-
-function asArrayBuffer(value) {
-    if (value instanceof ArrayBuffer) return value;
-    if (ArrayBuffer.isView(value)) {
-        return value.buffer.slice(value.byteOffset, value.byteOffset + value.byteLength);
-    }
-    // 某些打包版 WebView2/Tauri 组合会把 Rust Response 的 bytes 暴露为 JSON 数组；
-    // 开发模式下通常是 Uint8Array，因此同时兼容两种 IPC 表示。
-    if (Array.isArray(value) && value.every(byte => Number.isInteger(byte) && byte >= 0 && byte <= 255)) {
-        return Uint8Array.from(value).buffer;
-    }
-    throw new Error('Tauri IPC 未返回二进制截图数据');
 }
 
 function canvasContext(canvas) {
@@ -573,7 +561,7 @@ onMounted(async () => {
         }
         const response = await invoke('screenshot_image');
         if (disposed) return;
-        const buffer = asArrayBuffer(response);
+        const buffer = screenshotBytes(response);
         if (!buffer.byteLength) throw new Error('截图未返回有效的原始二进制数据');
         const image = await decodeImage(new Blob([buffer], { type: 'image/png' }));
         if (disposed) {

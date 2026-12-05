@@ -24,7 +24,7 @@
             }
         ],
         "security": {
-            "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: http://192.168.24.177:9002 http://localhost:7000 http://127.0.0.1:7000 http://localhost:9000 http://127.0.0.1:9000 http://localhost:9002 http://127.0.0.1:9002; media-src 'self' data: blob: http://localhost:9000 http://127.0.0.1:9000 http://localhost:9002 http://127.0.0.1:9002; connect-src 'self' http://ipc.localhost http://localhost:7000 http://127.0.0.1:7000 http://localhost:9000 http://127.0.0.1:9000 http://localhost:9002 http://127.0.0.1:9002 ws://localhost:9688 ws://127.0.0.1:9688 ws://localhost:3000 ws://127.0.0.1:3000; font-src 'self' data:"
+            "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: http://localhost:7000 http://127.0.0.1:7000 http://localhost:9000 http://127.0.0.1:9000 http://localhost:9002 http://127.0.0.1:9002; media-src 'self' data: blob: http://localhost:9000 http://127.0.0.1:9000 http://localhost:9002 http://127.0.0.1:9002; connect-src 'self' http://ipc.localhost http://localhost:7000 http://127.0.0.1:7000 http://localhost:9000 http://127.0.0.1:9000 http://localhost:9002 http://127.0.0.1:9002 ws://localhost:9688 ws://127.0.0.1:9688 ws://localhost:3000 ws://127.0.0.1:3000; font-src 'self' data:"
         }
     },
     "bundle": {

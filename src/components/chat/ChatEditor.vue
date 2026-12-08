@@ -7,7 +7,7 @@
 // - 截图：仅桌面端，xcap 冻结截图 → 独立覆盖层框选/标注 → 预览 → 发送
 // - 输入区支持拖拽/粘贴图片直接发送
 
-import { onMounted, onUnmounted, ref, watch } from 'vue';
+import { nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { Button, Notification, Tooltip } from 'animal-island-vue';
 import EmojiPicker from './EmojiPicker.vue';
 import AiAttachmentPreview from '@/components/animal/AiAttachmentPreview.vue';
@@ -89,6 +89,16 @@ function insertEmoji(emoji) {
     }
     text.value += emoji;
     editorRef.value && editorRef.value.focus();
+}
+
+async function mentionHermes() {
+    if (props.disabled) return;
+    if (!/^Hermes(?:\s|$)/i.test(text.value)) {
+        text.value = `Hermes ${text.value}`;
+    }
+    await nextTick();
+    editorRef.value?.focus();
+    editorRef.value?.setSelectionRange(text.value.length, text.value.length);
 }
 
 // ---- 选择文件上传发送 ----
@@ -505,6 +515,16 @@ async function uploadImageFile(file) {
                     🗂️
                 </button>
             </Tooltip>
+            <Tooltip title="呼叫 Hermes" placement="top">
+                <button
+                    type="button"
+                    class="chat-editor__tool-btn chat-editor__tool-btn--hermes"
+                    :disabled="disabled"
+                    @click="mentionHermes"
+                >
+                    Hermes
+                </button>
+            </Tooltip>
         </div>
 
         <!-- 录音中状态条：点击停止进入试听预览 -->
@@ -577,6 +597,14 @@ async function uploadImageFile(file) {
         font-size: 17px;
         cursor: pointer;
         transition: background var(--d-fast) var(--ease);
+
+        &--hermes {
+            width: auto;
+            padding: 0 8px;
+            color: var(--text);
+            font-size: 12px;
+            font-weight: 600;
+        }
 
         &:hover {
             background: #efe9d2;

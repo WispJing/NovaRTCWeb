@@ -1912,6 +1912,7 @@ export const io = $root.io = (() => {
                             MsgBody.prototype.isGroup = false;
                             MsgBody.prototype.singleChatInfo = null;
                             MsgBody.prototype.groupChatInfo = null;
+                            MsgBody.prototype.clientMessageId = "";
                             MsgBody.prototype.textContent = null;
                             MsgBody.prototype.imageContent = null;
                             MsgBody.prototype.textAndImageContent = null;
@@ -1981,6 +1982,8 @@ export const io = $root.io = (() => {
                                     $root.io.github.xiaotang.novartc.server.proto.AudioContent.encode(message.audioContent, writer.uint32(146).fork(), q + 1).ldelim();
                                 if (message.recallContent != null && Object.hasOwnProperty.call(message, "recallContent"))
                                     $root.io.github.xiaotang.novartc.server.proto.RecallContent.encode(message.recallContent, writer.uint32(154).fork(), q + 1).ldelim();
+                                if (message.clientMessageId != null && Object.hasOwnProperty.call(message, "clientMessageId"))
+                                    writer.uint32(162).string(message.clientMessageId);
                                 return writer;
                             };
 
@@ -2027,6 +2030,10 @@ export const io = $root.io = (() => {
                                         }
                                     case 7: {
                                             message.groupChatInfo = $root.io.github.xiaotang.novartc.server.proto.GroupChatInfo.decode(reader, reader.uint32(), undefined, long + 1);
+                                            break;
+                                        }
+                                    case 20: {
+                                            message.clientMessageId = reader.string();
                                             break;
                                         }
                                     case 8: {
@@ -2142,6 +2149,9 @@ export const io = $root.io = (() => {
                                     if (error)
                                         return "groupChatInfo." + error;
                                 }
+                                if (message.clientMessageId != null && Object.hasOwnProperty.call(message, "clientMessageId"))
+                                    if (!$util.isString(message.clientMessageId))
+                                        return "clientMessageId: string expected";
                                 if (message.textContent != null && Object.hasOwnProperty.call(message, "textContent")) {
                                     properties.content = 1;
                                     {
@@ -2361,6 +2371,8 @@ export const io = $root.io = (() => {
                                         throw TypeError(".io.github.xiaotang.novartc.server.proto.MsgBody.groupChatInfo: object expected");
                                     message.groupChatInfo = $root.io.github.xiaotang.novartc.server.proto.GroupChatInfo.fromObject(object.groupChatInfo, long + 1);
                                 }
+                                if (object.clientMessageId != null)
+                                    message.clientMessageId = String(object.clientMessageId);
                                 if (object.textContent != null) {
                                     if (!$util.isObject(object.textContent))
                                         throw TypeError(".io.github.xiaotang.novartc.server.proto.MsgBody.textContent: object expected");
@@ -2444,6 +2456,7 @@ export const io = $root.io = (() => {
                                     object.isGroup = false;
                                     object.singleChatInfo = null;
                                     object.groupChatInfo = null;
+                                    object.clientMessageId = "";
                                 }
                                 if (message.messageId != null && Object.hasOwnProperty.call(message, "messageId"))
                                     object.messageId = message.messageId;
@@ -2524,6 +2537,8 @@ export const io = $root.io = (() => {
                                     if (options.oneofs)
                                         object.content = "recallContent";
                                 }
+                                if (message.clientMessageId != null && Object.hasOwnProperty.call(message, "clientMessageId"))
+                                    object.clientMessageId = message.clientMessageId;
                                 return object;
                             };
 

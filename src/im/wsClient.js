@@ -28,6 +28,7 @@ export class ImWebSocket {
         this._manualClose = false;
         this._authFailed = false;
         this._ready = false;
+        this.safeMessageRetry = false;
         this._reconnectAttempts = 0;
         this._heartbeatTimer = null;
         this._authTimer = null;
@@ -81,6 +82,7 @@ export class ImWebSocket {
             this._ws = null;
         }
         this._ready = false;
+        this.safeMessageRetry = false;
     }
 
     send(frame) {
@@ -123,6 +125,7 @@ export class ImWebSocket {
         ws.onclose = () => {
             const wasReady = this._ready;
             this._ready = false;
+            this.safeMessageRetry = false;
             this._clearTimers();
             if (wasReady) {
                 this.emit('disconnected');
@@ -152,6 +155,8 @@ export class ImWebSocket {
                 const auth = msg.authMessage;
                 if (auth && auth.success) {
                     clearTimeout(this._authTimer);
+                    // 仅认证成功响应中的明确协议标识允许重发，缺省/旧服务端一律关闭。
+                    this.safeMessageRetry = auth.message === 'novartc:client-message-idempotency:v1';
                     this._ready = true;
                     this._reconnectAttempts = 0;
                     this._startHeartbeat();

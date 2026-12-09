@@ -23,9 +23,14 @@ export function getHistorySnapshot(chatId, beforeChatSeq, limit = 100) {
     return request.post('/chat/history/snapshot', data);
 }
 
-// 标记会话已读
-export function markRead(chatId, throughMessageId) {
+// 按服务端消息边界标记，返回操作后的未读消息 ID。
+export function markReadThrough(chatId, throughMessageId) {
     return request.post('/chat/read/through', { chatId, throughMessageId });
+}
+
+// 仅标记触发时捕获的消息 ID，不隐式扩大范围。
+export function markRead(chatId, messageIds) {
+    return request.post('/chat/read/ids', { chatId, messageIds });
 }
 
 // 撤回自己 2 分钟内发送的消息（后端校验身份与时限，并删除关联文件）

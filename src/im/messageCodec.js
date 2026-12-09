@@ -232,6 +232,7 @@ export function normalizeHistory(record) {
     };
     return {
         messageId: record.messageId,
+        clientMessageId: record.clientMessageId || '',
         chatSeq: record.chatSeq,
         // 已撤回消息统一按 recall 占位展示，不再还原原内容
         type: record.recalled ? 'recall' : typeMap[record.messageType] || 'unknown',

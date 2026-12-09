@@ -118,7 +118,7 @@ function handleMenu(key) {
 function selectConversation(chat) {
     // 右键「标记已读」走只读分支
     if (chat && chat._markReadOnly) {
-        chatStore.markRead(chat.chatId);
+        chatStore.markReadThroughLastReceived(chat.chatId);
         return;
     }
     friendOpen.value = false;

@@ -27,11 +27,11 @@ const filtered = computed(() => {
     );
 });
 
-// 右键菜单（置顶/免打扰后端待补，标记已读本地生效）
+// 右键菜单（置顶/免打扰后端待补，已读以本端最后一条消息为边界）
 const menuItems = [
     { key: 'top', label: '置顶会话' },
     { key: 'notice', label: '消息免打扰' },
-    { key: 'read', label: '标记已读' },
+    { key: 'read', label: '标记至当前消息为已读' },
 ];
 const menuRef = ref(null);
 const menuChat = ref(null);

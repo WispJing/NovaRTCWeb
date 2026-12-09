@@ -65,7 +65,7 @@ request.interceptors.response.use(
                 handleAuthFail();
                 return Promise.reject(new Error(result.msg || '未登录'));
             }
-            Notification.error({
+            if (!response.config.silent) Notification.error({
                 message: '操作失败',
                 description: result.msg || '请求异常',
                 position: 'topRight',
@@ -83,7 +83,7 @@ request.interceptors.response.use(
         }
         if (error.response && error.response.status === 401) {
             handleAuthFail();
-        } else {
+        } else if (!error.config?.silent) {
             Notification.error({
                 message: '网络异常',
                 description: error.response ? `HTTP ${error.response.status}` : '无法连接服务器',

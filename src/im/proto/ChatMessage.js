@@ -1913,6 +1913,8 @@ export const io = $root.io = (() => {
                             MsgBody.prototype.singleChatInfo = null;
                             MsgBody.prototype.groupChatInfo = null;
                             MsgBody.prototype.clientMessageId = "";
+                            MsgBody.prototype.replyMessageId = "";
+                            MsgBody.prototype.forwardMessageId = "";
                             MsgBody.prototype.textContent = null;
                             MsgBody.prototype.imageContent = null;
                             MsgBody.prototype.textAndImageContent = null;
@@ -1984,6 +1986,10 @@ export const io = $root.io = (() => {
                                     $root.io.github.xiaotang.novartc.server.proto.RecallContent.encode(message.recallContent, writer.uint32(154).fork(), q + 1).ldelim();
                                 if (message.clientMessageId != null && Object.hasOwnProperty.call(message, "clientMessageId"))
                                     writer.uint32(162).string(message.clientMessageId);
+                                if (message.replyMessageId != null && Object.hasOwnProperty.call(message, "replyMessageId"))
+                                    writer.uint32(170).string(message.replyMessageId);
+                                if (message.forwardMessageId != null && Object.hasOwnProperty.call(message, "forwardMessageId"))
+                                    writer.uint32(178).string(message.forwardMessageId);
                                 return writer;
                             };
 
@@ -2034,6 +2040,14 @@ export const io = $root.io = (() => {
                                         }
                                     case 20: {
                                             message.clientMessageId = reader.string();
+                                            break;
+                                        }
+                                    case 21: {
+                                            message.replyMessageId = reader.string();
+                                            break;
+                                        }
+                                    case 22: {
+                                            message.forwardMessageId = reader.string();
                                             break;
                                         }
                                     case 8: {
@@ -2152,6 +2166,12 @@ export const io = $root.io = (() => {
                                 if (message.clientMessageId != null && Object.hasOwnProperty.call(message, "clientMessageId"))
                                     if (!$util.isString(message.clientMessageId))
                                         return "clientMessageId: string expected";
+                                if (message.replyMessageId != null && Object.hasOwnProperty.call(message, "replyMessageId"))
+                                    if (!$util.isString(message.replyMessageId))
+                                        return "replyMessageId: string expected";
+                                if (message.forwardMessageId != null && Object.hasOwnProperty.call(message, "forwardMessageId"))
+                                    if (!$util.isString(message.forwardMessageId))
+                                        return "forwardMessageId: string expected";
                                 if (message.textContent != null && Object.hasOwnProperty.call(message, "textContent")) {
                                     properties.content = 1;
                                     {
@@ -2373,6 +2393,10 @@ export const io = $root.io = (() => {
                                 }
                                 if (object.clientMessageId != null)
                                     message.clientMessageId = String(object.clientMessageId);
+                                if (object.replyMessageId != null)
+                                    message.replyMessageId = String(object.replyMessageId);
+                                if (object.forwardMessageId != null)
+                                    message.forwardMessageId = String(object.forwardMessageId);
                                 if (object.textContent != null) {
                                     if (!$util.isObject(object.textContent))
                                         throw TypeError(".io.github.xiaotang.novartc.server.proto.MsgBody.textContent: object expected");
@@ -2457,6 +2481,8 @@ export const io = $root.io = (() => {
                                     object.singleChatInfo = null;
                                     object.groupChatInfo = null;
                                     object.clientMessageId = "";
+                                    object.replyMessageId = "";
+                                    object.forwardMessageId = "";
                                 }
                                 if (message.messageId != null && Object.hasOwnProperty.call(message, "messageId"))
                                     object.messageId = message.messageId;
@@ -2539,6 +2565,10 @@ export const io = $root.io = (() => {
                                 }
                                 if (message.clientMessageId != null && Object.hasOwnProperty.call(message, "clientMessageId"))
                                     object.clientMessageId = message.clientMessageId;
+                                if (message.replyMessageId != null && Object.hasOwnProperty.call(message, "replyMessageId"))
+                                    object.replyMessageId = message.replyMessageId;
+                                if (message.forwardMessageId != null && Object.hasOwnProperty.call(message, "forwardMessageId"))
+                                    object.forwardMessageId = message.forwardMessageId;
                                 return object;
                             };
 

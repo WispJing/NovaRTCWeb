@@ -1,7 +1,9 @@
 <script setup>
 // 聊天区头部：标题/在线状态/音视频通话/群管理入口
 
+import { computed } from 'vue';
 import { Button, Tooltip } from 'animal-island-vue';
+import { useContactStore } from '@/stores/contact.js';
 import { pendingFeature } from '@/utils/pending.js';
 
 const props = defineProps({
@@ -10,6 +12,10 @@ const props = defineProps({
 });
 
 const emit = defineEmits(['togglePanel', 'openProfile']);
+const contacts = useContactStore();
+const userNum = computed(() => props.chat?.targetUserNum
+    || contacts.contacts.find((contact) => contact.userId === props.chat?.targetUserId)?.userNum
+    || '');
 
 function call(type) {
     pendingFeature(type === 'voice' ? '语音通话' : '视频通话');
@@ -30,6 +36,7 @@ function call(type) {
                 <template v-if="chat.chatType === 'single'">
                     <span v-if="chat.online" class="chat-header__online">● 在线</span>
                     <span v-else class="chat-header__offline">○ 离线</span>
+                    <span v-if="userNum"> · {{ userNum }}</span>
                 </template>
                 <template v-else>群聊 · {{ chat.groupNum }}</template>
             </div>

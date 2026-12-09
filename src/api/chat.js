@@ -3,8 +3,8 @@
 import request from './request';
 
 // 会话列表 → [ChatInfoVO]
-export function listChats() {
-    return request.post('/chat/list');
+export function listChats(silent = false) {
+    return request.post('/chat/list', undefined, { silent });
 }
 
 // 历史消息：{chatId, beforeChatSeq?, limit 1~100} → {chatId, nextBeforeChatSeq, hasMore, records}

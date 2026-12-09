@@ -18,6 +18,36 @@ const props = defineProps({
 const emit = defineEmits(['select']);
 
 const keyword = ref('');
+const MIN_WIDTH = 180;
+const MAX_WIDTH = 400;
+const panelWidth = ref(220);
+const resizeStart = ref(null);
+
+function resizeTo(width) {
+    panelWidth.value = Math.max(MIN_WIDTH, Math.min(MAX_WIDTH, Math.round(width)));
+}
+function startResize(event) {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    resizeStart.value = { pointerId: event.pointerId, x: event.clientX, width: panelWidth.value };
+    event.currentTarget.setPointerCapture(event.pointerId);
+}
+function moveResize(event) {
+    if (resizeStart.value?.pointerId !== event.pointerId) return;
+    resizeTo(resizeStart.value.width + event.clientX - resizeStart.value.x);
+}
+function stopResize(event) {
+    if (resizeStart.value?.pointerId === event.pointerId) resizeStart.value = null;
+}
+function resizeWithKeyboard(event) {
+    if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+        event.preventDefault();
+        resizeTo(panelWidth.value + (event.key === 'ArrowRight' ? 10 : -10));
+    } else if (event.key === 'Home' || event.key === 'End') {
+        event.preventDefault();
+        resizeTo(event.key === 'Home' ? MIN_WIDTH : MAX_WIDTH);
+    }
+}
 
 const filtered = computed(() => {
     const word = keyword.value.trim().toLowerCase();
@@ -53,7 +83,7 @@ function handleMenu(key) {
 </script>
 
 <template>
-    <div class="conv-list">
+    <div class="conv-list" :style="{ width: `${panelWidth}px` }">
         <div class="conv-list__header">
             <Input v-model="keyword" placeholder="搜索会话" allow-clear size="small">
                 <template #prefix>🔍</template>
@@ -96,17 +126,52 @@ function handleMenu(key) {
         </div>
 
         <AiContextMenu ref="menuRef" :items="menuItems" @select="handleMenu" />
+        <div
+            class="conv-list__resize"
+            role="separator"
+            tabindex="0"
+            aria-label="调整会话列表宽度"
+            aria-orientation="vertical"
+            :aria-valuemin="MIN_WIDTH"
+            :aria-valuemax="MAX_WIDTH"
+            :aria-valuenow="panelWidth"
+            @pointerdown="startResize"
+            @pointermove="moveResize"
+            @pointerup="stopResize"
+            @pointercancel="stopResize"
+            @lostpointercapture="stopResize"
+            @keydown="resizeWithKeyboard"
+        />
     </div>
 </template>
 
 <style lang="less" scoped>
 .conv-list {
+    position: relative;
     display: flex;
+    flex: 0 0 auto;
     flex-direction: column;
-    width: 280px;
+    min-width: 180px;
     height: 100%;
     background: var(--bg-content);
     border-right: 2px solid var(--border);
+
+    &__resize {
+        position: absolute;
+        z-index: 2;
+        top: 0;
+        right: -5px;
+        width: 10px;
+        height: 100%;
+        cursor: col-resize;
+        touch-action: none;
+
+        &:hover, &:focus-visible {
+            background: var(--primary);
+            opacity: 0.45;
+            outline: none;
+        }
+    }
 
     &__header {
         padding: 14px 14px 6px;

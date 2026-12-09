@@ -120,14 +120,14 @@ export const useChatStore = defineStore('chat', {
     actions: {
         // ---- 会话列表 ----
 
-        async fetchChats(generation = null, refreshAfterConcurrentUnread = true) {
+        async fetchChats(generation = null, refreshAfterConcurrentUnread = true, silent = false) {
             // 请求期间收到的实时更新不能被较早的列表快照覆盖。
             const epoch = chatSessionEpoch;
             const requestSequence = ++chatListRequestSequence;
             const before = new Map(this.conversations.map((chat) => [chat.chatId, { ...chat }]));
-            const list = await chatApi.listChats();
+            const list = await chatApi.listChats(silent);
             if (epoch !== chatSessionEpoch || (generation !== null && generation !== syncGeneration)
-                || requestSequence < appliedChatListSequence) return;
+                || requestSequence < appliedChatListSequence) return false;
             appliedChatListSequence = requestSequence;
             const current = new Map(this.conversations.map((chat) => [chat.chatId, chat]));
             let concurrentUnread = false;
@@ -162,10 +162,11 @@ export const useChatStore = defineStore('chat', {
                 // 并发增量和服务端快照可能重叠；最多补拉一次，不形成持续轮询。
                 setTimeout(() => {
                     if (epoch === chatSessionEpoch && (generation === null || generation === syncGeneration)) {
-                        this.fetchChats(generation, false).catch(() => {});
+                        this.fetchChats(generation, false, silent).catch(() => {});
                     }
                 }, 0);
             }
+            return true;
         },
 
         sortConversations() {

@@ -2,7 +2,8 @@
 // 联系人面板：好友列表 + 新的朋友（好友申请）+ 添加好友
 
 import { computed, ref } from 'vue';
-import { Input, Modal } from 'animal-island-vue';
+import { Button, Input, Modal } from 'animal-island-vue';
+import { createGroup } from '@/api/group.js';
 import AiAvatar from '@/components/animal/AiAvatar.vue';
 import AiBadge from '@/components/animal/AiBadge.vue';
 import AiEmpty from '@/components/animal/AiEmpty.vue';
@@ -12,7 +13,31 @@ defineProps({
     pendingCount: { type: Number, default: 0 },
 });
 
-const emit = defineEmits(['chat', 'openFriendRequests']);
+const emit = defineEmits(['chat', 'openFriendRequests', 'groupCreated']);
+const createOpen = ref(false);
+const groupName = ref('');
+const groupUsers = ref([]);
+const creating = ref(false);
+
+function openCreate() {
+    groupName.value = '';
+    groupUsers.value = [];
+    createOpen.value = true;
+}
+
+async function submitCreate() {
+    if (creating.value || !groupName.value.trim() || !groupUsers.value.length) return;
+    creating.value = true;
+    try {
+        const result = await createGroup(groupName.value.trim(), [...groupUsers.value]);
+        createOpen.value = false;
+        emit('groupCreated', result.chatId);
+    } catch {
+        // 请求层已统一提示。
+    } finally {
+        creating.value = false;
+    }
+}
 
 const contactStore = useContactStore();
 
@@ -68,6 +93,9 @@ async function submitAdd() {
             <button class="action-entry" @click="openAdd">
                 <span class="action-entry__label">＋ 添加好友</span>
             </button>
+            <button class="action-entry" @click="openCreate">
+                <span class="action-entry__label">＋ 建群</span>
+            </button>
         </div>
 
         <div class="contact-panel__scroll">
@@ -97,6 +125,20 @@ async function submitAdd() {
             </div>
         </div>
 
+        <Modal v-model:open="createOpen" title="创建群聊" :typewriter="false" :show-footer="false" @close="createOpen = false">
+            <div class="add-friend">
+                <label class="add-friend__label">群名称</label>
+                <Input v-model="groupName" placeholder="输入群名称" />
+                <label class="add-friend__label">选择好友</label>
+                <div class="group-choices">
+                    <label v-for="contact in contactStore.contacts" :key="contact.userId">
+                        <input v-model="groupUsers" type="checkbox" :value="contact.userId" /> {{ contact.username }}（{{ contact.userNum }}）
+                    </label>
+                    <span v-if="!contactStore.contacts.length">暂无可邀请的好友</span>
+                </div>
+                <Button type="primary" :disabled="creating || !groupName.trim() || !groupUsers.length" @click="submitCreate">创建</Button>
+            </div>
+        </Modal>
         <Modal
             v-model:open="addOpen"
             title="添加好友"
@@ -115,6 +157,13 @@ async function submitAdd() {
 </template>
 
 <style lang="less" scoped>
+.group-choices {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    max-height: 240px;
+    overflow-y: auto;
+}
 .contact-panel {
     display: flex;
     flex-direction: column;

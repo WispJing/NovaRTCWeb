@@ -3,7 +3,7 @@
 
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
-import { Button, Modal } from 'animal-island-vue';
+import { Button, Modal, Notification } from 'animal-island-vue';
 import SideMenu from '@/components/chat/SideMenu.vue';
 import ConversationList from '@/components/chat/ConversationList.vue';
 import ContactPanel from '@/components/chat/ContactPanel.vue';
@@ -11,7 +11,7 @@ import FriendRequestPanel from '@/components/chat/FriendRequestPanel.vue';
 import ChatHeader from '@/components/chat/ChatHeader.vue';
 import MessageList from '@/components/chat/MessageList.vue';
 import ChatEditor from '@/components/chat/ChatEditor.vue';
-import GroupPanel from '@/components/chat/GroupPanel.vue';
+import GroupPanel from '@/components/chat/GroupManagement.vue';
 import SettingDrawer from '@/components/chat/SettingDrawer.vue';
 import AiEmpty from '@/components/animal/AiEmpty.vue';
 import AiFriendStatusCard from '@/components/animal/AiFriendStatusCard.vue';
@@ -19,6 +19,7 @@ import { useChatStore } from '@/stores/chat.js';
 import { useContactStore } from '@/stores/contact.js';
 import { useUserStore } from '@/stores/user.js';
 import { useSettingStore } from '@/stores/setting.js';
+import { getGroup } from '@/api/group.js';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 
 // Tauri 桌面端检测：桌面端窗口操作走 OS 窗口 API，Web 端保持 CSS 全屏切换
@@ -77,6 +78,73 @@ function confirmForward() {
 }
 let resizeUnlisten = null;
 let homeDisposed = false;
+let groupRefreshTimer = null;
+let groupRefreshPending = false;
+let muteRefreshTimer = null;
+let muteExpiryTimer = null;
+let muteRequestSequence = 0;
+const groupMuteState = ref(null);
+const muteClock = ref(Date.now());
+
+async function refreshGroupMute() {
+    const groupId = chatStore.currentChat?.chatType === 'group' ? chatStore.currentChat.groupId : '';
+    if (!groupId || !userStore.token || homeDisposed) return;
+    const sequence = ++muteRequestSequence;
+    try {
+        const result = await getGroup(groupId, true);
+        if (homeDisposed || sequence !== muteRequestSequence || chatStore.currentChat?.groupId !== groupId) return;
+        const member = (result.members || []).find((item) => item.userId === userStore.userId);
+        groupMuteState.value = { groupId, role: result.role, muteAll: result.muteAll, muteUntil: member?.muteUntil };
+        muteClock.value = Date.now();
+        clearTimeout(muteExpiryTimer);
+        const until = Date.parse(member?.muteUntil || '');
+        if (until > muteClock.value) {
+            muteExpiryTimer = setTimeout(() => { muteClock.value = Date.now(); }, Math.min(until - muteClock.value + 50, 2147483647));
+        }
+    } catch {
+        // 保留上次状态；服务端仍会校验发送权限。
+    }
+}
+const groupMuted = computed(() => {
+    const state = groupMuteState.value;
+    if (!state || state.groupId !== chatStore.currentChat?.groupId) return false;
+    return (state.muteAll && state.role === 'MEMBER') || Date.parse(state.muteUntil || '') > muteClock.value;
+});
+watch(() => [chatStore.currentChat?.groupId, userStore.token], () => {
+    muteRequestSequence++;
+    clearTimeout(muteExpiryTimer);
+    groupMuteState.value = null;
+    refreshGroupMute();
+}, { immediate: true });
+
+// 群成员变更暂无推送；仅在前台低频刷新，避免重叠请求和后台通知刷屏。
+async function refreshGroupConversations() {
+    if (homeDisposed || groupRefreshPending || document.hidden || !userStore.token) return;
+    groupRefreshPending = true;
+    try {
+        await chatStore.fetchChats(null, true, true);
+    } catch {
+        // 静默轮询失败时保留当前界面，等待下一次刷新。
+    } finally {
+        groupRefreshPending = false;
+    }
+}
+function onVisibilityChange() {
+    if (!document.hidden) {
+        refreshGroupConversations();
+        refreshGroupMute();
+    }
+}
+
+// 只在原列表包含当前群且新列表不再包含时退出，避免初次加载误判。
+watch(() => chatStore.conversations, (next, previous) => {
+    const id = chatStore.currentChatId;
+    if (!id || !previous?.some((chat) => chat.chatId === id && chat.chatType === 'group')
+        || next.some((chat) => chat.chatId === id)) return;
+    chatStore.currentChatId = '';
+    groupPanelOpen.value = false;
+    Notification.warning({ message: '群聊已不可用', description: '你可能已退出群聊或群聊已解散', position: 'topRight' });
+});
 
 onMounted(() => {
     chatStore.connectWs();
@@ -85,6 +153,9 @@ onMounted(() => {
         contactStore.fetchContacts(),
         contactStore.fetchFriendRequests(),
     ]).catch(() => {});
+    groupRefreshTimer = setInterval(refreshGroupConversations, 30000);
+    muteRefreshTimer = setInterval(() => { if (!document.hidden) refreshGroupMute(); }, 10000);
+    document.addEventListener('visibilitychange', onVisibilityChange);
     // 桌面端：「全屏/窗口化」状态与 OS 窗口最大化状态双向同步
     if (isTauri) {
         const win = getCurrentWindow();
@@ -105,6 +176,11 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
     homeDisposed = true;
+    clearInterval(groupRefreshTimer);
+    clearInterval(muteRefreshTimer);
+    clearTimeout(muteExpiryTimer);
+    muteRequestSequence++;
+    document.removeEventListener('visibilitychange', onVisibilityChange);
     resizeUnlisten?.();
     resizeUnlisten = null;
 });
@@ -168,6 +244,24 @@ async function chatWithContact(contact) {
     }
 }
 
+async function groupCreated(chatId) {
+    activeMenu.value = 'message';
+    friendOpen.value = false;
+    try {
+        await chatStore.fetchChats();
+        if (chatStore.findChat(chatId)) await chatStore.openChat(chatId);
+    } catch {
+        // 请求层已统一提示。
+    }
+}
+
+async function groupLeft(chatId) {
+    if (chatStore.currentChatId === chatId) chatStore.currentChatId = '';
+    chatStore.conversations = chatStore.conversations.filter((chat) => chat.chatId !== chatId);
+    groupPanelOpen.value = false;
+    try { await chatStore.fetchChats(); } catch { /* 请求层已提示 */ }
+}
+
 async function confirmLogout() {
     logoutOpen.value = false;
     await userStore.logout();
@@ -199,6 +293,7 @@ async function confirmLogout() {
             :pending-count="contactStore.pendingCount"
             @chat="chatWithContact"
             @open-friend-requests="openFriendRequests"
+            @group-created="groupCreated"
         />
         <div v-else-if="activeMenu === 'file'" class="file-panel">
             <AiEmpty
@@ -224,6 +319,7 @@ async function confirmLogout() {
                     @open-profile="friendProfileOpen = true"
                 />
                 <MessageList
+                    @click.capture="groupPanelOpen = false"
                     :messages="chatStore.currentMessages"
                     :chat="currentChat"
                     :my-id="userStore.userId"
@@ -233,9 +329,11 @@ async function confirmLogout() {
                     @forward="beginForward"
                     @quote="replyTo = $event"
                 />
+                <div v-if="groupMuted" class="chat-main__mute-banner" role="status" @click="groupPanelOpen = false">正在禁言，暂无法发送消息</div>
                 <ChatEditor
+                    @click.capture="groupPanelOpen = false"
                     :chat-id="currentChat.chatId"
-                    :disabled="!chatStore.wsStatus"
+                    :disabled="!chatStore.wsStatus || groupMuted"
                     :reply-to="replyTo"
                     @cancel-reply="replyTo = null"
                     @send="(text, replyId) => chatStore.sendText(text, replyId)"
@@ -258,6 +356,8 @@ async function confirmLogout() {
         <GroupPanel
             v-if="groupPanelOpen && currentChat && currentChat.chatType === 'group'"
             :chat="currentChat"
+            @left="groupLeft"
+            @updated="refreshGroupMute"
         />
 
         <Modal
@@ -354,6 +454,14 @@ async function confirmLogout() {
         color: var(--warning-active);
         font-size: 12px;
         font-weight: 700;
+        text-align: center;
+    }
+
+    &__mute-banner {
+        padding: 8px 16px;
+        background: var(--bg-disabled);
+        color: var(--text-secondary);
+        font-size: 13px;
         text-align: center;
     }
 

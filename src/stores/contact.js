@@ -37,7 +37,7 @@ export const useContactStore = defineStore('contact', {
             await this.fetchFriendRequests();
         },
 
-        // 处理申请：ACCEPTED / REJECTED
+        // 接收方同意/拒绝，申请方撤销：ACCEPTED / REJECTED / CANCELED
         async handleRequest(requestId, status) {
             await contactApi.handleFriendRequest(requestId, status);
             await Promise.all([this.fetchFriendRequests(), this.fetchContacts()]);

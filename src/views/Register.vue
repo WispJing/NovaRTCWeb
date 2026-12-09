@@ -89,7 +89,7 @@ async function handleFinish(values) {
                     <Input v-model="formState.username" placeholder="展示给好友的名字" allow-clear />
                 </FormItem>
                 <FormItem name="email" label="邮箱（选填）">
-                    <Input v-model="formState.email" placeholder="用于找回密码（验证码功能待补）" allow-clear />
+                    <Input v-model="formState.email" placeholder="请输入邮箱（选填）" allow-clear />
                 </FormItem>
                 <FormItem name="password" label="密码">
                     <Input v-model="formState.password" type="password" placeholder="至少 6 位" allow-clear />

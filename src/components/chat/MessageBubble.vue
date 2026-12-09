@@ -47,6 +47,7 @@ const statusText = computed(() => {
     if (!isMine.value) return '';
     if (props.message.status === 'sending') return '发送中…';
     if (props.message.status === 'failed') return '发送失败';
+    if (props.message.status === 'unknown') return '发送结果未知，请检查聊天记录';
     // 群聊后端恒返回 read=FALSE，无已读回执语义，不展示
     if (props.message.isGroup) return '';
     if (props.message.read === true) return '已读';
@@ -195,7 +196,7 @@ function pending(key) {
                         v-if="statusText"
                         class="msg-row__status"
                         :class="{
-                            'msg-row__status--failed': message.status === 'failed',
+                            'msg-row__status--failed': ['failed', 'unknown'].includes(message.status),
                             'msg-row__status--read': message.read === true,
                         }"
                     >

@@ -15,6 +15,8 @@ const TAB_ITEMS = [
     { key: 'sent', label: '我发出的' },
 ];
 const activeTab = ref('received');
+// 同一申请只允许一个处理请求在途，防止重复点击。
+const processing = ref({});
 
 const received = computed(() =>
     contactStore.friendRequests.filter((item) => item.receiverId === contactStore.myUserId)
@@ -35,10 +37,16 @@ function statusOf(item) {
 }
 
 async function handle(requestId, status) {
+    if (processing.value[requestId]) return;
+    processing.value = { ...processing.value, [requestId]: true };
     try {
         await contactStore.handleRequest(requestId, status);
     } catch {
         // request.js 已统一提示
+    } finally {
+        const next = { ...processing.value };
+        delete next[requestId];
+        processing.value = next;
     }
 }
 </script>
@@ -68,10 +76,10 @@ async function handle(requestId, status) {
                         <div class="friend-item__time">{{ formatChatTime(item.createdAt) }}</div>
                     </div>
                     <div v-if="item.status === 'PENDING'" class="friend-item__actions">
-                        <Button type="primary" size="small" @click="handle(item.requestId, 'ACCEPTED')">
+                        <Button type="primary" size="small" :disabled="!!processing[item.requestId]" @click="handle(item.requestId, 'ACCEPTED')">
                             同意
                         </Button>
-                        <Button size="small" @click="handle(item.requestId, 'REJECTED')">拒绝</Button>
+                        <Button size="small" :disabled="!!processing[item.requestId]" @click="handle(item.requestId, 'REJECTED')">拒绝</Button>
                     </div>
                     <Tag v-else :color="statusOf(item).color">{{ statusOf(item).label }}</Tag>
                 </div>
@@ -98,7 +106,15 @@ async function handle(requestId, status) {
                         <div class="friend-item__msg">{{ item.requestMsg }}</div>
                         <div class="friend-item__time">{{ formatChatTime(item.createdAt) }}</div>
                     </div>
-                    <Tag :color="statusOf(item).color">{{ statusOf(item).label }}</Tag>
+                    <Button
+                        v-if="item.status === 'PENDING'"
+                        size="small"
+                        :disabled="!!processing[item.requestId]"
+                        @click="handle(item.requestId, 'CANCELED')"
+                    >
+                        {{ processing[item.requestId] ? '撤销中…' : '撤销申请' }}
+                    </Button>
+                    <Tag v-else :color="statusOf(item).color">{{ statusOf(item).label }}</Tag>
                 </div>
             </template>
         </Tabs>

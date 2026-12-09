@@ -34,8 +34,21 @@ let wsClient = null;
 
 // 已读回执轮询定时器（连接时启动，断开时清理）
 let readPollTimer = null;
+// 重连补偿跨多个请求；断开或重新连接后，旧补偿结果不再生效。
+let syncGeneration = 0;
+// 登录态重置后，已取得响应但尚未写入的旧请求也必须失效。
+let chatSessionEpoch = 0;
+// 确认超时仅表示结果未知，不能认定服务器没有保存。
+const sendAckTimers = new Map();
+const SEND_ACK_TIMEOUT = 15000;
 
 const HISTORY_LIMIT = 20;
+
+function clearSendAckTimer(localId) {
+    const timer = sendAckTimers.get(localId);
+    if (timer) clearTimeout(timer);
+    sendAckTimers.delete(localId);
+}
 
 function normalizeChat(vo) {
     return {
@@ -93,9 +106,37 @@ export const useChatStore = defineStore('chat', {
     actions: {
         // ---- 会话列表 ----
 
-        async fetchChats() {
+        async fetchChats(generation = null) {
+            // 请求期间收到的实时更新不能被较早的列表快照覆盖。
+            const epoch = chatSessionEpoch;
+            const before = new Map(this.conversations.map((chat) => [chat.chatId, { ...chat }]));
             const list = await chatApi.listChats();
-            this.conversations = (list || []).map(normalizeChat);
+            if (epoch !== chatSessionEpoch || (generation !== null && generation !== syncGeneration)) return;
+            const current = new Map(this.conversations.map((chat) => [chat.chatId, chat]));
+            const merged = (list || []).map((vo) => {
+                const chat = normalizeChat(vo);
+                const existing = current.get(chat.chatId);
+                const snapshot = before.get(chat.chatId);
+                current.delete(chat.chatId);
+                if (!existing) return chat;
+                if (!snapshot) return existing;
+                Object.keys(chat).forEach((key) => {
+                    if (existing[key] === snapshot[key]) return;
+                    // 服务器快照和实时事件可能重叠，避免用较小本地值覆盖断线期间的未读。
+                    // 显式标记已读则保留本地的零；缺少服务端水位时不能精确合并增量。
+                    if (key === 'unreadCount' && existing[key] > 0) {
+                        chat[key] = Math.max(chat[key], existing[key]);
+                    } else {
+                        chat[key] = existing[key];
+                    }
+                });
+                return chat;
+            });
+            // 请求期间新建的会话要保留，已有会话则以服务端列表为准。
+            current.forEach((chat, chatId) => {
+                if (!before.has(chatId)) merged.push(chat);
+            });
+            this.conversations = merged;
             this.sortConversations();
             this.chatsLoaded = true;
         },
@@ -116,13 +157,14 @@ export const useChatStore = defineStore('chat', {
 
         async openChat(chatId) {
             this.currentChatId = chatId;
-            if (!this.messagesByChat[chatId]) {
+            // 实时消息可能已创建数组，但并不代表历史已经加载。
+            if (!this.cursors[chatId]) {
                 await this.loadHistory(chatId);
             } else {
                 // 已加载过的会话：拉取一次历史以刷新已读回执（后端为拉取式）
                 this.refreshReadStatus(chatId);
             }
-            this.markRead(chatId);
+            if (this.currentChatId === chatId) this.markRead(chatId);
         },
 
         // 重新拉取最新一页历史，按 messageId 更新已读状态（不触发整列表重建）
@@ -170,7 +212,16 @@ export const useChatStore = defineStore('chat', {
                     .map((record) => this.normalizeRecord(record))
                     .map((message) => this.applyKnownRecall(message))
                     .reverse(); // 接口倒序返回，前端按时间升序保存
-                this.messagesByChat[chatId] = records;
+                // 先放历史，再合并请求期间收到的消息；相同服务端 ID 仅保留一条。
+                const live = this.messagesByChat[chatId] || [];
+                const liveById = new Map(live.filter((item) => item.messageId).map((item) => [item.messageId, item]));
+                const historyIds = new Set(records.map((item) => item.messageId).filter(Boolean));
+                this.messagesByChat[chatId] = [
+                    ...records.map((item) => liveById.has(item.messageId)
+                        ? { ...item, ...liveById.get(item.messageId) }
+                        : item),
+                    ...live.filter((item) => !item.messageId || !historyIds.has(item.messageId)),
+                ];
                 this.cursors[chatId] = {
                     next: page.nextBeforeChatSeq,
                     hasMore: page.hasMore,
@@ -193,7 +244,12 @@ export const useChatStore = defineStore('chat', {
                     .map((record) => this.normalizeRecord(record))
                     .map((message) => this.applyKnownRecall(message))
                     .reverse();
-                this.messagesByChat[chatId] = [...older, ...(this.messagesByChat[chatId] || [])];
+                const current = this.messagesByChat[chatId] || [];
+                const currentIds = new Set(current.map((item) => item.messageId).filter(Boolean));
+                this.messagesByChat[chatId] = [
+                    ...older.filter((item) => !item.messageId || !currentIds.has(item.messageId)),
+                    ...current,
+                ];
                 this.cursors[chatId] = {
                     next: page.nextBeforeChatSeq,
                     hasMore: page.hasMore,
@@ -303,6 +359,7 @@ export const useChatStore = defineStore('chat', {
                 fileUrl: normalizeAssetUrl(payload.fileUrl || ''),
                 fileName: payload.fileName || '',
                 fileSize: payload.fileSize || 0,
+                contentType: payload.contentType || '',
                 duration: payload.duration || 0,
                 sender: {
                     userId: userStore.userInfo.userId,
@@ -316,7 +373,9 @@ export const useChatStore = defineStore('chat', {
             };
             this.pushMessage(chat.chatId, message);
             this.touchConversation(chat.chatId, summaryOf(message), message.timestamp);
-            await this.transmitMessage(message, payload);
+            // 从响应式数组取回对象，确保后续状态更新能被界面观察到。
+            const stored = this.messagesByChat[chat.chatId].find((item) => item.localId === message.localId);
+            await this.transmitMessage(stored, payload);
         },
 
         // 失败重试：按消息上保留的原内容重新组帧发送
@@ -358,12 +417,38 @@ export const useChatStore = defineStore('chat', {
                 contentType: payload.contentType || '',
                 duration: payload.duration || 0,
             });
-            const sent = wsClient.send(frame);
-            // 写入 Socket 不代表服务端已持久化；收到带雪花 ID 的服务端消息后才标记成功。
+            let sent;
+            try {
+                sent = wsClient.send(frame);
+            } catch {
+                // 无法证明异常时数据没有发出，不提供可能重复投递的重试。
+                message.status = 'unknown';
+                return;
+            }
+            // 写入 Socket 不代表服务端已持久化；超时也不能证明服务器没有保存。
             message.status = sent ? 'sending' : 'failed';
             if (!sent) {
                 Notification.warning({ message: '发送失败', description: 'IM 连接已断开', position: 'topRight' });
+                return;
             }
+            clearSendAckTimer(message.localId);
+            const { chatId, localId } = message;
+            sendAckTimers.set(localId, setTimeout(() => {
+                sendAckTimers.delete(localId);
+                const pending = (this.messagesByChat[chatId] || []).find((item) => item.localId === localId);
+                if (pending && pending.status === 'sending') pending.status = 'unknown';
+            }, SEND_ACK_TIMEOUT));
+        },
+
+        // 连接中断时，已写入 Socket 但未确认的消息不能安全判定为失败。
+        markPendingUnknown() {
+            Object.values(this.messagesByChat).forEach((list) => {
+                list.forEach((message) => {
+                    if (message.status !== 'sending') return;
+                    clearSendAckTimer(message.localId);
+                    message.status = 'unknown';
+                });
+            });
         },
 
         // 撤回自己 2 分钟内的消息：后端校验时限与身份、删除关联文件，成功后本地替换为撤回占位
@@ -454,19 +539,32 @@ export const useChatStore = defineStore('chat', {
                 message.sender.userId === userStore.userInfo.userId;
             if (isOwnMessage) {
                 const list = this.messagesByChat[chatId] || [];
-                // 群聊分发可能再次投递同一条确认消息，按正式 ID 去重。
-                if (message.messageId && list.some((item) => item.messageId === message.messageId)) {
-                    return;
-                }
-                // 服务端原样回传客户端时间戳，按会话内发送顺序合并本地临时气泡。
-                const pendingIndex = list.findIndex(
+                // 服务端原样回传客户端时间戳；相同正式 ID 的重复回执仍可能用于
+                // 清理已由快照写入的消息对应的本地待确认气泡。
+                const confirmedIndex = message.messageId
+                    ? list.findIndex((item) => item.messageId === message.messageId)
+                    : -1;
+                const candidates = list.filter(
                     (item) =>
                         !item.messageId &&
                         item.localId &&
                         item.timestamp === message.timestamp &&
-                        item.type === message.type
+                        item.type === message.type &&
+                        (item.text || '') === (message.text || '') &&
+                        (item.imageUrl || '') === (message.imageUrl || '') &&
+                        (item.fileUrl || '') === (message.fileUrl || '')
                 );
+                // 旧协议没有客户端幂等键；匹配不唯一时不能猜测是哪条。
+                const pendingIndex = candidates.length === 1 ? list.indexOf(candidates[0]) : -1;
+                if (confirmedIndex >= 0) {
+                    if (pendingIndex >= 0) {
+                        clearSendAckTimer(list[pendingIndex].localId);
+                        list.splice(pendingIndex, 1);
+                    }
+                    return;
+                }
                 if (pendingIndex >= 0) {
+                    clearSendAckTimer(list[pendingIndex].localId);
                     list.splice(pendingIndex, 1, {
                         ...list[pendingIndex],
                         ...message,
@@ -564,6 +662,63 @@ export const useChatStore = defineStore('chat', {
 
         // ---- WebSocket ----
 
+        // 断线期间的消息与撤回通过无标读副作用的快照补齐。
+        async syncAfterReconnect(generation) {
+            try {
+                await this.fetchChats(generation);
+                if (generation !== syncGeneration) return;
+                const chatIds = Object.keys(this.cursors);
+                for (const chatId of chatIds) {
+                    await this.syncChatSnapshot(chatId, generation);
+                    if (generation !== syncGeneration) return;
+                }
+            } catch {
+                if (generation !== syncGeneration) return;
+                // 旧服务端可能没有快照接口，不能回退到会标记已读的普通历史。
+                Notification.warning({
+                    message: '消息补偿未完成',
+                    description: '请确认服务端已更新并检查网络后重新连接',
+                    position: 'topRight',
+                });
+            }
+        },
+
+        async syncChatSnapshot(chatId, generation) {
+            const existing = this.messagesByChat[chatId] || [];
+            // 往回覆盖已加载范围，既补新消息也能发现断线期间发生的撤回。
+            const anchor = existing.find((item) => item.messageId && item.chatSeq != null)?.messageId;
+            const pages = [];
+            let before = null;
+            for (;;) {
+                const page = await chatApi.getHistorySnapshot(chatId, before, 100);
+                if (generation !== syncGeneration) return;
+                const records = page.records || [];
+                pages.push(...records);
+                if ((anchor && records.some((item) => item.messageId === anchor)) || !page.hasMore) break;
+                if (page.nextBeforeChatSeq == null || page.nextBeforeChatSeq === before) {
+                    throw new Error('历史快照游标无效');
+                }
+                before = page.nextBeforeChatSeq;
+            }
+            const snapshot = pages.map((record) => this.applyKnownRecall(this.normalizeRecord(record))).reverse();
+            const current = this.messagesByChat[chatId] || [];
+            const currentById = new Map(current.filter((item) => item.messageId).map((item) => [item.messageId, item]));
+            const snapshotIds = new Set(snapshot.map((item) => item.messageId).filter(Boolean));
+            const firstTime = snapshot.length ? snapshot[0].timestamp : 0;
+            const unmatched = current.filter((item) => !item.messageId || !snapshotIds.has(item.messageId));
+            const merged = snapshot.map((item) => {
+                const live = currentById.get(item.messageId);
+                if (!live) return item;
+                // 快照中的撤回状态优先，避免恢复断线期间被撤回的原内容。
+                return item.type === 'recall' ? { ...live, ...item } : { ...item, ...live };
+            });
+            this.messagesByChat[chatId] = [
+                ...unmatched.filter((item) => item.timestamp < firstTime),
+                ...merged,
+                ...unmatched.filter((item) => item.timestamp >= firstTime),
+            ];
+        },
+
         connectWs() {
             const userStore = useUserStore();
             if (!userStore.token || !userStore.userInfo) {
@@ -580,12 +735,20 @@ export const useChatStore = defineStore('chat', {
                 token: userStore.token,
             });
 
+            let hasConnected = false;
             wsClient
                 .on('ready', () => {
                     this.wsStatus = true;
+                    if (hasConnected) {
+                        const generation = ++syncGeneration;
+                        this.syncAfterReconnect(generation);
+                    }
+                    hasConnected = true;
                 })
                 .on('disconnected', () => {
+                    syncGeneration += 1;
                     this.wsStatus = false;
+                    this.markPendingUnknown();
                 })
                 .on('reconnectFailed', () => {
                     this.wsStatus = false;
@@ -611,9 +774,19 @@ export const useChatStore = defineStore('chat', {
                 .on('presence', (presence) => {
                     this.applyPresence(presence.userId, presence.status === 0);
                 })
-                .on('friendRequest', () => {
+                .on('friendRequest', (event) => {
                     contactStore.fetchFriendRequests().catch(() => {});
-                    Notification.info({ message: '新的好友申请', description: '请到「联系人-新朋友」查看', position: 'topRight' });
+                    // ACCEPTED=1；双方实时刷新好友及会话，避免必须刷新页面。
+                    if (event.status === 1) {
+                        contactStore.fetchContacts().catch(() => {});
+                        this.fetchChats().catch(() => {});
+                    }
+                    const myId = userStore.userId;
+                    if (event.eventType === 0 && event.receiverId === myId) {
+                        Notification.info({ message: '新的好友申请', description: '请到「联系人-新朋友」查看', position: 'topRight' });
+                    } else if (event.eventType === 1 && event.requesterId === myId && event.status === 1) {
+                        Notification.info({ message: '好友申请已同意', position: 'topRight' });
+                    }
                 })
                 .on('system', (text) => {
                     if (text) {
@@ -632,6 +805,7 @@ export const useChatStore = defineStore('chat', {
         },
 
         disconnectWs() {
+            syncGeneration += 1;
             if (readPollTimer) {
                 clearInterval(readPollTimer);
                 readPollTimer = null;
@@ -646,12 +820,16 @@ export const useChatStore = defineStore('chat', {
 
         // 退出登录后重置全部聊天状态
         reset() {
+            chatSessionEpoch += 1;
             this.disconnectWs();
+            sendAckTimers.forEach((timer) => clearTimeout(timer));
+            sendAckTimers.clear();
             this.conversations = [];
             this.currentChatId = null;
             this.messagesByChat = {};
             this.recalledMessageIdsByChat = {};
             this.cursors = {};
+            this.historyLoading = false;
             this.chatsLoaded = false;
         },
     },

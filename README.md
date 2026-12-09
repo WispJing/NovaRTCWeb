@@ -94,16 +94,20 @@ yarn proto
 | --- | --- | --- |
 | 登录 / 注册 / 登出 | `POST /api/login`、`/api/register`、`/api/logout` | ✅ |
 | 会话列表 | `POST /api/chat/list` | ✅ |
-| 历史消息（游标分页） | `POST /api/chat/history` | ✅ |
-| 标记已读 | `POST /api/chat/read` | ✅ |
+| 历史消息（游标分页，查询时标记已读） | `POST /api/chat/history` | ✅ |
+| 断线补偿（只读历史快照） | `POST /api/chat/history/snapshot` | ✅，需新版后端 |
+| 标记已读 / 撤回 | `POST /api/chat/read`、`/api/chat/recall` | ✅ |
+| 文件上传 / 修改头像 | `POST /api/file/upload`、`/api/user/update-avatar` | ✅ |
 | 联系人列表 / 发起单聊 | `POST /api/contact/list`、`/api/contact/start` | ✅ |
-| 好友申请（发送/列表/同意拒绝，含实时推送） | `POST /api/contact/request/*` | ✅ |
-| 实时消息（文本/图片/图文）、在线状态、好友通知 | `ws://:9688/ws` Protobuf：首帧 AUTH → 收发 | ✅ |
+| 好友申请（发送/列表/同意/拒绝/撤销，含实时推送） | `POST /api/contact/request/*` | ✅ |
+| 实时消息（文本/图片/图文/视频/语音/文件）、在线状态、好友通知 | `ws://:9688/ws` Protobuf：首帧 AUTH → 收发 | ✅ |
+
+Web 端语音消息通过选择 MP3 文件发送，Tauri 桌面端支持录音。发送确认超时或断线时结果可能未知，不会自动重发；目前普通消息尚无端到端幂等重试保障。
 
 ### 功能待补清单（前端入口保留，点击提示）
 
-- 消息：撤回、转发、引用、删除、@提醒、语音/视频/文件消息
-- 文件：上传、文件中心
+- 消息：转发、引用、删除、@提醒、消息管理器
+- 文件：文件中心
 - 群组：建群、成员管理、群公告、群禁言、转让/解散
 - 会话：置顶、免打扰（服务端同步）
 - 账号：修改资料/密码、忘记密码、扫码/验证码登录
@@ -112,5 +116,5 @@ yarn proto
 
 ## 验证情况
 
-- `yarn build` / `yarn build:tauri` 两种模式构建通过（exe 打包需在 Windows 原生环境执行）；
-- 已对接运行中的后端完成协议级联调：登录 → 会话列表 → WS 认证 → 单聊消息实时收发（U1001↔U1002）→ 历史消息 → 已读回执，全部通过。
+- 构建和联调结果应以当前版本实际执行结果为准；桌面 exe 打包需 Windows 原生环境。
+- 建议联调：登录 → 会话列表 → WS 认证 → 单聊实时收发 → 历史消息 → 已读回执 → 断线重连与消息补偿。

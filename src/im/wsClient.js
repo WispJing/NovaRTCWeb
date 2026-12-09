@@ -72,6 +72,11 @@ export class ImWebSocket {
         this._manualClose = true;
         this._clearTimers();
         if (this._ws) {
+            // 关闭后的旧连接不能再向已重置的 store 分发事件。
+            this._ws.onopen = null;
+            this._ws.onmessage = null;
+            this._ws.onclose = null;
+            this._ws.onerror = null;
             this._ws.close();
             this._ws = null;
         }
@@ -228,6 +233,10 @@ export class ImWebSocket {
 
     _clearTimers() {
         this._clearHeartbeat();
+        if (this._reconnectTimer) {
+            clearTimeout(this._reconnectTimer);
+            this._reconnectTimer = null;
+        }
         if (this._authTimer) {
             clearTimeout(this._authTimer);
             this._authTimer = null;
@@ -246,7 +255,8 @@ export class ImWebSocket {
         const delay = Math.min(2000 * this._reconnectAttempts, 20000);
         this.emit('reconnecting', { attempt: this._reconnectAttempts, delay });
         this._reconnectTimer = setTimeout(() => {
-            this._openSocket();
+            this._reconnectTimer = null;
+            if (!this._manualClose && !this._authFailed) this._openSocket();
         }, delay);
     }
 }

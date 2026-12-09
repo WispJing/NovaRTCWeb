@@ -16,6 +16,13 @@ export function getHistory(chatId, beforeChatSeq, limit = 20) {
     return request.post('/chat/history', data);
 }
 
+// 无已读副作用的历史快照，仅用于后台消息补偿；旧服务端不支持时不可回退到 history。
+export function getHistorySnapshot(chatId, beforeChatSeq, limit = 100) {
+    const data = { chatId, limit };
+    if (beforeChatSeq) data.beforeChatSeq = beforeChatSeq;
+    return request.post('/chat/history/snapshot', data);
+}
+
 // 标记会话已读
 export function markRead(chatId) {
     return request.post('/chat/read', { chatId });

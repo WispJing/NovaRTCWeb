@@ -5,7 +5,8 @@
 
 import axios from 'axios';
 import { Notification } from 'animal-island-vue';
-import { getToken, clearAuth } from '@/utils/storage';
+import { getToken } from '@/utils/storage';
+import { useUserStore } from '@/stores/user.js';
 
 const request = axios.create({
     // Web 部署走同域 /api；Tauri 桌面端通过 VITE_API_BASE 注入绝对地址
@@ -28,7 +29,7 @@ request.interceptors.request.use((config) => {
 let authFailNotified = false;
 
 function handleAuthFail() {
-    clearAuth();
+    useUserStore().forceLogout();
     if (!authFailNotified) {
         authFailNotified = true;
         Notification.error({
@@ -49,6 +50,11 @@ function handleAuthFail() {
 
 request.interceptors.response.use(
     (response) => {
+        // 旧账号的在途请求不能覆盖新账号状态，也不能触发新账号退出。
+        const requestToken = response.config.headers?.Authorization;
+        if (requestToken && requestToken !== getToken()) {
+            return Promise.reject(new Error('登录状态已变更'));
+        }
         const result = response.data;
         // 后端统一包装为 {code, msg, data}
         if (result && typeof result === 'object' && 'code' in result) {
@@ -71,6 +77,10 @@ request.interceptors.response.use(
         return result;
     },
     (error) => {
+        const requestToken = error.config?.headers?.Authorization;
+        if (requestToken && requestToken !== getToken()) {
+            return Promise.reject(error);
+        }
         if (error.response && error.response.status === 401) {
             handleAuthFail();
         } else {

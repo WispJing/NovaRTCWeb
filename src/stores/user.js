@@ -2,6 +2,8 @@
 
 import { defineStore } from 'pinia';
 import * as authApi from '@/api/auth.js';
+import { useChatStore } from '@/stores/chat.js';
+import { useContactStore } from '@/stores/contact.js';
 import {
     getToken,
     setToken,
@@ -43,23 +45,23 @@ export const useUserStore = defineStore('user', {
             await authApi.register(form);
         },
 
-        // 登出：后端注销 + 清理本地凭据（WS 由 chat store 负责断开）
+        // 登出：后端注销失败也必须清理本地状态
         async logout() {
             try {
                 await authApi.logout();
             } catch {
                 // 登出接口失败不影响本地退出
             }
-            this.token = '';
-            this.userInfo = null;
-            clearAuth();
+            this.forceLogout();
         },
 
-        // token 失效（WS 认证失败）时强制清理
+        // 统一清理凭据、连接与账号相关内存状态
         forceLogout() {
             this.token = '';
             this.userInfo = null;
             clearAuth();
+            useChatStore().reset();
+            useContactStore().$reset();
         },
     },
 });

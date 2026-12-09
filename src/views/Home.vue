@@ -144,7 +144,6 @@ async function chatWithContact(contact) {
 async function confirmLogout() {
     logoutOpen.value = false;
     await userStore.logout();
-    chatStore.reset();
     router.push('/login');
 }
 </script>
@@ -178,7 +177,7 @@ async function confirmLogout() {
             <AiEmpty
                 icon="📁"
                 title="文件中心"
-                description="文件上传与收发功能后端暂未支持，后续补充"
+                description="文件中心尚未开放，可在聊天窗口收发文件"
             />
         </div>
 

@@ -4,8 +4,8 @@
 // - 表情可用；消息管理器后端待补
 // - 发送图片/视频/文件：选择文件 → 上传（/api/file/upload）→ 发送对应消息
 // - 语音消息：桌面端插件录音（WAV，≤60s，试听后发送）；Web 端选择 mp3
-// - 截图：仅桌面端，xcap 冻结截图 → 独立覆盖层框选/标注 → 预览 → 发送
-// - 输入区支持拖拽/粘贴图片直接发送
+// - 截图：仅桌面端，xcap 冻结截图 → 独立覆盖层框选/标注 → 加入输入区
+// - 输入区支持选择/拖拽/粘贴图片，与文字组成一条消息
 
 import { nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { Button, Notification, Tooltip } from 'animal-island-vue';
@@ -27,15 +27,31 @@ import {
     validateFile,
 } from '@/utils/upload.js';
 import { useSettingStore } from '@/stores/setting.js';
+import { useChatStore } from '@/stores/chat.js';
+import { useUserStore } from '@/stores/user.js';
+import { getToken } from '@/utils/storage.js';
 
 const props = defineProps({
     disabled: { type: Boolean, default: false },
     chatId: { type: String, default: '' },
 });
 
-const emit = defineEmits(['send', 'send-image', 'send-attachment']);
+const emit = defineEmits(['send', 'send-image', 'send-text-image', 'send-attachment']);
 
 const settingStore = useSettingStore();
+const chatStore = useChatStore();
+const userStore = useUserStore();
+let authRevision = 0;
+watch(() => userStore.token, () => { authRevision += 1; }, { flush: 'sync' });
+
+function captureAuth() {
+    return { token: getToken(), revision: authRevision };
+}
+
+function isCurrentAuth(auth) {
+    return !screenshotDisposed && !!auth.token && auth.token === getToken()
+        && auth.token === userStore.token && auth.revision === authRevision;
+}
 
 const text = ref('');
 const emojiOpen = ref(false);
@@ -49,6 +65,8 @@ const recording = ref(false);
 const recordSeconds = ref(0);
 let recorderModule = null;
 let recordTimer = null;
+let recordRevision = 0;
+let recordStarting = false;
 
 // ---- 发送前预览（截图/录音）----
 const previewOpen = ref(false);
@@ -58,20 +76,56 @@ const previewDuration = ref(0);
 const previewSending = ref(false);
 let previewFile = null;
 
-function canSend() {
-    return !props.disabled && text.value.trim().length > 0;
+// 当前协议的图文消息只包含一张图片，图片在发送时才上传。
+const draftImageUrl = ref('');
+let draftImage = null;
+let draftRevision = 0;
+
+function clearDraftImage() {
+    if (draftImageUrl.value) URL.revokeObjectURL(draftImageUrl.value);
+    draftImageUrl.value = '';
+    draftImage = null;
 }
 
-function send() {
+function canSend() {
+    return !props.disabled && !busy.value && (text.value.trim().length > 0 || !!draftImage);
+}
+
+async function send() {
     if (!canSend()) return;
-    emit('send', text.value.trim());
-    text.value = '';
-    emojiOpen.value = false;
+    const messageText = text.value.trim();
+    const file = draftImage;
+    const chatId = props.chatId;
+    const revision = draftRevision;
+    const auth = captureAuth();
+    if (!file) {
+        emit('send', messageText);
+        text.value = '';
+        emojiOpen.value = false;
+        return;
+    }
+    busy.value = true;
+    try {
+        const result = await uploadFile(file, 'image');
+        // 上传开始时绑定目标，切换会话后仍发往原会话，不清除新会话草稿。
+        if (!isCurrentAuth(auth)) return;
+        if (messageText) chatStore.sendTextImage(messageText, result.url, chatId);
+        else chatStore.sendImage(result.url, chatId);
+        if (revision === draftRevision && chatId === props.chatId) {
+            text.value = '';
+            clearDraftImage();
+            emojiOpen.value = false;
+        }
+    } catch {
+        // 上传失败保留草稿，错误提示由 request.js 统一弹出。
+    } finally {
+        busy.value = false;
+    }
 }
 
 function onKeydown(event) {
     const isEnter = event.key === 'Enter';
-    if (!isEnter) return;
+    if (!isEnter || event.isComposing || event.keyCode === 229) return;
     // 设置：enter 直接发送；ctrlEnter 仅 Ctrl+Enter 发送，普通回车换行
     if (settingStore.sendKey === 'enter' && !event.ctrlKey && !event.shiftKey) {
         event.preventDefault();
@@ -83,6 +137,7 @@ function onKeydown(event) {
 }
 
 function insertEmoji(emoji) {
+    if (busy.value || props.disabled) return;
     if (!emoji) {
         emojiOpen.value = false;
         return;
@@ -92,7 +147,7 @@ function insertEmoji(emoji) {
 }
 
 async function mentionHermes() {
-    if (props.disabled) return;
+    if (props.disabled || busy.value) return;
     if (!/^Hermes(?:\s|$)/i.test(text.value)) {
         text.value = `Hermes ${text.value}`;
     }
@@ -104,7 +159,13 @@ async function mentionHermes() {
 // ---- 选择文件上传发送 ----
 
 async function sendImagePick() {
-    await pickValidateUpload(IMAGE_EXTENSIONS, 'image');
+    if (props.disabled || busy.value) return;
+    const chatId = props.chatId;
+    const revision = draftRevision;
+    const auth = captureAuth();
+    const file = await pickFile(toAccept(IMAGE_EXTENSIONS));
+    if (!file || !isCurrentAuth(auth) || busy.value || props.disabled || revision !== draftRevision || chatId !== props.chatId) return;
+    addDraftImage(file);
 }
 
 async function sendVideoPick() {
@@ -118,8 +179,11 @@ async function sendFilePick() {
 // 选择 → 前端校验 → 上传 → 按业务类型发送对应消息
 async function pickValidateUpload(extensions, bizType) {
     if (props.disabled || busy.value) return;
+    const chatId = props.chatId;
+    const revision = draftRevision;
+    const auth = captureAuth();
     const file = await pickFile(toAccept(extensions));
-    if (!file) return;
+    if (!file || !isCurrentAuth(auth) || busy.value || revision !== draftRevision || chatId !== props.chatId || props.disabled) return;
     const error = validateFile(file, extensions, MAX_FILE_MB);
     if (error) {
         notifyInvalidFile(error);
@@ -129,20 +193,24 @@ async function pickValidateUpload(extensions, bizType) {
 }
 
 async function uploadAndSend(file, bizType, duration = 0) {
+    if (busy.value || props.disabled) return;
+    const chatId = props.chatId;
+    const auth = captureAuth();
     busy.value = true;
     try {
         const result = await uploadFile(file, bizType);
+        if (!isCurrentAuth(auth)) return;
         if (bizType === 'image') {
-            emit('send-image', { url: result.url });
+            chatStore.sendImage(result.url, chatId);
         } else {
-            emit('send-attachment', {
+            chatStore.sendAttachment({
                 type: bizType,
                 url: result.url,
                 name: file.name,
                 size: file.size,
                 contentType: file.type || '',
                 duration,
-            });
+            }, chatId);
         }
     } catch {
         // 上传错误提示由 request.js 统一弹出
@@ -154,20 +222,29 @@ async function uploadAndSend(file, bizType, duration = 0) {
 // ---- 语音消息 ----
 
 async function voiceTool() {
-    if (props.disabled || busy.value || recording.value) return;
+    if (props.disabled || busy.value || recording.value || recordStarting) return;
     if (isTauri()) {
-        await startRecordingFlow();
+        recordStarting = true;
+        try {
+            await startRecordingFlow();
+        } finally {
+            recordStarting = false;
+        }
         return;
     }
     // Web 端无录音插件：选择 mp3 作为语音消息发送
+    const chatId = props.chatId;
+    const revision = draftRevision;
+    const auth = captureAuth();
     const file = await pickFile('.mp3');
-    if (!file) return;
+    if (!file || !isCurrentAuth(auth) || busy.value || revision !== draftRevision || chatId !== props.chatId || props.disabled) return;
     const error = validateFile(file, ['mp3'], MAX_FILE_MB);
     if (error) {
         notifyInvalidFile(error);
         return;
     }
     const duration = await probeAudioDuration(file);
+    if (!isCurrentAuth(auth) || busy.value || revision !== draftRevision || chatId !== props.chatId || props.disabled) return;
     await uploadAndSend(file, 'audio', duration);
 }
 
@@ -191,6 +268,7 @@ function probeAudioDuration(file) {
 
 // 桌面端开始录音（输出 WAV，最长 60 秒由插件控制）
 async function startRecordingFlow() {
+    const revision = draftRevision;
     try {
         recorderModule = await import('tauri-plugin-audio-recorder-api');
     } catch {
@@ -200,6 +278,7 @@ async function startRecordingFlow() {
     try {
         const { tempDir, join } = await import('@tauri-apps/api/path');
         const outputPath = await join(await tempDir(), 'novartc-voice');
+        if (screenshotDisposed || revision !== draftRevision || props.disabled) return;
         await recorderModule.startRecording({
             outputPath,
             quality: 'medium',
@@ -213,6 +292,11 @@ async function startRecordingFlow() {
         });
         return;
     }
+    if (screenshotDisposed || revision !== draftRevision || props.disabled) {
+        await recorderModule.stopRecording().catch(() => {});
+        return;
+    }
+    recordRevision = revision;
     recording.value = true;
     recordSeconds.value = 0;
     recordTimer = setInterval(() => {
@@ -239,6 +323,7 @@ async function stopRecordingFlow() {
     try {
         const { readFile } = await import('@tauri-apps/plugin-fs');
         const bytes = await readFile(result.filePath);
+        if (screenshotDisposed || recordRevision !== draftRevision || props.disabled) return;
         const blob = new Blob([bytes], { type: 'audio/wav' });
         previewFile = new File([blob], 'voice-message.wav', { type: 'audio/wav' });
         previewDuration.value = Math.round((result.durationMs || recordSeconds.value * 1000) / 1000);
@@ -300,17 +385,7 @@ onMounted(async () => {
                 // 等待 IPC 期间会话可能已切换，禁止把旧截图放入新会话。
                 if (screenshotDisposed || revision !== screenshotRevision || props.disabled) return;
                 const file = new File([screenshotBytes(bytes)], `screenshot-${Date.now()}.png`, { type: 'image/png' });
-                const error = validateFile(file, IMAGE_EXTENSIONS, MAX_FILE_MB);
-                if (error) {
-                    notifyInvalidFile(error);
-                    return;
-                }
-                closePreview();
-                previewFile = file;
-                previewDuration.value = 0;
-                previewKind.value = 'image';
-                previewUrl.value = URL.createObjectURL(file);
-                previewOpen.value = true;
+                addDraftImage(file);
             } catch (error) {
                 if (revision === screenshotRevision) showScreenshotError(error);
             }
@@ -330,7 +405,7 @@ onMounted(async () => {
         if (screenshotDisposed) return;
         if (shortcutError) showScreenshotError(shortcutError);
         stopScreenshotWatch = watch(
-            [() => props.chatId, () => props.disabled, busy, recording, previewOpen],
+            [() => props.chatId, () => props.disabled, () => userStore.token, busy, recording, previewOpen],
             () => {
                 screenshotRevision += 1;
                 const enabled = !!props.chatId && !props.disabled && !busy.value
@@ -346,11 +421,18 @@ onMounted(async () => {
     }
 });
 
-watch(() => props.chatId, () => closePreview());
+watch([() => props.chatId, () => userStore.token], () => {
+    draftRevision += 1;
+    text.value = '';
+    clearDraftImage();
+    closePreview();
+}, { flush: 'sync' });
 
 onUnmounted(() => {
     screenshotDisposed = true;
     screenshotRevision += 1;
+    draftRevision += 1;
+    clearDraftImage();
     stopScreenshotWatch?.();
     screenshotUnlisteners.splice(0).forEach((unlisten) => unlisten());
     screenshotContext = null;
@@ -384,32 +466,35 @@ async function screenshotTool() {
 async function sendPreview() {
     const file = previewFile;
     const chatId = props.chatId;
-    const revision = screenshotRevision;
-    if (!file || previewSending.value || props.disabled) return;
+    const revision = draftRevision;
+    const duration = previewDuration.value;
+    const auth = captureAuth();
+    if (!file || previewSending.value || busy.value || props.disabled) return;
     previewSending.value = true;
+    busy.value = true;
     try {
         if (previewKind.value === 'audio') {
             const result = await uploadFile(file, 'audio');
-            if (screenshotDisposed || revision !== screenshotRevision || chatId !== props.chatId) return;
-            emit('send-attachment', {
+            if (!isCurrentAuth(auth)) return;
+            chatStore.sendAttachment({
                 type: 'audio',
                 url: result.url,
                 name: file.name,
                 size: file.size,
                 contentType: file.type,
-                duration: previewDuration.value,
-            });
+                duration,
+            }, chatId);
         } else {
-            const result = await uploadFile(file, 'image');
-            if (screenshotDisposed || revision !== screenshotRevision || chatId !== props.chatId) return;
-            emit('send-image', { url: result.url });
+            // 截图加入草稿，与输入文字一起发送，不在预览确认时立即上传。
+            if (!addDraftImage(file)) return;
         }
-        closePreview();
+        if (revision === draftRevision && previewFile === file) closePreview();
     } catch {
         // 上传错误提示由 request.js 统一弹出
-        closePreview();
+        if (revision === draftRevision && previewFile === file) closePreview();
     } finally {
         previewSending.value = false;
+        busy.value = false;
     }
 }
 
@@ -441,7 +526,7 @@ async function handleDrop(event) {
         }
         return;
     }
-    await uploadImageFile(file);
+    addDraftImage(file);
 }
 
 async function handlePaste(event) {
@@ -451,16 +536,22 @@ async function handlePaste(event) {
     // 无图片时不拦截，保留文本粘贴行为
     if (!file) return;
     event.preventDefault();
-    await uploadImageFile(file);
+    addDraftImage(file);
 }
 
-async function uploadImageFile(file) {
+function addDraftImage(file) {
     const error = validateFile(file, IMAGE_EXTENSIONS, MAX_FILE_MB);
     if (error) {
         notifyInvalidFile(error);
-        return;
+        return false;
     }
-    await uploadAndSend(file, 'image');
+    if (draftImage) {
+        Notification.warning({ message: '只能添加一张图片', description: '请先移除输入区中的图片', position: 'topRight' });
+        return false;
+    }
+    draftImage = file;
+    draftImageUrl.value = URL.createObjectURL(file);
+    return true;
 }
 </script>
 
@@ -534,14 +625,20 @@ async function uploadImageFile(file) {
             <Button size="small" type="primary" @click="stopRecordingFlow">停止</Button>
         </div>
 
-        <textarea
-            ref="editorRef"
-            v-model="text"
-            class="chat-editor__input"
-            :disabled="disabled"
-            placeholder="输入消息，按 Enter 发送；可拖拽或粘贴图片"
-            @keydown="onKeydown"
-        />
+        <div class="chat-editor__compose">
+            <textarea
+                ref="editorRef"
+                v-model="text"
+                class="chat-editor__input"
+                :disabled="disabled || busy"
+                placeholder="输入消息；可选择、拖拽或粘贴一张图片"
+                @keydown="onKeydown"
+            />
+            <div v-if="draftImageUrl" class="chat-editor__draft-image">
+                <img :src="draftImageUrl" alt="待发送图片" />
+                <button type="button" aria-label="移除图片" :disabled="busy" @click="clearDraftImage">×</button>
+            </div>
+        </div>
 
         <div class="chat-editor__footer">
             <span class="chat-editor__hint">
@@ -644,7 +741,40 @@ async function uploadImageFile(file) {
         z-index: 100;
     }
 
+    &__compose {
+        display: flex;
+        align-items: flex-start;
+        gap: 8px;
+    }
+
+    &__draft-image {
+        position: relative;
+        flex: 0 0 auto;
+        margin: 4px 4px 4px 0;
+
+        img {
+            display: block;
+            max-width: 100px;
+            max-height: 76px;
+            border-radius: var(--r-sm);
+            object-fit: contain;
+        }
+
+        button {
+            position: absolute;
+            top: -5px;
+            right: -5px;
+            border: 1px solid var(--border);
+            border-radius: 50%;
+            background: var(--bg-content);
+            color: var(--text);
+            cursor: pointer;
+        }
+    }
+
     &__input {
+        flex: 1;
+        min-width: 0;
         display: block;
         width: 100%;
         height: 84px;

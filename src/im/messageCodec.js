@@ -76,6 +76,7 @@ export function buildChatFrame({
     chat,
     me,
     type,
+    clientMessageId = '',
     timestamp = Date.now(),
     text = '',
     imageUrl = '',
@@ -88,6 +89,7 @@ export function buildChatFrame({
 }) {
     const fields = {
         messageType: FRAME_TYPES[type] || MessageType.TEXT,
+        clientMessageId,
         // 复用本地临时消息的时间戳，服务端回推时才能准确替换发送中的气泡。
         timestamp,
         isGroup: chat.chatType === 'group',
@@ -133,6 +135,7 @@ export function normalizeIncoming(msg, myUserId) {
     const type = TYPE_NAMES[msg.messageType] || 'unknown';
     const result = {
         messageId: msg.messageId || '',
+        clientMessageId: msg.clientMessageId || '',
         type,
         isGroup: !!msg.isGroup,
         chatId: '',

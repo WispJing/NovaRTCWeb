@@ -121,6 +121,8 @@ message MsgBody {
 
   SingleChatInfo single_chat_info = 6;
   GroupChatInfo group_chat_info = 7;
+  // 客户端生成的单次发送标识；同一发送者不得将其用于不同请求。
+  string client_message_id = 20;
 
   oneof content {
     TextContent text_content = 8;

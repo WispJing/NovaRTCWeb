@@ -24,8 +24,8 @@ export function getHistorySnapshot(chatId, beforeChatSeq, limit = 100) {
 }
 
 // 标记会话已读
-export function markRead(chatId) {
-    return request.post('/chat/read', { chatId });
+export function markRead(chatId, throughMessageId) {
+    return request.post('/chat/read/through', { chatId, throughMessageId });
 }
 
 // 撤回自己 2 分钟内发送的消息（后端校验身份与时限，并删除关联文件）

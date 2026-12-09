@@ -209,6 +209,7 @@ async function confirmLogout() {
                     :disabled="!chatStore.wsStatus"
                     @send="(text) => chatStore.sendText(text)"
                     @send-image="(payload) => chatStore.sendImage(payload.url)"
+                    @send-text-image="(payload) => chatStore.sendTextImage(payload.text, payload.url)"
                     @send-attachment="(payload) => chatStore.sendAttachment(payload)"
                 />
             </template>

@@ -1,10 +1,10 @@
 <script setup>
 // 消息气泡：文本/图片/图文/视频/语音/文件/撤回占位/系统/未知类型
-// 悬停操作：复制/撤回（自己的消息 2 分钟内）可用，转发/引用/删除后端待补
+// 悬停操作：支持转发、引用和撤回，删除仍待补。
 // 失败重试：自己发送失败的消息显示「↻ 重试」，按原内容重新组帧发送
 
 import { computed, ref } from 'vue';
-import { Button, Image, Modal, Tooltip } from 'animal-island-vue';
+import { Button, Image, Modal, Notification, Tooltip } from 'animal-island-vue';
 import AiAvatar from '@/components/animal/AiAvatar.vue';
 import { pendingFeature } from '@/utils/pending.js';
 import { formatBytes } from '@/utils/upload.js';
@@ -20,13 +20,30 @@ const props = defineProps({
     showName: { type: Boolean, default: false },
 });
 
-const emit = defineEmits(['previewImage']);
+const emit = defineEmits(['previewImage', 'forward', 'quote']);
 
 const chatStore = useChatStore();
 
 const isMine = computed(() => props.message.sender && props.message.sender.userId === props.myId);
 
 const unsupported = computed(() => props.message.type === 'unknown');
+const canReference = computed(() => props.message.status === 'sent' && !!props.message.messageId
+    && ['text', 'image', 'textAndImage', 'video', 'audio', 'file'].includes(props.message.type));
+const replyTarget = computed(() => (chatStore.messagesByChat[props.message.chatId] || [])
+    .find((item) => item.messageId === props.message.replyMessageId));
+const replySummary = computed(() => {
+    const target = replyTarget.value;
+    const summary = props.message.replySummary;
+    const recalled = (chatStore.recalledMessageIdsByChat[props.message.chatId] || []).includes(props.message.replyMessageId);
+    if (recalled || target?.type === 'recall' || summary?.recalled) return '原消息已撤回';
+    if (target) {
+        const content = target.text || ({ image: '[图片]', video: '[视频]', audio: '[语音]', file: '[文件]' }[target.type] || '[消息]');
+        return `${target.sender?.username || '用户'}：${content}`;
+    }
+    if (!summary || summary.messageId !== props.message.replyMessageId) return '原消息不可用或未加载';
+    const content = summary.messageText || ({ IMAGE: '[图片]', TEXT_AND_IMAGE: '[图文]', VIDEO: '[视频]', AUDIO: '[语音]', FILE: '[文件]' }[summary.messageType] || '[消息]');
+    return `${summary.senderName || '用户'}：${content}`;
+});
 
 // 撤回入口可见性：仅自己的普通消息且在 2 分钟窗口内（服务端仍会二次校验）
 const canRecall = computed(() => {
@@ -63,6 +80,14 @@ function copyText() {
     if (navigator.clipboard) {
         navigator.clipboard.writeText(text).catch(() => {});
     }
+}
+
+function forward() {
+    if (props.message.type !== 'text') {
+        Notification.warning({ message: '暂不支持转发附件', description: '目前仅支持转发纯文本消息', position: 'topRight' });
+        return;
+    }
+    emit('forward', props.message);
 }
 
 function retry() {
@@ -121,11 +146,11 @@ function pending(key) {
                     <Tooltip v-if="canRecall" title="撤回" placement="top">
                         <button class="msg-actions__btn" @click="recallConfirmOpen = true">↩️</button>
                     </Tooltip>
-                    <Tooltip title="转发" placement="top">
-                        <button class="msg-actions__btn" @click="pending('forward')">📤</button>
+                    <Tooltip v-if="canReference" title="转发" placement="top">
+                        <button class="msg-actions__btn" @click="forward">📤</button>
                     </Tooltip>
-                    <Tooltip title="引用" placement="top">
-                        <button class="msg-actions__btn" @click="pending('quote')">💬</button>
+                    <Tooltip v-if="canReference" title="引用" placement="top">
+                        <button class="msg-actions__btn" @click="emit('quote', message)">💬</button>
                     </Tooltip>
                     <Tooltip title="删除" placement="top">
                         <button class="msg-actions__btn" @click="pending('remove')">🗑️</button>
@@ -133,6 +158,8 @@ function pending(key) {
                 </div>
 
                 <div class="bubble" :class="{ 'bubble--mine': isMine }">
+                    <div v-if="message.forwardMessageId" class="bubble__reference">转发消息</div>
+                    <div v-if="message.replyMessageId" class="bubble__reference">{{ replySummary }}</div>
                     <!-- 文本 / 图文 -->
                     <div v-if="message.text" class="bubble__text">{{ message.text }}</div>
 
@@ -233,6 +260,17 @@ function pending(key) {
 </template>
 
 <style lang="less" scoped>
+.bubble__reference {
+    max-width: 320px;
+    margin-bottom: 6px;
+    padding: 5px 8px;
+    border-left: 3px solid var(--border-strong);
+    color: var(--text-secondary);
+    font-size: 12px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
 .recall-confirm {
     margin: 0;
     font-size: 13px;

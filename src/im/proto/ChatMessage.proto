@@ -123,6 +123,8 @@ message MsgBody {
   GroupChatInfo group_chat_info = 7;
   // 客户端生成的单次发送标识；同一发送者不得将其用于不同请求。
   string client_message_id = 20;
+  string reply_message_id = 21;
+  string forward_message_id = 22;
 
   oneof content {
     TextContent text_content = 8;

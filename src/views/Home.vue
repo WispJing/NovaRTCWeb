@@ -3,7 +3,7 @@
 
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
-import { Modal } from 'animal-island-vue';
+import { Button, Modal } from 'animal-island-vue';
 import SideMenu from '@/components/chat/SideMenu.vue';
 import ConversationList from '@/components/chat/ConversationList.vue';
 import ContactPanel from '@/components/chat/ContactPanel.vue';
@@ -48,6 +48,33 @@ const friendProfileOpen = ref(false);
 const settingOpen = ref(false);
 const logoutOpen = ref(false);
 const wsEverConnected = ref(false);
+const replyTo = ref(null);
+const forwardSource = ref(null);
+const forwardTarget = ref('');
+watch(() => [chatStore.currentChatId, userStore.token], () => {
+    replyTo.value = null;
+    forwardSource.value = null;
+    forwardTarget.value = '';
+});
+
+watch(() => replyTo.value && (chatStore.messagesByChat[replyTo.value.chatId] || [])
+    .find((message) => message.messageId === replyTo.value.messageId)?.type, (type) => {
+    if (replyTo.value && (!type || type === 'recall')) replyTo.value = null;
+});
+
+function beginForward(message) {
+    forwardSource.value = message;
+    forwardTarget.value = '';
+}
+
+function confirmForward() {
+    const message = forwardSource.value;
+    const source = message && (chatStore.messagesByChat[message.chatId] || [])
+        .find((item) => item.messageId === message.messageId);
+    if (!source || source.type === 'recall' || !chatStore.findChat(forwardTarget.value) || !chatStore.wsStatus) return;
+    chatStore.forwardMessage(source, forwardTarget.value);
+    forwardSource.value = null;
+}
 let resizeUnlisten = null;
 let homeDisposed = false;
 
@@ -203,11 +230,15 @@ async function confirmLogout() {
                     :has-more="hasMore"
                     :loading="chatStore.historyLoading"
                     @load-older="chatStore.loadOlder(currentChat.chatId)"
+                    @forward="beginForward"
+                    @quote="replyTo = $event"
                 />
                 <ChatEditor
                     :chat-id="currentChat.chatId"
                     :disabled="!chatStore.wsStatus"
-                    @send="(text) => chatStore.sendText(text)"
+                    :reply-to="replyTo"
+                    @cancel-reply="replyTo = null"
+                    @send="(text, replyId) => chatStore.sendText(text, replyId)"
                     @send-image="(payload) => chatStore.sendImage(payload.url)"
                     @send-text-image="(payload) => chatStore.sendTextImage(payload.text, payload.url)"
                     @send-attachment="(payload) => chatStore.sendAttachment(payload)"
@@ -229,6 +260,26 @@ async function confirmLogout() {
             :chat="currentChat"
         />
 
+        <Modal
+            :open="!!forwardSource"
+            title="转发消息"
+            :width="380"
+            :typewriter="false"
+            @close="forwardSource = null"
+        >
+            <p>选择要转发到的会话：</p>
+            <div class="forward-list">
+                <label v-for="chat in chatStore.conversations" :key="chat.chatId" class="forward-list__item">
+                    <input v-model="forwardTarget" type="radio" :value="chat.chatId" />
+                    <span>{{ chat.title || '会话' }}</span>
+                </label>
+                <span v-if="!chatStore.conversations.length">暂无可转发的会话</span>
+            </div>
+            <template #footer>
+                <Button size="small" @click="forwardSource = null">取消</Button>
+                <Button type="primary" size="small" :disabled="!forwardTarget || !chatStore.wsStatus" @click="confirmForward">转发</Button>
+            </template>
+        </Modal>
         <!-- 弹层 -->
         <SettingDrawer v-model:open="settingOpen" />
         <Modal
@@ -312,6 +363,12 @@ async function confirmLogout() {
         align-items: center;
         justify-content: center;
     }
+}
+
+.forward-list {
+    max-height: 260px;
+    overflow-y: auto;
+    &__item { display: flex; align-items: center; gap: 8px; padding: 8px; cursor: pointer; }
 }
 
 .file-panel {

@@ -18,7 +18,7 @@ const props = defineProps({
     loading: { type: Boolean, default: false },
 });
 
-const emit = defineEmits(['loadOlder']);
+const emit = defineEmits(['loadOlder', 'forward', 'quote']);
 
 const scrollRef = ref(null);
 const stickBottom = ref(true);
@@ -154,6 +154,8 @@ async function loadOlder() {
                     :my-id="myId"
                     :show-name="chat && chat.chatType === 'group'"
                     @preview-image="previewImage(index)"
+                    @forward="emit('forward', $event)"
+                    @quote="emit('quote', $event)"
                 />
             </div>
         </template>

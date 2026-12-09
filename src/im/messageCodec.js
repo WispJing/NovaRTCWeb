@@ -6,15 +6,18 @@
 // - 群聊发送：is_group=true + group_chat_info{chat_id, group_id}
 // - chat_id 必填，取自 /api/chat/list 或 /api/contact/start 返回的 ChatInfoVO
 
-import { io } from './proto/ChatMessage.js';
+import protobuf from 'protobufjs';
+import protoSource from './proto/ChatMessage.proto?raw';
 import { normalizeAssetUrl } from '@/utils/assetUrl.js';
 
-const proto = io.github.xiaotang.novartc.server.proto;
-const MsgBody = proto.MsgBody;
+// 直接解析同一份协议定义，避免生成文件与协议字段不同步。
+const protoRoot = protobuf.parse(protoSource).root;
+const protoPackage = 'io.github.xiaotang.novartc.server.proto';
+const MsgBody = protoRoot.lookupType(`${protoPackage}.MsgBody`);
 
 // MessageType 枚举：TEXT=0 IMAGE=1 VIDEO=2 AUDIO=3 FILE=4 TEXT_AND_IMAGE=5
 // SYSTEM=6 PING=7 PONG=8 AUTH=9 PRESENCE=10 FRIEND_REQUEST=11
-export const MessageType = proto.MessageType;
+export const MessageType = protoRoot.lookupEnum(`${protoPackage}.MessageType`).values;
 
 // 前端消息类型字符串映射
 const TYPE_NAMES = {
@@ -77,6 +80,8 @@ export function buildChatFrame({
     me,
     type,
     clientMessageId = '',
+    replyMessageId = '',
+    forwardMessageId = '',
     timestamp = Date.now(),
     text = '',
     imageUrl = '',
@@ -90,6 +95,8 @@ export function buildChatFrame({
     const fields = {
         messageType: FRAME_TYPES[type] || MessageType.TEXT,
         clientMessageId,
+        replyMessageId,
+        forwardMessageId,
         // 复用本地临时消息的时间戳，服务端回推时才能准确替换发送中的气泡。
         timestamp,
         isGroup: chat.chatType === 'group',
@@ -136,6 +143,8 @@ export function normalizeIncoming(msg, myUserId) {
     const result = {
         messageId: msg.messageId || '',
         clientMessageId: msg.clientMessageId || '',
+        replyMessageId: msg.replyMessageId || '',
+        forwardMessageId: msg.forwardMessageId || '',
         type,
         isGroup: !!msg.isGroup,
         chatId: '',
@@ -147,6 +156,7 @@ export function normalizeIncoming(msg, myUserId) {
         // 附件消息（文件/视频/语音）共用以下字段，recall 使用最后两个字段
         fileUrl: '',
         fileName: '',
+        contentType: '',
         fileSize: 0,
         duration: 0,
         recallMessageId: '',
@@ -194,6 +204,7 @@ export function normalizeIncoming(msg, myUserId) {
         case 'fileContent':
             result.fileUrl = normalizeAssetUrl(msg.fileContent.fileUrl);
             result.fileName = msg.fileContent.fileName;
+            result.contentType = msg.fileContent.contentType || '';
             result.fileSize = Number(msg.fileContent.fileSize) || 0;
             break;
         case 'videoContent':
@@ -233,6 +244,9 @@ export function normalizeHistory(record) {
     return {
         messageId: record.messageId,
         clientMessageId: record.clientMessageId || '',
+        replyMessageId: record.replyMessageId || '',
+        replySummary: record.replySummary || null,
+        forwardMessageId: record.forwardMessageId || '',
         chatSeq: record.chatSeq,
         // 已撤回消息统一按 recall 占位展示，不再还原原内容
         type: record.recalled ? 'recall' : typeMap[record.messageType] || 'unknown',
@@ -246,6 +260,7 @@ export function normalizeHistory(record) {
         // 附件消息字段与后端 contentJson key 对齐（file/video/audio 任一）
         fileUrl: normalizeAssetUrl(content.fileUrl || content.videoUrl || content.audioUrl || ''),
         fileName: content.fileName || '',
+        contentType: content.contentType || '',
         fileSize: Number(content.fileSize) || 0,
         duration: Number(content.durationSeconds) || 0,
         // 撤回消息的操作人即原消息发送者

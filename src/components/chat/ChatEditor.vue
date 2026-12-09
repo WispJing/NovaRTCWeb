@@ -34,9 +34,10 @@ import { getToken } from '@/utils/storage.js';
 const props = defineProps({
     disabled: { type: Boolean, default: false },
     chatId: { type: String, default: '' },
+    replyTo: { type: Object, default: null },
 });
 
-const emit = defineEmits(['send', 'send-image', 'send-text-image', 'send-attachment']);
+const emit = defineEmits(['send', 'send-image', 'send-text-image', 'send-attachment', 'cancel-reply']);
 
 const settingStore = useSettingStore();
 const chatStore = useChatStore();
@@ -98,8 +99,10 @@ async function send() {
     const chatId = props.chatId;
     const revision = draftRevision;
     const auth = captureAuth();
+    const replyMessageId = props.replyTo?.messageId || '';
     if (!file) {
-        emit('send', messageText);
+        emit('send', messageText, props.replyTo?.messageId || '');
+        emit('cancel-reply');
         text.value = '';
         emojiOpen.value = false;
         return;
@@ -109,11 +112,12 @@ async function send() {
         const result = await uploadFile(file, 'image');
         // 上传开始时绑定目标，切换会话后仍发往原会话，不清除新会话草稿。
         if (!isCurrentAuth(auth)) return;
-        if (messageText) chatStore.sendTextImage(messageText, result.url, chatId);
-        else chatStore.sendImage(result.url, chatId);
+        if (messageText) chatStore.sendTextImage(messageText, result.url, chatId, replyMessageId);
+        else chatStore.sendImage(result.url, chatId, replyMessageId);
         if (revision === draftRevision && chatId === props.chatId) {
             text.value = '';
             clearDraftImage();
+            if (props.replyTo?.messageId === replyMessageId) emit('cancel-reply');
             emojiOpen.value = false;
         }
     } catch {
@@ -195,13 +199,14 @@ async function pickValidateUpload(extensions, bizType) {
 async function uploadAndSend(file, bizType, duration = 0) {
     if (busy.value || props.disabled) return;
     const chatId = props.chatId;
+    const replyMessageId = props.replyTo?.messageId || '';
     const auth = captureAuth();
     busy.value = true;
     try {
         const result = await uploadFile(file, bizType);
         if (!isCurrentAuth(auth)) return;
         if (bizType === 'image') {
-            chatStore.sendImage(result.url, chatId);
+            chatStore.sendImage(result.url, chatId, replyMessageId);
         } else {
             chatStore.sendAttachment({
                 type: bizType,
@@ -210,8 +215,10 @@ async function uploadAndSend(file, bizType, duration = 0) {
                 size: file.size,
                 contentType: file.type || '',
                 duration,
+                replyMessageId,
             }, chatId);
         }
+        if (chatId === props.chatId && props.replyTo?.messageId === replyMessageId) emit('cancel-reply');
     } catch {
         // 上传错误提示由 request.js 统一弹出
     } finally {
@@ -468,6 +475,7 @@ async function sendPreview() {
     const chatId = props.chatId;
     const revision = draftRevision;
     const duration = previewDuration.value;
+    const replyMessageId = props.replyTo?.messageId || '';
     const auth = captureAuth();
     if (!file || previewSending.value || busy.value || props.disabled) return;
     previewSending.value = true;
@@ -483,7 +491,9 @@ async function sendPreview() {
                 size: file.size,
                 contentType: file.type,
                 duration,
+                replyMessageId,
             }, chatId);
+            if (chatId === props.chatId && props.replyTo?.messageId === replyMessageId) emit('cancel-reply');
         } else {
             // 截图加入草稿，与输入文字一起发送，不在预览确认时立即上传。
             if (!addDraftImage(file)) return;
@@ -625,6 +635,10 @@ function addDraftImage(file) {
             <Button size="small" type="primary" @click="stopRecordingFlow">停止</Button>
         </div>
 
+        <div v-if="replyTo" class="chat-editor__reply">
+            <span>回复 {{ replyTo.sender?.username || '用户' }}：{{ replyTo.text || '[附件消息]' }}</span>
+            <button type="button" aria-label="取消回复" :disabled="busy" @click="emit('cancel-reply')">×</button>
+        </div>
         <div class="chat-editor__compose">
             <textarea
                 ref="editorRef"
@@ -667,6 +681,16 @@ function addDraftImage(file) {
     border-top: 2px solid var(--border);
     background: var(--bg-content);
     padding: 8px 16px 12px;
+
+    &__reply {
+        display: flex;
+        justify-content: space-between;
+        gap: 8px;
+        color: var(--text-secondary);
+        font-size: 12px;
+        span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        button { border: 0; background: transparent; color: var(--text-secondary); cursor: pointer; }
+    }
 
     &__toolbar {
         display: flex;

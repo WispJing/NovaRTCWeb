@@ -338,6 +338,10 @@ export const useChatStore = defineStore('chat', {
         // 历史接口可能与撤回请求并发返回旧快照，本地已确认撤回时必须继续显示占位。
         applyKnownRecall(message) {
             const recalledIds = this.recalledMessageIdsByChat[message.chatId] || [];
+            // 撤回通知可能先于旧历史响应；不可保留引用快照中的原文。
+            if (message.replyMessageId && (recalledIds.includes(message.replyMessageId) || message.replySummary?.recalled)) {
+                message = { ...message, replySummary: { messageId: message.replyMessageId, recalled: true } };
+            }
             if (!message.messageId) return message;
             if (message.type === 'recall' && !recalledIds.includes(message.messageId)) {
                 this.recalledMessageIdsByChat[message.chatId] = [...recalledIds, message.messageId];
@@ -482,22 +486,33 @@ export const useChatStore = defineStore('chat', {
 
         // ---- 发送 ----
 
-        async sendText(text) {
-            await this.sendMessage({ type: 'text', text });
+        async sendText(text, replyMessageId = '') {
+            await this.sendMessage({ type: 'text', text, replyMessageId });
+        },
+
+        async forwardMessage(message, chatId) {
+            if (!message.messageId || message.status !== 'sent') return;
+            await this.sendMessage({
+                type: message.type, text: message.text, imageUrl: message.imageUrl,
+                imageDescription: message.imageDescription, fileUrl: message.fileUrl,
+                fileName: message.fileName, fileSize: message.fileSize,
+                contentType: message.contentType, duration: message.duration,
+                forwardMessageId: message.messageId,
+            }, chatId);
         },
 
         // 发送图片消息（imageUrl 为文件上传接口返回的地址）
-        async sendImage(imageUrl, chatId = this.currentChatId) {
-            await this.sendMessage({ type: 'image', imageUrl }, chatId);
+        async sendImage(imageUrl, chatId = this.currentChatId, replyMessageId = '') {
+            await this.sendMessage({ type: 'image', imageUrl, replyMessageId }, chatId);
         },
 
         // 文字和图片共用一条图文消息，沿用普通消息的确认与重试机制。
-        async sendTextImage(text, imageUrl, chatId = this.currentChatId) {
-            await this.sendMessage({ type: 'textAndImage', text, imageUrl }, chatId);
+        async sendTextImage(text, imageUrl, chatId = this.currentChatId, replyMessageId = '') {
+            await this.sendMessage({ type: 'textAndImage', text, imageUrl, replyMessageId }, chatId);
         },
 
         // 发送附件消息：type ∈ file/video/audio，url/name/size 来自上传结果
-        async sendAttachment({ type, url, name, size, contentType, duration }, chatId = this.currentChatId) {
+        async sendAttachment({ type, url, name, size, contentType, duration, replyMessageId = '' }, chatId = this.currentChatId) {
             await this.sendMessage({
                 type,
                 fileUrl: url,
@@ -505,6 +520,7 @@ export const useChatStore = defineStore('chat', {
                 fileSize: size,
                 contentType,
                 duration,
+                replyMessageId,
             }, chatId);
         },
 
@@ -520,6 +536,9 @@ export const useChatStore = defineStore('chat', {
                 messageId: '',
                 localId: uuid(),
                 type: payload.type,
+                replyMessageId: payload.replyMessageId || '',
+                forwardMessageId: payload.forwardMessageId || '',
+                imageDescription: payload.imageDescription || '',
                 isGroup: chat.chatType === 'group',
                 chatId: chat.chatId,
                 text: payload.text || '',
@@ -579,6 +598,9 @@ export const useChatStore = defineStore('chat', {
                     me: userStore.userInfo,
                     type: payload.type,
                     clientMessageId: message.localId,
+                    replyMessageId: payload.replyMessageId || '',
+                    forwardMessageId: payload.forwardMessageId || '',
+                    imageDescription: payload.imageDescription || '',
                     timestamp: message.timestamp,
                     text: payload.text || '',
                     imageUrl: normalizeAssetUrl(payload.imageUrl || ''),
@@ -668,6 +690,11 @@ export const useChatStore = defineStore('chat', {
             }
             const list = this.messagesByChat[chatId];
             if (list) {
+                list.forEach((item) => {
+                    if (item.replyMessageId === recallMessageId) {
+                        item.replySummary = { messageId: recallMessageId, recalled: true };
+                    }
+                });
                 const index = list.findIndex((item) => item.messageId === recallMessageId);
                 if (index >= 0) {
                     list.splice(index, 1, this.applyKnownRecall({
@@ -930,6 +957,8 @@ export const useChatStore = defineStore('chat', {
                 const combined = item.type === 'recall' ? { ...live, ...item } : { ...item, ...live };
                 // 已确认的已读状态不能被并发到达的旧快照或实时副本回退。
                 combined.read = item.read === true || live.read === true;
+                // 重连快照是服务端最新摘要，不能被断线前缓存覆盖。
+                combined.replySummary = item.replySummary;
                 return this.applyKnownRecall(combined);
             });
             this.messagesByChat[chatId] = [

@@ -47,6 +47,8 @@ pub fn run() {
                 message_manager::open_message_manager,
                 message_manager::close_message_manager,
                 message_manager::request_message_manager_page,
+                message_manager::request_message_manager_locate,
+                message_manager::complete_message_manager_locate,
                 message_manager::publish_message_manager,
                 screenshot::start_screenshot,
                 screenshot::take_screenshot_shortcut_error,

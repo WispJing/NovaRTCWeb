@@ -1,13 +1,18 @@
 # 自定义命令还会在 Rust 中校验真实调用窗口和当前消息管理会话。
 [[permission]]
 identifier = "allow-message-manager-main"
-description = "主窗口创建消息管理窗口并推送该会话的显示数据"
-commands.allow = ["open_message_manager", "publish_message_manager"]
+description = "主窗口创建消息管理窗口、推送会话显示数据并完成定位请求"
+commands.allow = ["open_message_manager", "publish_message_manager", "complete_message_manager_locate"]
 
 [[permission]]
 identifier = "allow-message-manager-page"
 description = "消息管理窗口请求当前会话的历史消息"
 commands.allow = ["request_message_manager_page"]
+
+[[permission]]
+identifier = "allow-message-manager-locate"
+description = "消息管理窗口向主窗口请求定位当前会话的消息"
+commands.allow = ["request_message_manager_locate"]
 
 [[permission]]
 identifier = "allow-message-manager-close"

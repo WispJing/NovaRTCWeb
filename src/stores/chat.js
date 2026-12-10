@@ -36,6 +36,8 @@ let wsClient = null;
 let readPollTimer = null;
 const readRequests = new Map();
 const receiptRequests = new Set();
+// 同一会话的首屏、上拉和定位共享普通历史的分页游标，其他会话不互相阻塞。
+const historyPageRequests = new Map();
 // 重连补偿跨多个请求；断开或重新连接后，旧补偿结果不再生效。
 let syncGeneration = 0;
 // 登录态重置后，已取得响应但尚未写入的旧请求也必须失效。
@@ -52,6 +54,16 @@ const SEND_RETRY_WINDOW = 60000;
 const pendingSends = new Map();
 
 const HISTORY_LIMIT = 20;
+const HISTORY_LOCATE_LIMIT = 100;
+
+function historySequence(value) {
+    if (typeof value === 'number' && Number.isSafeInteger(value) && value > 0) return BigInt(value);
+    if (typeof value === 'string' && /^\d+$/.test(value)) {
+        const sequence = BigInt(value);
+        if (sequence > 0n) return sequence;
+    }
+    return null;
+}
 
 function clearSendAckTimer(localId) {
     const timer = sendAckTimers.get(localId);
@@ -104,7 +116,7 @@ export const useChatStore = defineStore('chat', {
         // 记录本次登录期间收到的撤回，防止并发历史请求或延迟 WS 消息恢复原内容。
         recalledMessageIdsByChat: {},
         cursors: {},
-        historyLoading: false,
+        historyLoadingByChat: {},
         wsStatus: false,
         chatsLoaded: false,
     }),
@@ -113,6 +125,7 @@ export const useChatStore = defineStore('chat', {
         currentChat: (state) =>
             state.conversations.find((item) => item.chatId === state.currentChatId) || null,
         currentMessages: (state) => state.messagesByChat[state.currentChatId] || [],
+        historyLoading: (state) => !!state.historyLoadingByChat[state.currentChatId],
         unreadTotal: (state) =>
             state.conversations.reduce((sum, item) => sum + (item.unreadCount || 0), 0),
     },
@@ -247,71 +260,123 @@ export const useChatStore = defineStore('chat', {
 
         async loadHistory(chatId) {
             const epoch = chatSessionEpoch;
-            this.historyLoading = true;
-            try {
-                const page = await chatApi.getHistorySnapshot(chatId, null, HISTORY_LIMIT);
-                if (epoch !== chatSessionEpoch) return;
-                const records = (page.records || [])
-                    .map((record) => this.normalizeRecord(record))
-                    .map((message) => this.applyKnownRecall(message))
-                    .reverse(); // 接口倒序返回，前端按时间升序保存
-                // 以发送者自己的幂等标识匹配历史确认，清理丢失回执的待发项。
-                this.reconcileHistoryPending(chatId, records);
-                // 先放历史，再合并请求期间收到的消息；相同服务端 ID 仅保留一条。
-                const live = this.messagesByChat[chatId] || [];
-                const liveById = new Map(live.filter((item) => item.messageId).map((item) => [item.messageId, item]));
-                const historyIds = new Set(records.map((item) => item.messageId).filter(Boolean));
-                this.messagesByChat[chatId] = [
-                    ...records.map((item) => {
-                        const liveMessage = liveById.get(item.messageId);
-                        if (!liveMessage) return item;
-                        // 已撤回的历史记录优先于先前收到的原文，不能被合并覆盖。
-                        return this.applyKnownRecall({ ...item, ...liveMessage, read: item.read === true || liveMessage.read === true });
-                    }),
-                    ...live.filter((item) => !item.messageId || !historyIds.has(item.messageId)),
-                ];
-                this.cursors[chatId] = {
-                    next: page.nextBeforeChatSeq,
-                    hasMore: page.hasMore,
-                };
-            } finally {
-                if (epoch === chatSessionEpoch) this.historyLoading = false;
+            while (epoch === chatSessionEpoch && !this.cursors[chatId]) {
+                const pending = historyPageRequests.get(chatId);
+                if (!pending) return this.requestHistoryPage(chatId, null);
+                // 定位请求可能因为用户切换而丢弃响应；普通首屏此时仍需加载。
+                await pending;
             }
         },
 
         // 上拉加载更早消息
         async loadOlder(chatId) {
             const cursor = this.cursors[chatId];
-            if (!cursor || !cursor.hasMore || this.historyLoading) {
-                return;
-            }
+            if (!cursor?.hasMore || historyPageRequests.has(chatId)) return;
+            return this.requestHistoryPage(chatId, cursor);
+        },
+
+        // 调用方通过 isCurrent 判定定位是否仍有效；目标不必是当前会话。
+        // 只补普通列表的连续历史，不切会话，也不发起任何标读请求。
+        async ensureHistoryMessage(chatId, messageId, isCurrent) {
+            if (!chatId || !messageId || typeof isCurrent !== 'function') return false;
             const epoch = chatSessionEpoch;
-            this.historyLoading = true;
+            const canApply = () => epoch === chatSessionEpoch && isCurrent();
+            const hasTarget = () => (this.messagesByChat[chatId] || [])
+                .some((message) => message.messageId === messageId);
             try {
-                const page = await chatApi.getHistorySnapshot(chatId, cursor.next, HISTORY_LIMIT);
-                if (epoch !== chatSessionEpoch) return;
-                const older = (page.records || [])
-                    .map((record) => this.normalizeRecord(record))
-                    .map((message) => this.applyKnownRecall(message))
-                    .reverse();
-                this.reconcileHistoryPending(chatId, older);
-                const current = this.messagesByChat[chatId] || [];
-                const currentIds = new Set(current.map((item) => item.messageId).filter(Boolean));
-                const olderById = new Map(older.filter((item) => item.messageId).map((item) => [item.messageId, item]));
-                this.messagesByChat[chatId] = [
-                    ...older.filter((item) => !item.messageId || !currentIds.has(item.messageId)),
-                    ...current.map((item) => {
-                        const previous = olderById.get(item.messageId);
-                        return this.applyKnownRecall(previous?.read === true ? { ...item, read: true } : item);
-                    }),
-                ];
-                this.cursors[chatId] = {
-                    next: page.nextBeforeChatSeq,
-                    hasMore: page.hasMore,
-                };
-            } finally {
-                if (epoch === chatSessionEpoch) this.historyLoading = false;
+                while (canApply()) {
+                    if (hasTarget()) return true;
+                    const pending = historyPageRequests.get(chatId);
+                    if (pending) {
+                        await pending;
+                        continue;
+                    }
+                    const cursor = this.cursors[chatId];
+                    if (cursor && !cursor.hasMore) return false;
+                    const loaded = await this.requestHistoryPage(chatId, cursor, HISTORY_LOCATE_LIMIT, canApply);
+                    if (!loaded) break;
+                }
+                return canApply() && hasTarget();
+            } catch {
+                // 请求失败时不回退到有标读副作用的历史接口。
+                return false;
             }
+        },
+
+        requestHistoryPage(chatId, cursor, limit = HISTORY_LIMIT, isCurrent = () => true) {
+            const epoch = chatSessionEpoch;
+            const canApply = () => epoch === chatSessionEpoch && isCurrent();
+            // 先登记请求，再开始取页；等待者总是在请求清理后才读取新游标。
+            const request = Promise.resolve().then(async () => {
+                if (!canApply()) return false;
+                const before = cursor ? cursor.next : null;
+                const previous = historySequence(before);
+                if (cursor && previous === null) return false;
+                const page = await chatApi.getHistorySnapshot(chatId, before, limit);
+                if (!canApply() || !page || (page.chatId && page.chatId !== chatId)) return false;
+                const records = page.records ?? [];
+                if (!Array.isArray(records) || records.some((record) => record?.chatId !== chatId)) return false;
+                if (page.hasMore) {
+                    const next = historySequence(page.nextBeforeChatSeq);
+                    // 服务端用最老记录的 chatSeq 作为下一页上界，必须严格递减。
+                    if (!records.length || next === null || (previous !== null && next >= previous)) return false;
+                }
+                this.mergeHistoryPage(chatId, records, !cursor);
+                this.cursors[chatId] = { next: page.nextBeforeChatSeq, hasMore: !!page.hasMore };
+                return true;
+            }).finally(() => {
+                if (historyPageRequests.get(chatId) !== request) return;
+                historyPageRequests.delete(chatId);
+                delete this.historyLoadingByChat[chatId];
+            });
+            historyPageRequests.set(chatId, request);
+            this.historyLoadingByChat[chatId] = true;
+            return request;
+        },
+
+        mergeHistoryPage(chatId, records, firstPage) {
+            const history = new Map();
+            // 接口倒序返回；保留同 ID 的撤回和已读状态，再按升序拼入列表。
+            for (const record of [...records].reverse()) {
+                const message = this.applyKnownRecall(this.normalizeRecord(record));
+                const key = message.messageId || message;
+                const previous = history.get(key);
+                history.set(key, previous?.read === true ? { ...message, read: true } : message);
+            }
+            const pageMessages = Array.from(history.values());
+            // 用服务端幂等标识替换丢失发送确认的本地待发项。
+            this.reconcileHistoryPending(chatId, pageMessages);
+            const live = this.messagesByChat[chatId] || [];
+            const liveById = new Map(live.filter((item) => item.messageId).map((item) => [item.messageId, item]));
+            const merge = (item, existing) => {
+                if (!item || !existing) return item || existing;
+                const combined = item.type === 'recall' ? { ...existing, ...item } : { ...item, ...existing };
+                combined.chatSeq = item.chatSeq ?? existing.chatSeq;
+                if (item.read === true || existing.read === true) combined.read = true;
+                if (item.replySummary?.recalled) combined.replySummary = item.replySummary;
+                return combined;
+            };
+            const merged = (firstPage ? [
+                ...pageMessages.map((item) => merge(item, liveById.get(item.messageId))),
+                ...live.filter((item) => !history.has(item.messageId)),
+            ] : [
+                ...pageMessages.filter((item) => !liveById.has(item.messageId)),
+                ...live.map((item) => merge(history.get(item.messageId), item)),
+            ]).map((message) => this.applyKnownRecall(message));
+
+            // 重连补偿可能已载入部分旧页；有序号的消息按服务端顺序交错合并，
+            // 无序号的实时消息和本地待发项仍保留原来的相对位置。
+            const positions = [];
+            const ordered = [];
+            merged.forEach((message, index) => {
+                const sequence = historySequence(message.chatSeq);
+                if (sequence === null) return;
+                positions.push(index);
+                ordered.push({ message, sequence });
+            });
+            ordered.sort((a, b) => (a.sequence < b.sequence ? -1 : a.sequence > b.sequence ? 1 : 0));
+            ordered.forEach(({ message }, index) => { merged[positions[index]] = message; });
+            this.messagesByChat[chatId] = merged;
         },
 
         normalizeRecord(record) {
@@ -1079,12 +1144,13 @@ export const useChatStore = defineStore('chat', {
             pendingSends.clear();
             readRequests.clear();
             receiptRequests.clear();
+            historyPageRequests.clear();
             this.conversations = [];
             this.currentChatId = null;
             this.messagesByChat = {};
             this.recalledMessageIdsByChat = {};
             this.cursors = {};
-            this.historyLoading = false;
+            this.historyLoadingByChat = {};
             this.chatsLoaded = false;
         },
     },

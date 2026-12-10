@@ -4,6 +4,7 @@ import { onBeforeUnmount, onMounted, ref } from 'vue';
 import { Notification, NotificationContainer } from 'animal-island-vue';
 import { invoke } from '@tauri-apps/api/core';
 import MessageManager from '@/components/chat/MessageManager.vue';
+import WindowTitleBar from '@/components/common/WindowTitleBar.vue';
 import { connectMessageManagerWindow } from '@/utils/messageManagerWindow.js';
 
 const props = defineProps({ sessionId: { type: String, required: true } });
@@ -31,6 +32,10 @@ function loadSnapshot(beforeChatSeq) {
     return bridge.loadPage(beforeChatSeq);
 }
 
+async function locateMessage(messageId) {
+    return bridge ? bridge.locateMessage(messageId) : false;
+}
+
 async function close() {
     try {
         await invoke('close_message_manager', { sessionId: props.sessionId });
@@ -42,5 +47,30 @@ async function close() {
 
 <template>
     <NotificationContainer />
-    <MessageManager v-if="ready" open :load-snapshot="loadSnapshot" :recalled-ids="recalledIds" @close="close" />
+    <div class="message-manager-window">
+        <WindowTitleBar title="NovaRTC · 消息管理器" :close-action="close" />
+        <div class="message-manager-window__body">
+            <MessageManager
+                v-if="ready"
+                open
+                :load-snapshot="loadSnapshot"
+                :locate-message="locateMessage"
+                :recalled-ids="recalledIds"
+                @close="close"
+            />
+        </div>
+    </div>
 </template>
+
+<style lang="less" scoped>
+.message-manager-window {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+
+    &__body {
+        flex: 1;
+        min-height: 0;
+    }
+}
+</style>

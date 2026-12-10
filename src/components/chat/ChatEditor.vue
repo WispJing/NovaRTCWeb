@@ -36,6 +36,7 @@ const props = defineProps({
     disabled: { type: Boolean, default: false },
     chatId: { type: String, default: '' },
     replyTo: { type: Object, default: null },
+    locateMessage: { type: Function, default: null },
 });
 
 const emit = defineEmits(['send', 'send-image', 'send-text-image', 'send-attachment', 'cancel-reply', 'open-message-manager']);
@@ -672,7 +673,13 @@ function addDraftImage(file) {
             </Button>
         </div>
 
-        <MessageManager v-if="!desktop" :open="messageManagerOpen" :chat-id="chatId" @close="messageManagerOpen = false" />
+        <MessageManager
+            v-if="!desktop"
+            :open="messageManagerOpen"
+            :chat-id="chatId"
+            :locate-message="locateMessage"
+            @close="messageManagerOpen = false"
+        />
 
         <!-- 截图/录音发送前预览 -->
         <AiAttachmentPreview

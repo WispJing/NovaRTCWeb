@@ -3,6 +3,11 @@
 import { onBeforeUnmount, onMounted, ref } from 'vue';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 
+const props = defineProps({
+    title: { type: String, default: 'NovaRTC' },
+    closeAction: { type: Function, default: null },
+});
+
 const win = getCurrentWindow();
 const maximized = ref(false);
 let unlistenResized = null;
@@ -27,7 +32,8 @@ function handleToggleMaximize() {
     win.toggleMaximize();
 }
 function handleClose() {
-    win.close();
+    if (props.closeAction) props.closeAction();
+    else win.close();
 }
 </script>
 
@@ -35,7 +41,7 @@ function handleClose() {
     <div class="win-titlebar" data-tauri-drag-region>
         <div class="win-titlebar__title" data-tauri-drag-region>
             <span class="win-titlebar__logo" />
-            NovaRTC
+            {{ title }}
         </div>
         <div class="win-titlebar__actions">
             <button class="win-titlebar__btn" title="最小化" @click="handleMinimize">─</button>
@@ -78,6 +84,7 @@ function handleClose() {
 .win-titlebar__logo {
     width: 14px;
     height: 14px;
+    pointer-events: none;
     border-radius: 4px;
     background: linear-gradient(180deg, var(--primary-hover), var(--primary-active));
 }

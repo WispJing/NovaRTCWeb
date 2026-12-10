@@ -1,7 +1,7 @@
 <script setup>
 // 主聊天页：三栏布局（左菜单栏 | 会话/联系人列表 | 消息区 | 群右侧面板）
 
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { Button, Modal, Notification } from 'animal-island-vue';
 import SideMenu from '@/components/chat/SideMenu.vue';
@@ -31,7 +31,7 @@ const chatStore = useChatStore();
 const contactStore = useContactStore();
 const userStore = useUserStore();
 const settingStore = useSettingStore();
-const messageManagerWindow = isTauri ? useMessageManagerWindow(chatStore, userStore) : null;
+const messageManagerWindow = isTauri ? useMessageManagerWindow(chatStore, userStore, locateChatMessage) : null;
 
 async function openMessageManager(chatId) {
     try {
@@ -62,6 +62,37 @@ const wsEverConnected = ref(false);
 const replyTo = ref(null);
 const forwardSource = ref(null);
 const forwardTarget = ref('');
+const messageListRef = ref(null);
+const locatingMessage = ref(false);
+let conversationRevision = 0;
+watch(() => [chatStore.currentChatId, userStore.token], () => { conversationRevision += 1; }, { flush: 'sync' });
+
+async function locateChatMessage(chatId, messageId, isRequestCurrent) {
+    if (!chatId || !messageId || !chatStore.findChat(chatId) || locatingMessage.value) return false;
+    const revision = conversationRevision;
+    const isCurrent = () => !homeDisposed && revision === conversationRevision && isRequestCurrent();
+    locatingMessage.value = true;
+    try {
+        const found = await chatStore.ensureHistoryMessage(chatId, messageId, isCurrent);
+        if (!found || !isCurrent() || !chatStore.findChat(chatId)) return false;
+        activeMenu.value = 'message';
+        friendOpen.value = false;
+        friendProfileOpen.value = false;
+        groupPanelOpen.value = false;
+        // 定位不调用 openChat，避免查看一条旧消息时将整个会话标为已读。
+        chatStore.currentChatId = chatId;
+        const locatedRevision = conversationRevision;
+        await nextTick();
+        return !homeDisposed && locatedRevision === conversationRevision && isRequestCurrent()
+            && !!messageListRef.value?.focusMessage(messageId);
+    } finally {
+        locatingMessage.value = false;
+    }
+}
+
+function locateCurrentChatMessage(messageId, isCurrent) {
+    return locateChatMessage(chatStore.currentChatId, messageId, isCurrent);
+}
 watch(() => [chatStore.currentChatId, userStore.token], () => {
     replyTo.value = null;
     forwardSource.value = null;
@@ -329,6 +360,8 @@ async function confirmLogout() {
                     @open-profile="friendProfileOpen = true"
                 />
                 <MessageList
+                    ref="messageListRef"
+                    :locating="locatingMessage"
                     @click.capture="groupPanelOpen = false"
                     :messages="chatStore.currentMessages"
                     :chat="currentChat"
@@ -345,6 +378,7 @@ async function confirmLogout() {
                     :chat-id="currentChat.chatId"
                     :disabled="!chatStore.wsStatus || groupMuted"
                     :reply-to="replyTo"
+                    :locate-message="locateCurrentChatMessage"
                     @cancel-reply="replyTo = null"
                     @open-message-manager="openMessageManager"
                     @send="(text, replyId) => chatStore.sendText(text, replyId)"

@@ -1,4 +1,4 @@
-// 桌面消息管理桥：主窗口固定会话并代查历史，子窗口只接收展示所需的字段。
+// 桌面消息管理桥：主窗口固定会话、代查历史并处理已下发消息的定位。
 import { onBeforeUnmount, watch } from 'vue';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
@@ -7,10 +7,11 @@ import { normalizeHistory } from '@/im/messageCodec.js';
 import { getToken } from '@/utils/storage.js';
 
 const PAGE_REQUEST = 'message-manager:page-request';
+const LOCATE_REQUEST = 'message-manager:locate-request';
 const WINDOW_CLOSED = 'message-manager:closed';
 const UPDATE = 'message-manager:update';
 
-export function useMessageManagerWindow(chatStore, userStore) {
+export function useMessageManagerWindow(chatStore, userStore, onLocate) {
     let active = null;
     let opening = false;
     const unlisteners = [];
@@ -44,12 +45,15 @@ export function useMessageManagerWindow(chatStore, userStore) {
             if (!isCurrent(session)) return;
             const records = (page.records || []).filter((record) => record.chatId === session.chatId).map((record) => {
                 const item = chatStore.applyKnownRecall(normalizeHistory(record));
+                const recalled = item.type === 'recall';
+                const hasImage = item.type === 'image' || item.type === 'textAndImage';
                 return {
                     messageId: item.messageId,
                     type: item.type,
-                    text: item.text,
-                    imageDescription: item.imageDescription,
-                    fileName: item.fileName,
+                    text: recalled ? '' : item.text,
+                    imageUrl: hasImage && /^https?:\/\//i.test(item.imageUrl) ? item.imageUrl : '',
+                    imageDescription: recalled ? '' : item.imageDescription,
+                    fileName: recalled ? '' : item.fileName,
                     sender: item.sender,
                     timestamp: record.serverTime ? item.timestamp : null,
                 };
@@ -68,7 +72,38 @@ export function useMessageManagerWindow(chatStore, userStore) {
         } finally {
             session.loading = false;
         }
-        if (isCurrent(session)) await publish(session, message).catch(() => {});
+        if (!isCurrent(session)) return;
+        const publication = publish(session, message).then(() => {
+            if (message.kind !== 'page' || !isCurrent(session)) return;
+            for (const { messageId } of message.page.records) {
+                if (typeof messageId === 'string' && messageId) session.deliveredIds.add(messageId);
+            }
+        }).catch(() => {});
+        session.publications.add(publication);
+        await publication;
+        session.publications.delete(publication);
+    }
+
+    async function locate({ sessionId, requestId, messageId, expiresAt }) {
+        const session = active;
+        if (session?.id !== sessionId) return;
+        // 留出 IPC 回执时间，避免原生等待已超时后还切换主页面。
+        const deadline = performance.now() + Math.min(34000, expiresAt - Date.now() - 1000);
+        const canLocate = () => isCurrent(session) && performance.now() < deadline;
+        let located = false;
+        try {
+            if (canLocate() && typeof messageId === 'string' && typeof onLocate === 'function') {
+                // 子窗可能先收到分页事件，再由主窗收到原生发布成功的回执。
+                if (!session.deliveredIds.has(messageId)) await Promise.all(session.publications);
+                if (canLocate() && session.deliveredIds.has(messageId)) {
+                    located = await onLocate(session.chatId, messageId, canLocate) === true;
+                }
+            }
+        } catch {
+            // 失败统一由子窗提示；主窗不因失败聚焦。
+        }
+        await invoke('complete_message_manager_locate', { sessionId, requestId, located: located && canLocate() })
+            .catch(() => {});
     }
 
     async function open(chatId) {
@@ -84,11 +119,14 @@ export function useMessageManagerWindow(chatStore, userStore) {
             chatTitle: chatStore.findChat(chatId)?.title || '',
             token: userStore.token,
             loading: false,
+            deliveredIds: new Set(),
+            publications: new Set(),
         };
         active = session;
         try {
             if (!unlisteners.length) {
                 unlisteners.push(await listen(PAGE_REQUEST, ({ payload }) => { void reply(payload); }, { target: 'main' }));
+                unlisteners.push(await listen(LOCATE_REQUEST, ({ payload }) => { void locate(payload); }, { target: 'main' }));
                 unlisteners.push(await listen(WINDOW_CLOSED, ({ payload }) => {
                     if (active?.id === payload.sessionId) active = null;
                 }, { target: 'main' }));
@@ -163,6 +201,15 @@ export async function connectMessageManagerWindow(sessionId, onRecalls) {
                     sessionId, requestId, beforeChatSeq: beforeChatSeq == null ? null : String(beforeChatSeq),
                 }).catch(fail);
             });
+        },
+        async locateMessage(messageId) {
+            if (disposed || typeof messageId !== 'string' || !messageId) return false;
+            try {
+                const located = await invoke('request_message_manager_locate', { sessionId, messageId });
+                return !disposed && located === true;
+            } catch {
+                return false;
+            }
         },
         dispose() {
             disposed = true;

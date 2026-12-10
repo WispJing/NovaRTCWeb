@@ -1,7 +1,7 @@
 <script setup>
-// 当前会话消息管理：只检索无已读副作用的历史快照，筛选和导出仅覆盖已加载记录。
+// 当前会话消息管理：检索无已读副作用的历史快照，展示图片并跳转到原消息。
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
-import { Button, Checkbox, Input, Select } from 'animal-island-vue';
+import { Button, Checkbox, Image, Input, Notification, Select } from 'animal-island-vue';
 import AiAvatar from '@/components/animal/AiAvatar.vue';
 import { getHistorySnapshot } from '@/api/chat.js';
 import { normalizeHistory } from '@/im/messageCodec.js';
@@ -14,6 +14,7 @@ const props = defineProps({
     chatId: { type: String, default: '' },
     // 独立窗口使用主窗口代理返回的已规范化记录，不读取本地登录态。
     loadSnapshot: { type: Function, default: null },
+    locateMessage: { type: Function, default: null },
     recalledIds: { type: Array, default: () => [] },
 });
 const emit = defineEmits(['close']);
@@ -30,6 +31,7 @@ const hasMore = ref(false);
 const loading = ref(false);
 const error = ref('');
 const chatTitle = ref('');
+const locatingId = ref('');
 let generation = 0;
 
 const types = [
@@ -40,11 +42,13 @@ const types = [
     { key: 'recall', label: '已撤回' }, { key: 'unknown', label: '其他' },
 ];
 const labels = Object.fromEntries(types.map((item) => [item.key, item.label]));
-// 撤回通知可能晚于快照返回；展示和导出都实时使用已知撤回状态。
+// 撤回通知可能晚于快照返回；展示实时使用已知撤回状态。
 const safeRecords = computed(() => {
     if (!desktop) return records.value.map((message) => chatStore.applyKnownRecall(message));
     const recalled = new Set(props.recalledIds);
-    return records.value.map((message) => recalled.has(message.messageId) ? { ...message, type: 'recall' } : message);
+    return records.value.map((message) => recalled.has(message.messageId)
+        ? { ...message, type: 'recall', text: '', imageUrl: '', imageDescription: '', fileName: '' }
+        : message);
 });
 const senders = computed(() => {
     const byId = new Map();
@@ -73,6 +77,7 @@ function reset() {
     records.value = [];
     selected.value = [];
     chatTitle.value = '';
+    locatingId.value = '';
     keyword.value = '';
     type.value = 'all';
     sender.value = 'all';
@@ -130,68 +135,101 @@ function toggleVisible() {
         ? selected.value.filter((id) => !ids.has(id))
         : [...new Set([...selected.value, ...visibleIds.value])];
 }
-function exportSelected() {
-    const chosen = new Set(selected.value);
-    const messages = safeRecords.value.filter((message) => chosen.has(message.messageId));
-    if (!messages.length) return;
-    // 导出纯文本摘要，不包含附件地址，避免将可访问链接意外泄露。
-    const text = messages.map((message) => {
-        const time = Number.isFinite(message.timestamp) ? new Date(message.timestamp).toLocaleString() : '';
-        return `${time}  ${message.sender?.username || '未知发送者'}  [${labels[message.type] || '其他'}]\n${summary(message)}`;
-    }).join('\n\n');
-    const url = URL.createObjectURL(new Blob(['\ufeff', text], { type: 'text/plain;charset=utf-8' }));
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = '聊天记录.txt';
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(url), 0);
+async function locate(messageId) {
+    if (!props.locateMessage || !messageId || locatingId.value) return;
+    const requestGeneration = generation;
+    const isCurrent = () => requestGeneration === generation;
+    locatingId.value = messageId;
+    try {
+        const found = await props.locateMessage(messageId, isCurrent);
+        if (!isCurrent()) return;
+        if (!found) throw new Error('未找到原消息');
+        if (!desktop) emit('close');
+    } catch {
+        if (isCurrent()) Notification.warning({ message: '未能定位原消息', description: '消息可能已不可用，请重试。', position: 'topRight' });
+    } finally {
+        if (isCurrent()) locatingId.value = '';
+    }
+}
+
+function showImage(message) {
+    return !!message.imageUrl && (message.type === 'image' || message.type === 'textAndImage');
 }
 </script>
 
 <template>
     <Teleport to="body" :disabled="desktop">
         <section v-if="open" class="message-manager" :class="{ 'message-manager--desktop': desktop }" role="dialog" aria-labelledby="message-manager-title" @keydown.esc.stop="!$event.defaultPrevented && emit('close')">
-            <div class="message-manager__header">
-                <h2 id="message-manager-title">消息管理<span v-if="chatTitle"> · {{ chatTitle }}</span></h2>
-                <button v-if="!desktop" type="button" class="message-manager__close" aria-label="关闭消息管理器" @click="emit('close')">×</button>
-            </div>
-            <p class="message-manager__hint">仅搜索当前会话已加载的历史消息正文、图片描述及文件名；可加载更早消息扩大范围。不会自动标记已读。</p>
-            <div class="message-manager__filters">
-                <Input v-model="keyword" placeholder="搜索已加载消息" allow-clear aria-label="搜索已加载消息" />
-                <Select v-model="type" :options="types" aria-label="消息类型" />
-                <Select v-model="sender" :options="senders" aria-label="发送者" />
-            </div>
-            <div class="message-manager__toolbar">
-                <Checkbox :model-value="allVisibleSelected ? ['all'] : []" :options="[{ label: '全选当前结果', value: 'all' }]" :disabled="!visibleIds.length" @update:model-value="toggleVisible" />
-                <span>已选 {{ selected.length }} 条（含筛选隐藏项）</span>
-            </div>
-            <p class="message-manager__hint">导出为文本摘要，不包含附件链接或附件文件，请妥善保管。</p>
-            <div class="message-manager__list" aria-live="polite">
-                <div v-for="(message, index) in visible" :key="message.messageId || `missing-${index}`" class="message-manager__item">
-                    <Checkbox v-if="message.messageId" v-model="selected" :options="[{ label: '选择', value: message.messageId }]" size="small" />
-                    <AiAvatar :name="message.sender?.username || '用户'" :src="message.sender?.avatarUrl || ''" :size="36" />
+            <header class="message-manager__header">
+                <div class="message-manager__heading">
+                    <h2 id="message-manager-title" :title="chatTitle || undefined">消息管理<span v-if="chatTitle"> · {{ chatTitle }}</span></h2>
+                    <button v-if="!desktop" type="button" class="message-manager__close" aria-label="关闭消息管理器" @click="emit('close')">×</button>
+                </div>
+                <div class="message-manager__filters">
+                    <Input v-model="keyword" class="message-manager__search" size="small" placeholder="搜索已加载消息" allow-clear aria-label="搜索已加载消息" />
+                    <Select v-model="type" class="message-manager__filter" :options="types" aria-label="消息类型" />
+                    <Select v-model="sender" class="message-manager__filter message-manager__filter--sender" :options="senders" aria-label="发送者" />
+                </div>
+                <div class="message-manager__toolbar">
+                    <Checkbox size="small" :model-value="allVisibleSelected ? ['all'] : []" :options="[{ label: '全选当前结果', value: 'all' }]" :disabled="!visibleIds.length" @update:model-value="toggleVisible" />
+                    <span class="message-manager__selection" title="含筛选后隐藏的已选消息">已选 {{ selected.length }} 条</span>
+                    <p class="message-manager__hint">点击消息定位</p>
+                </div>
+            </header>
+            <section class="message-manager__list" tabindex="0" aria-label="历史消息列表" aria-live="polite" :aria-busy="loading">
+                <div
+                    v-for="(message, index) in visible"
+                    :key="message.messageId || `missing-${index}`"
+                    class="message-manager__item"
+                    :class="{ 'message-manager__item--locatable': locateMessage && message.messageId }"
+                    @click="locate(message.messageId)"
+                >
+                    <div v-if="message.messageId" @click.stop>
+                        <Checkbox v-model="selected" :options="[{ label: '选择', value: message.messageId }]" size="small" />
+                    </div>
+                    <AiAvatar :name="message.sender?.username || '用户'" :src="message.sender?.avatarUrl || ''" :size="32" />
                     <div class="message-manager__body">
                         <div class="message-manager__meta">
                             <strong>{{ message.sender?.username || '未知发送者' }}</strong>
                             <span>{{ labels[message.type] || '其他' }}</span>
                             <span>{{ Number.isFinite(message.timestamp) ? new Date(message.timestamp).toLocaleString() : '' }}</span>
                         </div>
-                        <div class="message-manager__content">{{ summary(message) }}</div>
+                        <div v-if="!showImage(message) || message.text" class="message-manager__content">{{ showImage(message) ? message.text : summary(message) }}</div>
+                        <div v-if="showImage(message)" class="message-manager__image">
+                            <Image
+                                :key="message.imageUrl"
+                                :src="message.imageUrl"
+                                :alt="message.imageDescription || '聊天图片'"
+                                :width="112"
+                                :height="80"
+                                color="default"
+                                :preview="false"
+                                lazy
+                            />
+                        </div>
                     </div>
+                    <button
+                        v-if="locateMessage && message.messageId"
+                        type="button"
+                        class="message-manager__locate"
+                        :disabled="!!locatingId"
+                        @click.stop="locate(message.messageId)"
+                    >{{ locatingId === message.messageId ? '定位中…' : '定位' }}</button>
                 </div>
-                <p v-if="!visible.length && !loading" class="message-manager__hint">{{ error || (desktop || chatId ? '已加载范围内没有匹配消息。' : '请选择会话。') }}</p>
-            </div>
-            <div class="message-manager__more">
-                <span v-if="error && visible.length">{{ error }}</span>
-                <Button v-if="error || hasMore" size="small" :disabled="loading" @click="loadMore">{{ loading ? '加载中…' : error ? '重试加载' : '加载更早消息' }}</Button>
-                <span v-else-if="loading">加载中…</span>
-                <span v-else-if="records.length">已加载全部历史消息</span>
-            </div>
-            <div class="message-manager__footer">
-                <Button size="small" @click="emit('close')">取消</Button>
-                <Button size="small" :disabled="!selected.length" @click="pendingFeature('批量删除消息')">批量删除</Button>
-                <Button size="small" type="primary" :disabled="!selected.length" @click="exportSelected">导出已选</Button>
-            </div>
+                <p v-if="!visible.length && !loading" class="message-manager__empty">{{ error || (desktop || chatId ? '已加载范围内没有匹配消息。' : '请选择会话。') }}</p>
+            </section>
+            <footer class="message-manager__footer">
+                <div class="message-manager__pagination">
+                    <span v-if="error && visible.length" role="status">{{ error }}</span>
+                    <Button v-if="error || hasMore" size="small" :disabled="loading" @click="loadMore">{{ loading ? '加载中…' : error ? '重试加载' : '加载更早消息' }}</Button>
+                    <span v-else-if="loading" role="status">加载中…</span>
+                    <span v-else-if="records.length">已加载全部历史消息</span>
+                </div>
+                <div class="message-manager__actions">
+                    <Button size="small" @click="emit('close')">取消</Button>
+                    <Button size="small" :disabled="!selected.length" @click="pendingFeature('批量删除消息')">批量删除</Button>
+                </div>
+            </footer>
         </section>
     </Teleport>
 </template>
@@ -205,10 +243,13 @@ function exportSelected() {
     right: 16px;
     transform: translateY(-50%);
     box-sizing: border-box;
-    width: min(520px, calc(100vw - 32px));
-    max-height: calc(100vh - 32px);
-    overflow-y: auto;
-    padding: 16px 20px;
+    display: flex;
+    flex-direction: column;
+    width: min(600px, calc(100vw - 32px));
+    height: 70vh;
+    min-height: min(440px, calc(100vh - 16px));
+    max-height: calc(100vh - 16px);
+    padding: 12px 16px;
     background: var(--bg-content);
     border: 1px solid var(--border);
     border-radius: var(--r-sm);
@@ -221,35 +262,108 @@ function exportSelected() {
         transform: none;
         width: 100%;
         height: 100%;
+        min-height: 0;
         max-height: none;
-        display: flex;
-        flex-direction: column;
         border: 0;
         border-radius: 0;
         box-shadow: none;
-
-        .message-manager__list {
-            flex: 1;
-            min-height: 64px;
-            max-height: none;
-        }
     }
 
-    &__header { display: flex; align-items: center; justify-content: space-between; }
-    &__header h2 { margin: 0; color: var(--text); font-size: 18px; }
+    &__header {
+        flex: 0 0 auto;
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        margin-bottom: 8px;
+    }
+
+    &__heading { display: flex; align-items: center; justify-content: space-between; }
+    &__heading h2 { .ellipsis(); min-width: 0; margin: 0; color: var(--text); font-size: 18px; }
     &__close { border: 0; padding: 2px 6px; background: transparent; color: var(--text-muted); cursor: pointer; font-size: 24px; line-height: 1; }
     &__close:focus-visible { outline: 2px solid var(--primary); border-radius: var(--r-sm); }
-    &__hint { color: var(--text-muted); font-size: 12px; line-height: 1.5; margin: 8px 0; }
-    &__filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-    &__toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 12px; font-size: 12px; }
-    &__list { max-height: 35vh; overflow-y: auto; margin-top: 10px; border: 1px solid var(--border); border-radius: var(--r-sm); }
-    &__item { display: flex; gap: 10px; padding: 10px; border-bottom: 1px solid var(--border); }
+
+    &__filters { display: flex; gap: 8px; align-items: center; }
+    &__filters :deep(.animal-select) { min-width: 0; }
+    &__search { flex: 1 1 0; min-width: 0; }
+    &__search :deep(.animal-input__inner) { min-width: 0; }
+
+    &__filter {
+        flex: 0 0 104px;
+
+        &--sender { flex-basis: 128px; }
+        :deep(.animal-select__trigger) { height: 32px; gap: 6px; padding: 0 8px; }
+        :deep(.animal-select__value) { .ellipsis(); font-size: 13px; }
+    }
+
+    &__toolbar {
+        display: flex;
+        gap: 8px;
+        align-items: center;
+        white-space: nowrap;
+        color: var(--text-muted);
+        font-size: 12px;
+    }
+
+    &__selection { flex-shrink: 0; }
+    &__hint { margin: 0 0 0 auto; font-size: 11px; }
+
+    // 仅列表滚动：min-height: 0 允许它让出头尾所需的空间。
+    &__list {
+        flex: 1 1 0;
+        min-height: 0;
+        overflow-y: auto;
+        overscroll-behavior-y: contain;
+        border: 1px solid var(--border);
+        border-radius: var(--r-sm);
+    }
+
+    &__list:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+    &__empty { padding: 8px 16px; color: var(--text-muted); font-size: 12px; }
+    &__item { display: flex; gap: 8px; padding: 8px 16px; border-bottom: 1px solid var(--border); }
     &__item:last-child { border-bottom: 0; }
+    &__item--locatable { cursor: pointer; }
+    &__item--locatable:hover, &__item--locatable:focus-within { background: var(--primary-bg); }
+    &__image {
+        margin-top: 4px;
+        :deep(.animal-image) { max-width: 100%; padding: 4px; box-shadow: none; }
+        :deep(.animal-image__img) { object-fit: contain; }
+    }
+    &__locate {
+        align-self: center;
+        flex-shrink: 0;
+        padding: 4px;
+        border: 0;
+        background: transparent;
+        color: var(--text);
+        cursor: pointer;
+        font-size: 12px;
+        &:disabled { color: var(--text-muted); cursor: default; }
+        &:focus-visible { outline: 2px solid var(--primary); border-radius: var(--r-sm); }
+    }
     &__body { min-width: 0; flex: 1; }
     &__meta { display: flex; flex-wrap: wrap; gap: 8px; color: var(--text-secondary); font-size: 12px; }
     &__meta strong { color: var(--text); }
-    &__content { white-space: pre-wrap; overflow-wrap: anywhere; margin-top: 5px; }
-    &__more { display: flex; justify-content: center; align-items: center; gap: 8px; margin-top: 10px; color: var(--text-muted); font-size: 12px; }
-    &__footer { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+    &__content { white-space: pre-wrap; overflow-wrap: anywhere; margin-top: 2px; }
+
+    &__footer {
+        flex: 0 0 auto;
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 6px 8px;
+        margin-top: 8px;
+    }
+
+    &__pagination { display: flex; align-items: center; gap: 6px; color: var(--text-muted); font-size: 12px; }
+    &__actions { display: flex; gap: 8px; margin-left: auto; }
+}
+
+@media (max-width: 440px) {
+    .message-manager {
+        padding-inline: 10px;
+        &__filters, &__toolbar { gap: 6px; }
+        &__filter { flex-basis: 78px; }
+        &__filter--sender { flex-basis: 98px; }
+    }
 }
 </style>

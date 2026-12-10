@@ -16,6 +16,7 @@ const props = defineProps({
     myId: { type: String, default: '' },
     hasMore: { type: Boolean, default: false },
     loading: { type: Boolean, default: false },
+    locating: { type: Boolean, default: false },
 });
 
 const emit = defineEmits(['loadOlder', 'forward', 'quote']);
@@ -23,6 +24,30 @@ const emit = defineEmits(['loadOlder', 'forward', 'quote']);
 const scrollRef = ref(null);
 const stickBottom = ref(true);
 const imageViewer = ref(null);
+const highlightedId = ref('');
+let highlightTimer;
+let restoreScrollTimer;
+let scrollRevision = 0;
+
+function focusMessage(messageId) {
+    const el = scrollRef.value;
+    const target = el?.querySelector(`[data-msg-id="${CSS.escape(messageId)}"]`);
+    if (!target) return false;
+
+    scrollRevision += 1;
+    clearTimeout(restoreScrollTimer);
+    clearTimeout(highlightTimer);
+    highlightedId.value = messageId;
+    target.focus({ preventScroll: true });
+    // 只滚动聊天列表，不带动外层页面；定位优先于列表默认的平滑滚动。
+    const offset = target.getBoundingClientRect().top - el.getBoundingClientRect().top;
+    el.scrollTo({ top: el.scrollTop + offset - (el.clientHeight - target.offsetHeight) / 2, behavior: 'instant' });
+    stickBottom.value = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+    highlightTimer = setTimeout(() => { highlightedId.value = ''; }, 2500);
+    return true;
+}
+
+defineExpose({ focusMessage });
 
 // 使用消息位置而不是 URL 定位，避免相同图片地址的消息互相混淆。
 function previewImage(index) {
@@ -43,7 +68,7 @@ function showTimeDivider(index) {
 function scrollToBottom() {
     nextTick(() => {
         const el = scrollRef.value;
-        if (el) {
+        if (el && !props.locating) {
             el.scrollTop = el.scrollHeight;
         }
     });
@@ -52,7 +77,7 @@ function scrollToBottom() {
 // 已读判定（对齐 QQ/微信）：新消息真正被看到才算已读，即窗口可见且视图停留在底部
 function tryMarkRead() {
     const chat = props.chat;
-    if (!chat || !chat.unreadCount) return;
+    if (props.locating || !chat || !chat.unreadCount) return;
     if (document.visibilityState !== 'visible') return;
     if (!stickBottom.value) return;
     chatStore.markRead(chat.chatId);
@@ -71,7 +96,7 @@ function onScroll() {
 watch(
     () => props.messages.length,
     (len) => {
-        if (!len) return;
+        if (!len || props.locating) return;
         const last = props.messages[len - 1];
         const mine = !!(last && last.sender && last.sender.userId === props.myId);
         if (mine || stickBottom.value) {
@@ -97,6 +122,9 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
     document.removeEventListener('visibilitychange', onVisibilityChange);
+    scrollRevision += 1;
+    clearTimeout(restoreScrollTimer);
+    clearTimeout(highlightTimer);
 });
 
 // 切换会话：直接到底部
@@ -104,6 +132,9 @@ watch(
     () => props.chat && props.chat.chatId,
     () => {
         imageViewer.value?.close();
+        highlightedId.value = '';
+        clearTimeout(highlightTimer);
+        if (props.locating) return;
         stickBottom.value = true;
         scrollToBottom();
     }
@@ -112,13 +143,17 @@ watch(
 // 加载更早消息后保持可视位置（简单处理：加载完回到原顶部消息）
 async function loadOlder() {
     const el = scrollRef.value;
-    const firstId = props.messages.length ? props.messages[0].messageId : '';
+    const firstId = props.messages[0]?.messageId;
+    const chatId = props.chat?.chatId;
+    const revision = scrollRevision;
     emit('loadOlder');
     await nextTick();
     // 等待父级更新后定位
-    setTimeout(() => {
-        if (!el || !firstId) return;
-        const target = el.querySelector(`[data-msg-id="${firstId}"]`);
+    if (revision !== scrollRevision) return;
+    clearTimeout(restoreScrollTimer);
+    restoreScrollTimer = setTimeout(() => {
+        if (!el || !firstId || props.locating || chatId !== props.chat?.chatId) return;
+        const target = el.querySelector(`[data-msg-id="${CSS.escape(firstId)}"]`);
         if (target) {
             target.scrollIntoView();
         }
@@ -148,7 +183,11 @@ async function loadOlder() {
             <div v-if="showTimeDivider(index)" class="msg-list__time">
                 {{ formatMessageTime(message.timestamp) }}
             </div>
-            <div :data-msg-id="message.messageId">
+            <div
+                :data-msg-id="message.messageId"
+                :class="{ 'msg-list__target': highlightedId && highlightedId === message.messageId }"
+                tabindex="-1"
+            >
                 <MessageBubble
                     :message="message"
                     :my-id="myId"
@@ -169,6 +208,12 @@ async function loadOlder() {
     overflow-y: auto;
     padding: 16px 20px;
     scroll-behavior: smooth;
+
+    &__target {
+        border-radius: var(--r-sm);
+        background: var(--primary-bg);
+        outline: 2px solid var(--primary);
+    }
 
     &__more {
         display: flex;

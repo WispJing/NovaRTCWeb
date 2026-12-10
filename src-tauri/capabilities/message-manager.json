@@ -1,0 +1,13 @@
+{
+    "$schema": "../gen/schemas/desktop-schema.json",
+    "identifier": "message-manager",
+    "description": "消息管理窗口仅可请求当次会话的分页、关闭自身及监听事件；不授予前端发送事件或其他核心权限",
+    "platforms": ["windows", "macOS", "linux"],
+    "windows": ["message-manager"],
+    "permissions": [
+        "allow-message-manager-page",
+        "allow-message-manager-close",
+        "core:event:allow-listen",
+        "core:event:allow-unlisten"
+    ]
+}

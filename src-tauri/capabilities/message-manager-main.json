@@ -1,0 +1,8 @@
+{
+    "$schema": "../gen/schemas/desktop-schema.json",
+    "identifier": "message-manager-main",
+    "description": "主窗口打开和关闭消息管理窗口，并向当次会话推送显示数据",
+    "platforms": ["windows", "macOS", "linux"],
+    "windows": ["main"],
+    "permissions": ["allow-message-manager-main", "allow-message-manager-close"]
+}

@@ -1,4 +1,4 @@
-// 主窗口与截图覆盖层使用独立 Vue 根节点，覆盖层不初始化路由、登录态或聊天连接。
+// 截图覆盖层和消息管理窗口使用独立 Vue 根节点，不初始化主路由、登录态或聊天连接。
 import { createApp } from 'vue';
 import { createPinia } from 'pinia';
 
@@ -7,7 +7,14 @@ import 'animal-island-vue/style';
 import './styles/main.less';
 
 async function bootstrap() {
-    if (new URLSearchParams(window.location.search).get('screenshot') === '1') {
+    const params = new URLSearchParams(window.location.search);
+    const sessionId = params.get('messageManager');
+    if ('__TAURI_INTERNALS__' in window && sessionId && /^[a-f0-9]{32}$/.test(sessionId)) {
+        const { default: MessageManagerWindow } = await import('./views/MessageManagerWindow.vue');
+        createApp(MessageManagerWindow, { sessionId }).mount('#app');
+        return;
+    }
+    if (params.get('screenshot') === '1') {
         const { default: ScreenshotOverlay } = await import('./views/ScreenshotOverlay.vue');
         createApp(ScreenshotOverlay).mount('#app');
         return;

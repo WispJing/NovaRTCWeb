@@ -1,4 +1,6 @@
-/// NovaRTC IM 入口；桌面截图只在 Rust 内存中流转，不落盘或自动上传。
+//! NovaRTC IM 入口；桌面截图只在 Rust 内存中流转，不落盘或自动上传。
+#[cfg(desktop)]
+mod message_manager;
 #[cfg(desktop)]
 mod screenshot;
 
@@ -15,6 +17,7 @@ pub fn run() {
 
         builder
             .manage(screenshot::ScreenshotState::default())
+            .manage(message_manager::MessageManagerState::default())
             .plugin(tauri_plugin_global_shortcut::Builder::new().build())
             .setup(|app| {
                 // Rust 注册，不授予 Webview 注册/注销系统快捷键的权限。
@@ -34,12 +37,17 @@ pub fn run() {
                 Ok(())
             })
             .on_window_event(|window, event| {
+                message_manager::on_window_event(window, event);
                 if window.label() == "main"
                     && matches!(event, tauri::WindowEvent::CloseRequested { .. } | tauri::WindowEvent::Destroyed) {
                     screenshot::on_main_closed(window.app_handle());
                 }
             })
             .invoke_handler(tauri::generate_handler![
+                message_manager::open_message_manager,
+                message_manager::close_message_manager,
+                message_manager::request_message_manager_page,
+                message_manager::publish_message_manager,
                 screenshot::start_screenshot,
                 screenshot::take_screenshot_shortcut_error,
                 screenshot::set_screenshot_enabled,

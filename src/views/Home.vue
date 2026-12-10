@@ -20,6 +20,7 @@ import { useContactStore } from '@/stores/contact.js';
 import { useUserStore } from '@/stores/user.js';
 import { useSettingStore } from '@/stores/setting.js';
 import { getGroup } from '@/api/group.js';
+import { useMessageManagerWindow } from '@/utils/messageManagerWindow.js';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 
 // Tauri 桌面端检测：桌面端窗口操作走 OS 窗口 API，Web 端保持 CSS 全屏切换
@@ -30,6 +31,15 @@ const chatStore = useChatStore();
 const contactStore = useContactStore();
 const userStore = useUserStore();
 const settingStore = useSettingStore();
+const messageManagerWindow = isTauri ? useMessageManagerWindow(chatStore, userStore) : null;
+
+async function openMessageManager(chatId) {
+    try {
+        await messageManagerWindow?.open(chatId);
+    } catch {
+        Notification.error({ message: '无法打开消息管理窗口', position: 'topRight' });
+    }
+}
 
 const fullscreen = computed(() => settingStore.fullscreen !== false);
 
@@ -336,6 +346,7 @@ async function confirmLogout() {
                     :disabled="!chatStore.wsStatus || groupMuted"
                     :reply-to="replyTo"
                     @cancel-reply="replyTo = null"
+                    @open-message-manager="openMessageManager"
                     @send="(text, replyId) => chatStore.sendText(text, replyId)"
                     @send-image="(payload) => chatStore.sendImage(payload.url)"
                     @send-text-image="(payload) => chatStore.sendTextImage(payload.text, payload.url)"

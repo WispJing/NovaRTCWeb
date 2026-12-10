@@ -1,7 +1,7 @@
 <script setup>
 // 输入区：工具栏 + 输入框 + 发送
 // 工具栏能力：
-// - 表情可用；消息管理器后端待补
+// - 表情与消息管理器
 // - 发送图片/视频/文件：选择文件 → 上传（/api/file/upload）→ 发送对应消息
 // - 语音消息：桌面端插件录音（WAV，≤60s，试听后发送）；Web 端选择 mp3
 // - 截图：仅桌面端，xcap 冻结截图 → 独立覆盖层框选/标注 → 加入输入区
@@ -10,6 +10,7 @@
 import { nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { Button, Notification, Tooltip } from 'animal-island-vue';
 import EmojiPicker from './EmojiPicker.vue';
+import MessageManager from './MessageManager.vue';
 import AiAttachmentPreview from '@/components/animal/AiAttachmentPreview.vue';
 import { pendingFeature } from '@/utils/pending.js';
 import { isTauri } from '@/utils/platform.js';
@@ -37,7 +38,7 @@ const props = defineProps({
     replyTo: { type: Object, default: null },
 });
 
-const emit = defineEmits(['send', 'send-image', 'send-text-image', 'send-attachment', 'cancel-reply']);
+const emit = defineEmits(['send', 'send-image', 'send-text-image', 'send-attachment', 'cancel-reply', 'open-message-manager']);
 
 const settingStore = useSettingStore();
 const chatStore = useChatStore();
@@ -56,6 +57,13 @@ function isCurrentAuth(auth) {
 
 const text = ref('');
 const emojiOpen = ref(false);
+const messageManagerOpen = ref(false);
+const desktop = isTauri();
+
+function openMessageManager() {
+    if (desktop) emit('open-message-manager', props.chatId);
+    else messageManagerOpen.value = true;
+}
 const editorRef = ref(null);
 
 // 上传进行中（禁用工具按钮防重复）
@@ -429,6 +437,7 @@ onMounted(async () => {
 });
 
 watch([() => props.chatId, () => userStore.token], () => {
+    messageManagerOpen.value = false;
     draftRevision += 1;
     text.value = '';
     clearDraftImage();
@@ -612,7 +621,7 @@ function addDraftImage(file) {
                 </button>
             </Tooltip>
             <Tooltip title="消息管理器" placement="top">
-                <button class="chat-editor__tool-btn ai-pending-btn" @click="pendingFeature('消息管理器')">
+                <button type="button" class="chat-editor__tool-btn" aria-label="消息管理器" @click="openMessageManager">
                     🗂️
                 </button>
             </Tooltip>
@@ -662,6 +671,8 @@ function addDraftImage(file) {
                 发送
             </Button>
         </div>
+
+        <MessageManager v-if="!desktop" :open="messageManagerOpen" :chat-id="chatId" @close="messageManagerOpen = false" />
 
         <!-- 截图/录音发送前预览 -->
         <AiAttachmentPreview

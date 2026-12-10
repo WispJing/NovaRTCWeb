@@ -1,5 +1,5 @@
 <script setup>
-// 会话列表：搜索、会话项
+// 会话列表：搜索、会话偏好和未读状态
 
 import { computed, ref } from 'vue';
 import { Input } from 'animal-island-vue';
@@ -8,7 +8,7 @@ import AiBadge from '@/components/animal/AiBadge.vue';
 import AiEmpty from '@/components/animal/AiEmpty.vue';
 import AiContextMenu from '@/components/animal/AiContextMenu.vue';
 import { formatChatTime } from '@/utils/time.js';
-import { pendingFeature } from '@/utils/pending.js';
+import { useConversationPreferencesStore } from '@/stores/conversationPreferences.js';
 
 const props = defineProps({
     conversations: { type: Array, default: () => [] },
@@ -16,6 +16,7 @@ const props = defineProps({
 });
 
 const emit = defineEmits(['select']);
+const preferencesStore = useConversationPreferencesStore();
 
 const keyword = ref('');
 const MIN_WIDTH = 180;
@@ -49,36 +50,50 @@ function resizeWithKeyboard(event) {
     }
 }
 
-const filtered = computed(() => {
+const visibleConversations = computed(() => {
     const word = keyword.value.trim().toLowerCase();
-    if (!word) return props.conversations;
-    return props.conversations.filter((item) =>
-        (item.title || '').toLowerCase().includes(word)
-    );
+    const pinned = [];
+    const unpinned = [];
+    // 保留上游会话列表的消息时间顺序，只把搜索结果按置顶状态分组。
+    for (const chat of props.conversations) {
+        if (word && !(chat.title || '').toLowerCase().includes(word)) continue;
+        const group = preferencesStore.isPinned(chat.chatId) ? pinned : unpinned;
+        group.push(chat);
+    }
+    return pinned.concat(unpinned);
 });
 
-// 右键菜单（置顶/免打扰后端待补，已读以本端最后一条消息为边界）
-const menuItems = [
-    { key: 'top', label: '置顶会话' },
-    { key: 'notice', label: '消息免打扰' },
-    { key: 'read', label: '标记至当前消息为已读' },
-];
+// 右键菜单：已读仍以本端最后一条消息为边界。
 const menuRef = ref(null);
 const menuChat = ref(null);
+const menuItems = computed(() => {
+    const chatId = menuChat.value?.chatId;
+    return [
+        { key: 'top', label: chatId && preferencesStore.isPinned(chatId) ? '取消置顶' : '置顶会话' },
+        { key: 'notice', label: chatId && preferencesStore.isMuted(chatId) ? '取消免打扰' : '消息免打扰' },
+        { key: 'read', label: '标记至当前消息为已读' },
+    ];
+});
 
 function openMenu(event, chat) {
     menuChat.value = chat;
     menuRef.value && menuRef.value.openAt(event);
 }
 
+function mutedGroup(chat) {
+    return chat.chatType === 'group' && chat.muted;
+}
+
+function unreadBadgeCount(chat) {
+    return mutedGroup(chat) ? (chat.unreadMentionMessageIds?.length || 0) : chat.unreadCount;
+}
+
 function handleMenu(key) {
-    if (key === 'top') {
-        pendingFeature('会话置顶');
-    } else if (key === 'notice') {
-        pendingFeature('消息免打扰');
-    } else if (key === 'read' && menuChat.value) {
-        emit('select', { ...menuChat.value, _markReadOnly: true });
-    }
+    const chat = menuChat.value;
+    if (!chat) return;
+    if (key === 'top') return preferencesStore.togglePinned(chat.chatId);
+    if (key === 'notice') return preferencesStore.toggleMuted(chat.chatId);
+    if (key === 'read') emit('select', { ...chat, _markReadOnly: true });
 }
 </script>
 
@@ -92,13 +107,13 @@ function handleMenu(key) {
 
         <div class="conv-list__scroll">
             <AiEmpty
-                v-if="!filtered.length"
+                v-if="!visibleConversations.length"
                 icon="🌴"
                 title="暂无会话"
                 description="从联系人选择一位好友开始聊天吧"
             />
             <div
-                v-for="chat in filtered"
+                v-for="chat in visibleConversations"
                 :key="chat.chatId"
                 class="conv-item"
                 :class="{ 'conv-item--active': chat.chatId === currentChatId }"
@@ -118,7 +133,24 @@ function handleMenu(key) {
                     </div>
                     <div class="conv-item__row">
                         <span class="conv-item__preview">{{ chat.lastMessage }}</span>
-                        <AiBadge v-if="chat.unreadCount" :count="chat.unreadCount" />
+                        <span
+                            v-if="preferencesStore.isPinned(chat.chatId)"
+                            class="conv-item__status"
+                            role="img"
+                            aria-label="已置顶"
+                            title="已置顶"
+                        >📌</span>
+                        <span
+                            v-if="preferencesStore.isMuted(chat.chatId)"
+                            class="conv-item__status"
+                            role="img"
+                            aria-label="消息免打扰"
+                            title="消息免打扰"
+                        >🔕</span>
+                        <AiBadge
+                            :count="unreadBadgeCount(chat)"
+                            :dot="mutedGroup(chat) && chat.unreadCount > 0 && unreadBadgeCount(chat) === 0"
+                        />
                     </div>
                 </div>
                 <span v-if="chat.chatType === 'group'" class="conv-item__group-tag">群</span>
@@ -241,6 +273,12 @@ function handleMenu(key) {
         flex: 1;
         font-size: 12px;
         color: var(--text-secondary);
+    }
+
+    &__status {
+        flex-shrink: 0;
+        font-size: 12px;
+        line-height: 1;
     }
 
     &__group-tag {

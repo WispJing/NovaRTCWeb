@@ -9,6 +9,7 @@ import { connectMessageManagerWindow } from '@/utils/messageManagerWindow.js';
 
 const props = defineProps({ sessionId: { type: String, required: true } });
 const ready = ref(false);
+const connectionFailed = ref(false);
 const recalledIds = ref([]);
 let bridge;
 let disposed = false;
@@ -19,7 +20,7 @@ onMounted(async () => {
         if (disposed) bridge.dispose();
         else ready.value = true;
     } catch {
-        if (!disposed) Notification.error({ message: '无法连接主窗口', position: 'topRight' });
+        if (!disposed) connectionFailed.value = true;
     }
 });
 
@@ -58,6 +59,9 @@ async function close() {
                 :recalled-ids="recalledIds"
                 @close="close"
             />
+            <p v-else class="message-manager-window__status" role="status">
+                {{ connectionFailed ? '无法连接主窗口，请关闭后重试。' : '正在加载消息管理器…' }}
+            </p>
         </div>
     </div>
 </template>
@@ -67,6 +71,15 @@ async function close() {
     display: flex;
     flex-direction: column;
     height: 100%;
+    background: var(--bg);
+
+    &__status {
+        margin: 0;
+        padding: 24px 16px;
+        color: var(--text-muted);
+        font-size: 14px;
+        text-align: center;
+    }
 
     &__body {
         flex: 1;

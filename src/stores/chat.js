@@ -35,6 +35,7 @@ let wsClient = null;
 // 已读回执轮询定时器（连接时启动，断开时清理）
 let readPollTimer = null;
 const readRequests = new Map();
+const muteRequests = new Map();
 const receiptRequests = new Set();
 // 同一会话的首屏、上拉和定位共享普通历史的分页游标，其他会话不互相阻塞。
 const historyPageRequests = new Map();
@@ -93,6 +94,8 @@ function normalizeChat(vo) {
         lastMessageType: vo.lastMessageType || '',
         lastMessageTime: vo.lastMessageTime || '',
         unreadCount: vo.unreadCount || 0,
+        muted: vo.muted === true,
+        unreadMentionMessageIds: Array.isArray(vo.unreadMentionMessageIds) ? vo.unreadMentionMessageIds : [],
     };
 }
 
@@ -106,6 +109,16 @@ function summaryOf(message) {
     if (message.type === 'recall') return '[消息已撤回]';
     if (message.type === 'system') return message.text || '[系统消息]';
     return message.text || '';
+}
+
+// 对照列表请求发起时的快照合并，保留请求期间收到、标读或撤回的提及。
+function mergeUnreadMentions(remote, before, current) {
+    const baseline = new Set(before);
+    const latest = new Set(current);
+    return [...new Set([
+        ...remote.filter((id) => !baseline.has(id) || latest.has(id)),
+        ...current.filter((id) => !baseline.has(id)),
+    ])];
 }
 
 export const useChatStore = defineStore('chat', {
@@ -128,6 +141,9 @@ export const useChatStore = defineStore('chat', {
         historyLoading: (state) => !!state.historyLoadingByChat[state.currentChatId],
         unreadTotal: (state) =>
             state.conversations.reduce((sum, item) => sum + (item.unreadCount || 0), 0),
+        unreadBadgeTotal: (state) => state.conversations.reduce((sum, item) => sum + (
+            item.muted && item.chatType === 'group' ? (item.unreadMentionMessageIds?.length || 0) : (item.unreadCount || 0)
+        ), 0),
     },
 
     actions: {
@@ -150,8 +166,14 @@ export const useChatStore = defineStore('chat', {
                 const snapshot = before.get(chat.chatId);
                 current.delete(chat.chatId);
                 if (!existing) return chat;
-                if (!snapshot) return existing;
+                if (!snapshot) return { ...existing, muted: chat.muted, unreadMentionMessageIds: [
+                    ...new Set([...chat.unreadMentionMessageIds, ...(existing.unreadMentionMessageIds || [])]),
+                ] };
                 Object.keys(chat).forEach((key) => {
+                    if (key === 'unreadMentionMessageIds') {
+                        chat[key] = mergeUnreadMentions(chat[key], snapshot[key] || [], existing[key] || []);
+                        return;
+                    }
                     if (existing[key] === snapshot[key]) return;
                     // 服务器快照和实时事件可能重叠，避免用较小本地值覆盖断线期间的未读。
                     // 显式标记已读则保留本地的零；缺少服务端水位时不能精确合并增量。
@@ -168,7 +190,14 @@ export const useChatStore = defineStore('chat', {
             current.forEach((chat, chatId) => {
                 if (!before.has(chatId)) merged.push(chat);
             });
-            this.conversations = merged;
+            this.conversations = merged.map((chat) => {
+                const recalled = this.recalledMessageIdsByChat[chat.chatId] || [];
+                if (recalled.length && chat.unreadMentionMessageIds?.length) {
+                    const recalledSet = new Set(recalled);
+                    chat.unreadMentionMessageIds = chat.unreadMentionMessageIds.filter((id) => !recalledSet.has(id));
+                }
+                return chat;
+            });
             this.sortConversations();
             this.chatsLoaded = true;
             if (concurrentUnread && refreshAfterConcurrentUnread) {
@@ -192,6 +221,36 @@ export const useChatStore = defineStore('chat', {
 
         findChat(chatId) {
             return this.conversations.find((item) => item.chatId === chatId) || null;
+        },
+
+        async toggleConversationMute(chatId) {
+            const chat = this.findChat(chatId);
+            if (!chat || !useUserStore().token || muteRequests.get(chatId) === chatSessionEpoch) return;
+            const epoch = chatSessionEpoch;
+            muteRequests.set(chatId, epoch);
+            try {
+                const muted = await chatApi.setChatMuted(chatId, !chat.muted);
+                const current = this.findChat(chatId);
+                if (epoch !== chatSessionEpoch || !current) return;
+                if (typeof muted !== 'boolean') {
+                    Notification.error({ message: '免打扰设置未保存', position: 'topRight' });
+                    return;
+                }
+                // 旧列表响应不能在保存成功后把刚修改的偏好回滚。
+                appliedChatListSequence = ++chatListRequestSequence;
+                current.muted = muted;
+            } catch {
+                // 接口错误由 request.js 提示，不提前改变当前状态。
+            } finally {
+                if (muteRequests.get(chatId) === epoch) muteRequests.delete(chatId);
+            }
+        },
+
+        clearUnreadMentions(chatId, ids) {
+            const chat = this.findChat(chatId);
+            if (chat?.unreadMentionMessageIds?.some((id) => ids.has(id))) {
+                chat.unreadMentionMessageIds = chat.unreadMentionMessageIds.filter((id) => !ids.has(id));
+            }
         },
 
         // ---- 打开会话 ----
@@ -249,9 +308,13 @@ export const useChatStore = defineStore('chat', {
             if (existing) {
                 Object.assign(existing, chat, {
                     unreadCount: existing.unreadCount,
+                    muted: existing.muted,
+                    unreadMentionMessageIds: existing.unreadMentionMessageIds,
                 });
             } else {
                 this.conversations.unshift(chat);
+                // 联系人入口不返回账号级免打扰偏好，重新从会话列表获取。
+                this.fetchChats(null, true, true).catch(() => {});
             }
             await this.openChat(chat.chatId);
         },
@@ -418,6 +481,9 @@ export const useChatStore = defineStore('chat', {
                 ...message,
                 type: 'recall',
                 text: '',
+                mentionSpans: [],
+                mentionUserIds: [],
+                mentionAll: false,
                 imageUrl: '',
                 imageDescription: '',
                 fileUrl: '',
@@ -455,6 +521,7 @@ export const useChatStore = defineStore('chat', {
                 const unreadIds = await chatApi.markReadThrough(chatId, boundary.messageId);
                 if (epoch !== chatSessionEpoch || !this.findChat(chatId) || !Array.isArray(unreadIds)) return;
                 const unread = new Set(unreadIds);
+                this.clearUnreadMentions(chatId, new Set([...captured].filter((id) => !unread.has(id))));
                 for (const message of this.messagesByChat[chatId] || []) {
                     if (captured.has(message.messageId) && !unread.has(message.messageId)
                         && message.sender?.userId !== userId) message.read = true;
@@ -496,6 +563,7 @@ export const useChatStore = defineStore('chat', {
                     if (!Array.isArray(acknowledged)) throw new Error('已读确认格式无效');
                     const batchIds = new Set(batch);
                     const confirmed = new Set(acknowledged.filter((id) => batchIds.has(id)));
+                    this.clearUnreadMentions(chatId, confirmed);
                     for (const message of this.messagesByChat[chatId] || []) {
                         if (confirmed.has(message.messageId) && message.sender?.userId !== userId) message.read = true;
                     }
@@ -552,8 +620,8 @@ export const useChatStore = defineStore('chat', {
 
         // ---- 发送 ----
 
-        async sendText(text, replyMessageId = '') {
-            await this.sendMessage({ type: 'text', text, replyMessageId });
+        async sendText(text, replyMessageId = '', mentions = {}) {
+            await this.sendMessage({ type: 'text', text, replyMessageId, ...mentions });
         },
 
         async forwardMessage(message, chatId) {
@@ -573,8 +641,8 @@ export const useChatStore = defineStore('chat', {
         },
 
         // 文字和图片共用一条图文消息，沿用普通消息的确认与重试机制。
-        async sendTextImage(text, imageUrl, chatId = this.currentChatId, replyMessageId = '') {
-            await this.sendMessage({ type: 'textAndImage', text, imageUrl, replyMessageId }, chatId);
+        async sendTextImage(text, imageUrl, chatId = this.currentChatId, replyMessageId = '', mentions = {}) {
+            await this.sendMessage({ type: 'textAndImage', text, imageUrl, replyMessageId, ...mentions }, chatId);
         },
 
         // 发送附件消息：type ∈ file/video/audio，url/name/size 来自上传结果
@@ -602,6 +670,9 @@ export const useChatStore = defineStore('chat', {
                 messageId: '',
                 localId: uuid(),
                 type: payload.type,
+                mentionUserIds: payload.mentionUserIds || [],
+                mentionAll: !!payload.mentionAll,
+                mentionSpans: payload.mentionSpans || [],
                 replyMessageId: payload.replyMessageId || '',
                 forwardMessageId: payload.forwardMessageId || '',
                 imageDescription: payload.imageDescription || '',
@@ -664,6 +735,9 @@ export const useChatStore = defineStore('chat', {
                     me: userStore.userInfo,
                     type: payload.type,
                     clientMessageId: message.localId,
+                    mentionUserIds: message.mentionUserIds,
+                    mentionAll: message.mentionAll,
+                    mentionSpans: message.mentionSpans,
                     replyMessageId: payload.replyMessageId || '',
                     forwardMessageId: payload.forwardMessageId || '',
                     imageDescription: payload.imageDescription || '',
@@ -771,6 +845,7 @@ export const useChatStore = defineStore('chat', {
                     }));
                 }
             }
+            this.clearUnreadMentions(chatId, new Set([recallMessageId]));
             const chat = this.findChat(chatId);
             const last = list && list.length ? list[list.length - 1] : null;
             if (chat && last && last.messageId === recallMessageId) {
@@ -899,7 +974,13 @@ export const useChatStore = defineStore('chat', {
             // 新消息先累计未读；当前会话由 MessageList 在「可见且滚动到底」时
             // 标记已读，视图不在底部或窗口隐藏时保持未读（对齐 QQ/微信）
             chat.unreadCount = (chat.unreadCount || 0) + 1;
-            if (chatId !== this.currentChatId) {
+            const mentioned = chat.chatType === 'group' && !!message.messageId
+                && message.mentionUserIds?.includes(useUserStore().userId);
+            if (mentioned) {
+                chat.unreadMentionMessageIds = [...new Set([...(chat.unreadMentionMessageIds || []), message.messageId])];
+            }
+            // 首次列表尚未返回时，免打扰状态未知；不为普通消息提前提醒。
+            if (chatId !== this.currentChatId && (mentioned || (this.chatsLoaded && !chat.muted))) {
                 const setting = useSettingStore();
                 if (setting.sound) {
                     playNotifySound();

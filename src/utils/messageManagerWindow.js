@@ -1,5 +1,6 @@
 // 桌面消息管理桥：主窗口固定会话、代查历史并处理已下发消息的定位。
 import { onBeforeUnmount, watch } from 'vue';
+import { Notification } from 'animal-island-vue';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { getHistorySnapshot } from '@/api/chat.js';
@@ -128,7 +129,11 @@ export function useMessageManagerWindow(chatStore, userStore, onLocate) {
                 unlisteners.push(await listen(PAGE_REQUEST, ({ payload }) => { void reply(payload); }, { target: 'main' }));
                 unlisteners.push(await listen(LOCATE_REQUEST, ({ payload }) => { void locate(payload); }, { target: 'main' }));
                 unlisteners.push(await listen(WINDOW_CLOSED, ({ payload }) => {
-                    if (active?.id === payload.sessionId) active = null;
+                    if (active?.id !== payload.sessionId) return;
+                    active = null;
+                    if (payload.startupTimedOut) {
+                        Notification.warning({ message: '消息管理器启动超时', description: '请重新打开消息管理器。', position: 'topRight' });
+                    }
                 }, { target: 'main' }));
             }
             if (!isCurrent(session)) return;

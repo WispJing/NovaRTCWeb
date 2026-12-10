@@ -1,12 +1,13 @@
 {
     "$schema": "../gen/schemas/desktop-schema.json",
     "identifier": "message-manager",
-    "description": "消息管理窗口：会话分页、消息定位、窗口关闭与事件监听，仅授予自定义标题栏所需的窗口操作",
+    "description": "消息管理窗口：会话分页、消息定位、挂载后显示、窗口关闭与事件监听，仅授予自定义标题栏所需的窗口操作",
     "platforms": ["windows", "macOS", "linux"],
     "windows": ["message-manager"],
     "permissions": [
         "allow-message-manager-page",
         "allow-message-manager-locate",
+        "allow-message-manager-show",
         "allow-message-manager-close",
         "core:event:allow-listen",
         "core:event:allow-unlisten",

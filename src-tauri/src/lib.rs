@@ -45,6 +45,7 @@ pub fn run() {
             })
             .invoke_handler(tauri::generate_handler![
                 message_manager::open_message_manager,
+                message_manager::show_message_manager,
                 message_manager::close_message_manager,
                 message_manager::request_message_manager_page,
                 message_manager::request_message_manager_locate,

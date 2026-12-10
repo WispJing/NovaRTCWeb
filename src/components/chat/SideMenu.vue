@@ -9,6 +9,7 @@ import { useUserStore } from '@/stores/user.js';
 defineProps({
     activeMenu: { type: String, default: 'message' },
     unreadTotal: { type: Number, default: 0 },
+    unreadDot: { type: Boolean, default: false },
     pendingCount: { type: Number, default: 0 },
     fullscreen: { type: Boolean, default: true },
 });
@@ -53,6 +54,7 @@ function select(key) {
                         v-if="menu.key === 'message'"
                         class="side-menu__badge"
                         :count="unreadTotal"
+                        :dot="unreadDot"
                     />
                     <AiBadge
                         v-if="menu.key === 'contact'"

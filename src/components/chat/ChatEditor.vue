@@ -7,10 +7,12 @@
 // - 截图：仅桌面端，xcap 冻结截图 → 独立覆盖层框选/标注 → 加入输入区
 // - 输入区支持选择/拖拽/粘贴图片，与文字组成一条消息
 
-import { nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
+import { onMounted, onUnmounted, ref, useId, watch } from 'vue';
 import { Button, Notification, Tooltip } from 'animal-island-vue';
 import EmojiPicker from './EmojiPicker.vue';
 import MessageManager from './MessageManager.vue';
+import { useGroupMentions } from './useGroupMentions.js';
+import AiAvatar from '@/components/animal/AiAvatar.vue';
 import AiAttachmentPreview from '@/components/animal/AiAttachmentPreview.vue';
 import { pendingFeature } from '@/utils/pending.js';
 import { isTauri } from '@/utils/platform.js';
@@ -69,6 +71,13 @@ const editorRef = ref(null);
 
 // 上传进行中（禁用工具按钮防重复）
 const busy = ref(false);
+const mentionListId = `chat-mentions-${useId()}`;
+const {
+    isGroup, trigger: mentionTrigger, activeIndex: mentionIndex, status: mentionStatus, options: mentionOptions, listRef: mentionListRef,
+    closePicker: closeMentionPicker, clearDraft: clearMentionDraft, refreshPicker: refreshMentionPicker, openPicker: openMentionPicker,
+    onBeforeInput, onInput, startComposition, endComposition, replaceText, focusAt, selectOption: selectMention,
+    pasteText, onClipboard, onPickerKeydown, onEditorKeydown, getMentions,
+} = useGroupMentions({ props, text, editorRef, busy, chatStore, userStore });
 
 // ---- 桌面录音状态 ----
 const recording = ref(false);
@@ -104,15 +113,17 @@ function canSend() {
 async function send() {
     if (!canSend()) return;
     const messageText = text.value.trim();
+    const mentions = getMentions();
     const file = draftImage;
     const chatId = props.chatId;
     const revision = draftRevision;
     const auth = captureAuth();
     const replyMessageId = props.replyTo?.messageId || '';
     if (!file) {
-        emit('send', messageText, props.replyTo?.messageId || '');
+        emit('send', messageText, replyMessageId, mentions);
         emit('cancel-reply');
         text.value = '';
+        clearMentionDraft();
         emojiOpen.value = false;
         return;
     }
@@ -121,10 +132,11 @@ async function send() {
         const result = await uploadFile(file, 'image');
         // 上传开始时绑定目标，切换会话后仍发往原会话，不清除新会话草稿。
         if (!isCurrentAuth(auth)) return;
-        if (messageText) chatStore.sendTextImage(messageText, result.url, chatId, replyMessageId);
+        if (messageText) chatStore.sendTextImage(messageText, result.url, chatId, replyMessageId, mentions);
         else chatStore.sendImage(result.url, chatId, replyMessageId);
         if (revision === draftRevision && chatId === props.chatId) {
             text.value = '';
+            clearMentionDraft();
             clearDraftImage();
             if (props.replyTo?.messageId === replyMessageId) emit('cancel-reply');
             emojiOpen.value = false;
@@ -138,7 +150,7 @@ async function send() {
 
 function onKeydown(event) {
     const isEnter = event.key === 'Enter';
-    if (!isEnter || event.isComposing || event.keyCode === 229) return;
+    if (onPickerKeydown(event) || onEditorKeydown(event) || !isEnter) return;
     // 设置：enter 直接发送；ctrlEnter 仅 Ctrl+Enter 发送，普通回车换行
     if (settingStore.sendKey === 'enter' && !event.ctrlKey && !event.shiftKey) {
         event.preventDefault();
@@ -155,18 +167,17 @@ function insertEmoji(emoji) {
         emojiOpen.value = false;
         return;
     }
-    text.value += emoji;
-    editorRef.value && editorRef.value.focus();
+    replaceText(text.value.length, text.value.length, emoji);
+    if (isGroup.value) focusAt(text.value.length);
+    else editorRef.value?.focus();
 }
 
-async function mentionHermes() {
+function mentionHermes() {
     if (props.disabled || busy.value) return;
     if (!/^Hermes(?:\s|$)/i.test(text.value)) {
-        text.value = `Hermes ${text.value}`;
+        replaceText(0, 0, 'Hermes ');
     }
-    await nextTick();
-    editorRef.value?.focus();
-    editorRef.value?.setSelectionRange(text.value.length, text.value.length);
+    focusAt(text.value.length);
 }
 
 // ---- 选择文件上传发送 ----
@@ -549,14 +560,17 @@ async function handleDrop(event) {
     addDraftImage(file);
 }
 
-async function handlePaste(event) {
+function handlePaste(event) {
+    const richInput = isGroup.value && editorRef.value?.contains(event.target);
+    if (richInput) event.preventDefault();
     if (props.disabled || busy.value) return;
-    const files = event.clipboardData ? event.clipboardData.files : null;
-    const file = findImageFile(files);
-    // 无图片时不拦截，保留文本粘贴行为
-    if (!file) return;
-    event.preventDefault();
-    addDraftImage(file);
+    const file = findImageFile(event.clipboardData?.files);
+    if (file) {
+        event.preventDefault();
+        addDraftImage(file);
+    } else if (richInput) {
+        pasteText(event.clipboardData?.getData('text/plain'));
+    }
 }
 
 function addDraftImage(file) {
@@ -626,6 +640,18 @@ function addDraftImage(file) {
                     🗂️
                 </button>
             </Tooltip>
+            <Tooltip v-if="isGroup" title="提及群成员" placement="top">
+                <button
+                    type="button"
+                    class="chat-editor__tool-btn"
+                    aria-label="提及群成员"
+                    :aria-expanded="!!mentionTrigger"
+                    :aria-controls="mentionTrigger ? mentionListId : undefined"
+                    :disabled="disabled || busy"
+                    @mousedown.prevent
+                    @click="openMentionPicker"
+                >@</button>
+            </Tooltip>
             <Tooltip title="呼叫 Hermes" placement="top">
                 <button
                     type="button"
@@ -650,14 +676,65 @@ function addDraftImage(file) {
             <button type="button" aria-label="取消回复" :disabled="busy" @click="emit('cancel-reply')">×</button>
         </div>
         <div class="chat-editor__compose">
-            <textarea
+            <div
+                v-if="isGroup"
                 ref="editorRef"
-                v-model="text"
+                class="chat-editor__input chat-editor__input--rich"
+                :contenteditable="!disabled && !busy"
+                data-placeholder="输入消息；可选择、拖拽或粘贴一张图片"
+                :data-empty="!text"
+                role="textbox"
+                aria-label="输入消息"
+                aria-multiline="true"
+                :aria-disabled="disabled || busy"
+                :aria-autocomplete="mentionTrigger ? 'list' : undefined"
+                :aria-controls="mentionTrigger ? mentionListId : undefined"
+                :aria-activedescendant="mentionTrigger && mentionOptions.length ? `${mentionListId}-${mentionIndex}` : undefined"
+                @beforeinput="onBeforeInput"
+                @input="onInput"
+                @compositionstart="startComposition"
+                @compositionend="endComposition"
+                @keydown="onKeydown"
+                @click="refreshMentionPicker"
+                @blur="closeMentionPicker"
+                @copy="onClipboard"
+                @cut="onClipboard"
+                @dragstart.prevent
+            ></div>
+            <textarea
+                v-else
+                ref="editorRef"
+                :value="text"
                 class="chat-editor__input"
                 :disabled="disabled || busy"
                 placeholder="输入消息；可选择、拖拽或粘贴一张图片"
+                aria-label="输入消息"
+                @input="text = $event.target.value"
+                @compositionstart="startComposition"
+                @compositionend="endComposition"
                 @keydown="onKeydown"
             />
+            <div v-if="mentionTrigger" class="chat-editor__mention-panel">
+                <div v-if="!mentionOptions.length" class="chat-editor__mention-status" role="status">
+                    {{ mentionStatus === 'loading' ? '正在加载群成员…' : mentionStatus === 'error' ? '成员加载失败，请重新输入 @' : '没有匹配的群成员' }}
+                </div>
+                <div :id="mentionListId" ref="mentionListRef" role="listbox" aria-label="选择要提及的群成员">
+                    <div
+                        v-for="(item, index) in mentionOptions"
+                        :id="`${mentionListId}-${index}`"
+                        :key="item.key"
+                        role="option"
+                        :aria-selected="index === mentionIndex"
+                        class="chat-editor__mention-option"
+                        @mousedown.prevent
+                        @click="selectMention(item)"
+                    >
+                        <AiAvatar :name="item.name" :src="item.avatarUrl || ''" :size="26" aria-hidden="true" />
+                        <span class="chat-editor__mention-name">{{ item.name }}</span>
+                        <span v-if="item.account" class="chat-editor__mention-account" :title="item.account">{{ item.account }}</span>
+                    </div>
+                </div>
+            </div>
             <div v-if="draftImageUrl" class="chat-editor__draft-image">
                 <img :src="draftImageUrl" alt="待发送图片" />
                 <button type="button" aria-label="移除图片" :disabled="busy" @click="clearDraftImage">×</button>
@@ -784,9 +861,65 @@ function addDraftImage(file) {
     }
 
     &__compose {
+        position: relative;
         display: flex;
         align-items: flex-start;
         gap: 8px;
+    }
+
+    &__mention-panel {
+        position: absolute;
+        left: 0;
+        bottom: calc(100% + 4px);
+        z-index: 90;
+        width: min(280px, 100%);
+        max-height: 196px;
+        overflow-y: auto;
+        padding: 4px;
+        border: 1px solid var(--border);
+        border-radius: var(--r-sm);
+        background: var(--bg-content);
+        color: var(--text);
+        box-shadow: 0 2px 8px var(--shadow-input);
+    }
+
+    &__mention-option {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 5px 8px;
+        border-radius: var(--r-sm);
+        cursor: pointer;
+
+        &:hover,
+        &[aria-selected='true'] {
+            background: var(--primary-bg);
+        }
+    }
+
+    &__mention-name,
+    &__mention-account {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    &__mention-name {
+        font-size: 13px;
+    }
+
+    &__mention-account {
+        flex-shrink: 0;
+        max-width: 50%;
+        margin-left: auto;
+        color: var(--text-muted);
+        font-size: 11px;
+    }
+
+    &__mention-status {
+        padding: 8px;
+        color: var(--text-muted);
+        font-size: 12px;
     }
 
     &__draft-image {
@@ -834,9 +967,38 @@ function addDraftImage(file) {
             color: var(--text-disabled);
         }
 
-        &:disabled {
+        &:disabled,
+        &[aria-disabled='true'] {
             cursor: not-allowed;
         }
+
+        &--rich {
+            position: relative;
+            box-sizing: border-box;
+            overflow-y: auto;
+            padding: 2px;
+            white-space: pre-wrap;
+            overflow-wrap: anywhere;
+
+            &[data-empty='true']::before {
+                position: absolute;
+                color: var(--text-disabled);
+                content: attr(data-placeholder);
+                pointer-events: none;
+            }
+        }
+    }
+
+    :deep(.chat-editor__mention-atom) {
+        display: inline-block;
+        white-space: pre;
+    }
+
+    :deep(.chat-editor__mention-label) {
+        border-radius: var(--r-sm);
+        background: var(--primary-bg);
+        color: var(--text);
+        font-weight: 700;
     }
 
     &__footer {

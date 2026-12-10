@@ -9,14 +9,15 @@ use std::{
 
 use serde::Serialize;
 use serde_json::Value;
-use tauri::{Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, Window, WindowEvent};
+use tauri::{window::Color, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, Window, WindowEvent};
 use tokio::{
     sync::oneshot,
-    time::{timeout_at, Instant},
+    time::{sleep_until, timeout_at, Instant},
 };
 
 const MAIN: &str = "main";
 const MESSAGE_MANAGER: &str = "message-manager";
+const READY_TIMEOUT: Duration = Duration::from_secs(15);
 const LOCATE_TIMEOUT: Duration = Duration::from_secs(35);
 
 struct PendingLocate {
@@ -25,8 +26,17 @@ struct PendingLocate {
     reply: oneshot::Sender<bool>,
 }
 
+#[derive(Clone, Copy)]
+enum Startup {
+    Waiting(Instant),
+    Shown,
+    TimedOut,
+}
+
 struct Session {
     id: String,
+    generation: u64,
+    startup: Startup,
     locate: Option<PendingLocate>,
 }
 
@@ -34,6 +44,7 @@ struct Session {
 pub struct MessageManagerState {
     lifecycle: tokio::sync::Mutex<()>,
     session: Mutex<Option<Session>>,
+    window_sequence: AtomicU64,
     locate_sequence: AtomicU64,
     main_destroyed: AtomicBool,
 }
@@ -69,16 +80,30 @@ pub async fn open_message_manager(window: WebviewWindow, session_id: String) -> 
         return Err("Main window is unavailable".into());
     }
     if let Some(manager) = app.get_webview_window(MESSAGE_MANAGER) {
-        require_session(&state, &session_id)?;
-        manager.unminimize().map_err(|error| error.to_string())?;
-        return manager.set_focus().map_err(|error| error.to_string());
+        let startup = session(&state).as_ref()
+            .filter(|current| current.id == session_id)
+            .ok_or("Message manager session is no longer active")?
+            .startup;
+        // 等待子窗挂载时，主窗重复打开不能提前显示或抢焦点。
+        if matches!(startup, Startup::Shown) {
+            manager.unminimize().map_err(|error| error.to_string())?;
+            manager.set_focus().map_err(|error| error.to_string())?;
+        }
+        return Ok(());
     }
+    let generation = state.window_sequence.fetch_add(1, Ordering::Relaxed);
+    let deadline = Instant::now() + READY_TIMEOUT;
     {
         let mut current = session(&state);
         if current.is_some() {
             return Err("Message manager window is closing".into());
         }
-        *current = Some(Session { id: session_id.clone(), locate: None });
+        *current = Some(Session {
+            id: session_id.clone(),
+            generation,
+            startup: Startup::Waiting(deadline),
+            locate: None,
+        });
     }
 
     let url = WebviewUrl::App(format!("index.html?messageManager={session_id}").into());
@@ -90,10 +115,68 @@ pub async fn open_message_manager(window: WebviewWindow, session_id: String) -> 
         .decorations(false)
         .resizable(true)
         .always_on_top(false)
+        .visible(false)
+        // 与 animal-tokens.less 中的 --bg 保持一致，覆盖原生窗口和 WebView 的首帧。
+        .background_color(Color(0xf8, 0xf8, 0xf0, 0xff))
         .build();
-    if let Err(error) = result {
-        session(&state).take();
-        return Err(error.to_string());
+    let manager = match result {
+        Ok(manager) => manager,
+        Err(error) => {
+            session(&state).take();
+            return Err(error.to_string());
+        }
+    };
+
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        sleep_until(deadline).await;
+        let state = app.state::<MessageManagerState>();
+        let _lifecycle = state.lifecycle.lock().await;
+        {
+            let mut current = session(&state);
+            let Some(current) = current.as_mut().filter(|current| {
+                current.generation == generation && matches!(current.startup, Startup::Waiting(_))
+            }) else {
+                return;
+            };
+            // 和显示命令共用生命周期锁，超时只销毁本次仍未显示的窗口。
+            current.startup = Startup::TimedOut;
+        }
+        if let Err(error) = manager.destroy() {
+            eprintln!("Destroy message manager after startup timeout: {error}");
+        }
+    });
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn show_message_manager(window: WebviewWindow, session_id: String) -> Result<(), String> {
+    if window.label() != MESSAGE_MANAGER {
+        return Err("Only the message manager can show its window".into());
+    }
+
+    let state = window.app_handle().state::<MessageManagerState>();
+    let _lifecycle = state.lifecycle.lock().await;
+    if state.main_destroyed.load(Ordering::Acquire) {
+        return Err("Main window is unavailable".into());
+    }
+    let startup = session(&state).as_ref()
+        .filter(|current| current.id == session_id)
+        .ok_or("Message manager session is no longer active")?
+        .startup;
+    match startup {
+        Startup::Shown => return Ok(()),
+        Startup::Waiting(deadline) if Instant::now() < deadline => {}
+        _ => return Err("Message manager startup timed out".into()),
+    }
+
+    window.show().map_err(|error| error.to_string())?;
+    if let Some(current) = session(&state).as_mut() {
+        current.startup = Startup::Shown;
+    }
+    // 已成功显示后，聚焦失败也不能让超时任务销毁窗口。
+    if let Err(error) = window.set_focus() {
+        eprintln!("Focus message manager: {error}");
     }
     Ok(())
 }
@@ -269,6 +352,8 @@ pub async fn publish_message_manager(
 #[serde(rename_all = "camelCase")]
 struct Closed {
     session_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    startup_timed_out: Option<bool>,
 }
 
 pub fn on_window_event(window: &Window, event: &WindowEvent) {
@@ -293,9 +378,12 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) {
         }
         MESSAGE_MANAGER => {
             let state = app.state::<MessageManagerState>();
-            let closed = session(&state).take().map(|current| current.id);
-            if let Some(session_id) = closed {
-                let _ = app.emit_to(MAIN, "message-manager:closed", Closed { session_id });
+            let closed = session(&state).take().map(|current| Closed {
+                session_id: current.id,
+                startup_timed_out: matches!(current.startup, Startup::TimedOut).then_some(true),
+            });
+            if let Some(closed) = closed {
+                let _ = app.emit_to(MAIN, "message-manager:closed", closed);
             }
         }
         _ => {}

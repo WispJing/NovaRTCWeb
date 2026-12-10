@@ -19,6 +19,7 @@ import { useChatStore } from '@/stores/chat.js';
 import { useContactStore } from '@/stores/contact.js';
 import { useUserStore } from '@/stores/user.js';
 import { useSettingStore } from '@/stores/setting.js';
+import { useConversationPreferencesStore } from '@/stores/conversationPreferences.js';
 import { getGroup } from '@/api/group.js';
 import { useMessageManagerWindow } from '@/utils/messageManagerWindow.js';
 import { getCurrentWindow } from '@tauri-apps/api/window';
@@ -31,6 +32,8 @@ const chatStore = useChatStore();
 const contactStore = useContactStore();
 const userStore = useUserStore();
 const settingStore = useSettingStore();
+const conversationPreferences = useConversationPreferencesStore();
+watch(() => userStore.userId, (userId) => conversationPreferences.loadForAccount(userId), { immediate: true, flush: 'sync' });
 const messageManagerWindow = isTauri ? useMessageManagerWindow(chatStore, userStore, locateChatMessage) : null;
 
 async function openMessageManager(chatId) {
@@ -197,6 +200,7 @@ onMounted(() => {
     groupRefreshTimer = setInterval(refreshGroupConversations, 30000);
     muteRefreshTimer = setInterval(() => { if (!document.hidden) refreshGroupMute(); }, 10000);
     document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('storage', conversationPreferences.syncPinned);
     // 桌面端：「全屏/窗口化」状态与 OS 窗口最大化状态双向同步
     if (isTauri) {
         const win = getCurrentWindow();
@@ -222,6 +226,7 @@ onBeforeUnmount(() => {
     clearTimeout(muteExpiryTimer);
     muteRequestSequence++;
     document.removeEventListener('visibilitychange', onVisibilityChange);
+    window.removeEventListener('storage', conversationPreferences.syncPinned);
     resizeUnlisten?.();
     resizeUnlisten = null;
 });
@@ -316,7 +321,8 @@ async function confirmLogout() {
         <!-- 左侧主菜单 -->
         <SideMenu
             :active-menu="activeMenu"
-            :unread-total="chatStore.unreadTotal"
+            :unread-total="chatStore.unreadBadgeTotal"
+            :unread-dot="chatStore.unreadBadgeTotal === 0 && chatStore.unreadTotal > 0"
             :pending-count="contactStore.pendingCount"
             :fullscreen="fullscreen"
             @select="handleMenu"
@@ -381,7 +387,7 @@ async function confirmLogout() {
                     :locate-message="locateCurrentChatMessage"
                     @cancel-reply="replyTo = null"
                     @open-message-manager="openMessageManager"
-                    @send="(text, replyId) => chatStore.sendText(text, replyId)"
+                    @send="(text, replyId, mentions) => chatStore.sendText(text, replyId, mentions)"
                     @send-image="(payload) => chatStore.sendImage(payload.url)"
                     @send-text-image="(payload) => chatStore.sendTextImage(payload.text, payload.url)"
                     @send-attachment="(payload) => chatStore.sendAttachment(payload)"

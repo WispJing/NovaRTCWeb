@@ -82,6 +82,9 @@ export function buildChatFrame({
     clientMessageId = '',
     replyMessageId = '',
     forwardMessageId = '',
+    mentionUserIds = [],
+    mentionAll = false,
+    mentionSpans = [],
     timestamp = Date.now(),
     text = '',
     imageUrl = '',
@@ -105,6 +108,13 @@ export function buildChatFrame({
 
     if (chat.chatType === 'group') {
         fields.groupChatInfo = { chatId: chat.chatId, groupId: chat.groupId };
+        if (!forwardMessageId) {
+            fields.mentionUserIds = mentionUserIds;
+            fields.mentionAll = mentionAll;
+            if (type === 'text' || type === 'textAndImage') {
+                fields.mentionSpans = mentionSpans;
+            }
+        }
     } else {
         // user1 固定为自己，user2 为对方（后端好友校验取 user2）
         fields.singleChatInfo = {
@@ -136,15 +146,35 @@ export function buildChatFrame({
 
 // ---- 接收规范化 ----
 
+function normalizeMentionUserIds(value) {
+    return Array.isArray(value) ? value.filter((id) => typeof id === 'string' && id.length > 0) : [];
+}
+
+function normalizeMentionSpans(value) {
+    if (!Array.isArray(value)) return [];
+    return value.flatMap((span) => {
+        if (!span || !Number.isInteger(span.start) || span.start < 0
+            || !Number.isInteger(span.length) || span.length < 2) return [];
+        const all = span.all === true;
+        const userId = typeof span.userId === 'string' ? span.userId : '';
+        return all === !userId ? [{ start: span.start, length: span.length, userId, all }] : [];
+    });
+}
+
 // 将服务端 MsgBody 规范化为前端统一消息模型
 // myUserId 用于单聊时计算对端用户
 export function normalizeIncoming(msg, myUserId) {
     const type = TYPE_NAMES[msg.messageType] || 'unknown';
+    const allowMentions = msg.isGroup && !msg.forwardMessageId && type !== 'recall';
     const result = {
         messageId: msg.messageId || '',
         clientMessageId: msg.clientMessageId || '',
         replyMessageId: msg.replyMessageId || '',
         forwardMessageId: msg.forwardMessageId || '',
+        mentionUserIds: allowMentions ? normalizeMentionUserIds(msg.mentionUserIds) : [],
+        mentionAll: !!allowMentions && msg.mentionAll === true,
+        mentionSpans: allowMentions && (type === 'text' || type === 'textAndImage')
+            ? normalizeMentionSpans(msg.mentionSpans) : [],
         type,
         isGroup: !!msg.isGroup,
         chatId: '',
@@ -232,6 +262,7 @@ export function normalizeIncoming(msg, myUserId) {
 // 将 /api/chat/history 的 ChatHistoryVO 规范化为同一消息模型
 export function normalizeHistory(record) {
     const content = record.content || {};
+    const allowMentions = record.isGroup && !record.forwardMessageId && !record.recalled;
     const typeMap = {
         TEXT: 'text',
         IMAGE: 'image',
@@ -247,6 +278,10 @@ export function normalizeHistory(record) {
         replyMessageId: record.replyMessageId || '',
         replySummary: record.replySummary || null,
         forwardMessageId: record.forwardMessageId || '',
+        mentionUserIds: allowMentions ? normalizeMentionUserIds(content.mentionUserIds) : [],
+        mentionAll: !!allowMentions && content.mentionAll === true,
+        mentionSpans: allowMentions && (record.messageType === 'TEXT' || record.messageType === 'TEXT_AND_IMAGE')
+            ? normalizeMentionSpans(content.mentionSpans) : [],
         chatSeq: record.chatSeq,
         // 已撤回消息统一按 recall 占位展示，不再还原原内容
         type: record.recalled ? 'recall' : typeMap[record.messageType] || 'unknown',

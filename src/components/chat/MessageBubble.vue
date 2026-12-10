@@ -26,6 +26,27 @@ const chatStore = useChatStore();
 
 const isMine = computed(() => props.message.sender && props.message.sender.userId === props.myId);
 
+// 用发送时记录的 UTF-16 区间拆正文，不把手打或转发的普通 @ 字样当作提及。
+const textParts = computed(() => {
+    const { mentionSpans, isGroup, forwardMessageId } = props.message;
+    const text = props.message.text || '';
+    if (!isGroup || forwardMessageId || !Array.isArray(mentionSpans) || !mentionSpans.length) {
+        return [{ text, mention: false }];
+    }
+    const parts = [];
+    let cursor = 0;
+    for (const span of mentionSpans) {
+        const { start, length } = span || {};
+        if (!Number.isInteger(start) || !Number.isInteger(length) || start < cursor
+            || length < 2 || start + length > text.length || text[start] !== '@') continue;
+        if (start > cursor) parts.push({ text: text.slice(cursor, start), mention: false });
+        cursor = start + length;
+        parts.push({ text: text.slice(start, cursor), mention: true });
+    }
+    if (cursor < text.length) parts.push({ text: text.slice(cursor), mention: false });
+    return parts;
+});
+
 const unsupported = computed(() => props.message.type === 'unknown');
 const canReference = computed(() => props.message.status === 'sent' && !!props.message.messageId
     && ['text', 'image', 'textAndImage', 'video', 'audio', 'file'].includes(props.message.type));
@@ -161,7 +182,7 @@ function pending(key) {
                     <div v-if="message.forwardMessageId" class="bubble__reference">转发消息</div>
                     <div v-if="message.replyMessageId" class="bubble__reference">{{ replySummary }}</div>
                     <!-- 文本 / 图文 -->
-                    <div v-if="message.text" class="bubble__text">{{ message.text }}</div>
+                    <div v-if="message.text" class="bubble__text"><span v-for="(part, index) in textParts" :key="index" :class="{ 'bubble__mention': part.mention }">{{ part.text }}</span></div>
 
                     <!-- 图片 / 图文 -->
                     <button
@@ -422,6 +443,12 @@ function pending(key) {
 
     &__text {
         white-space: pre-wrap;
+    }
+
+    &__mention {
+        color: var(--text);
+        color: color-mix(in srgb, var(--primary-active) 45%, var(--text) 55%);
+        font-weight: 700;
     }
 
     &__image {

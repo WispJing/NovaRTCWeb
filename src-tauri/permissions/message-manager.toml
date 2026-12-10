@@ -15,6 +15,11 @@ description = "消息管理窗口向主窗口请求定位当前会话的消息"
 commands.allow = ["request_message_manager_locate"]
 
 [[permission]]
+identifier = "allow-message-manager-show"
+description = "消息管理窗口挂载后显示当前会话的窗口"
+commands.allow = ["show_message_manager"]
+
+[[permission]]
 identifier = "allow-message-manager-close"
 description = "主窗口或消息管理窗口关闭当前消息管理会话"
 commands.allow = ["close_message_manager"]

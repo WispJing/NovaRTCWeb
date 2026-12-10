@@ -112,6 +112,14 @@ message FriendRequestEvent {
   bool unread = 10;
 }
 
+// 仅用于群聊文本，start/length 是以 UTF-16 代码单元计的区间；不包含尾部空格。
+message MentionSpan {
+  int32 start = 1;
+  int32 length = 2;
+  string user_id = 3;
+  bool all = 4;
+}
+
 message MsgBody {
   string message_id = 1;
   MessageType message_type = 2;
@@ -123,8 +131,13 @@ message MsgBody {
   GroupChatInfo group_chat_info = 7;
   // 客户端生成的单次发送标识；同一发送者不得将其用于不同请求。
   string client_message_id = 20;
+  // 同会话内被引用的消息；转发来源可属于发送者可访问的其他会话。
   string reply_message_id = 21;
   string forward_message_id = 22;
+  // 群聊提及目标；服务端在 @所有人 时填入发送时的成员快照。
+  repeated string mention_user_ids = 23;
+  bool mention_all = 24;
+  repeated MentionSpan mention_spans = 25;
 
   oneof content {
     TextContent text_content = 8;

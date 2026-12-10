@@ -1,5 +1,7 @@
-// 将后端返回的 MinIO 直链统一到桌面端配置的可访问地址。
-// .env.tauri 的 VITE_FILE_BASE 同时用于请求 URL 规范化与 Tauri CSP 白名单。
+// 将后端返回的资源地址统一到当前客户端可访问的后端地址。
+// 后端已把 MinIO 直链替换成本端 7000 端口的 /api/file/object 代理（见后端 MinioUrlResolver），
+// 因此这里只需兜住遗留的 localhost/127.0.0.1 直链；.env.tauri 的 VITE_FILE_BASE
+// 同时用于 URL 规范化与 Tauri CSP 白名单。
 const FILE_BASE = import.meta.env.VITE_FILE_BASE || '';
 
 export function normalizeAssetUrl(value) {

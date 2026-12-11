@@ -233,7 +233,7 @@ function pending(key) {
                     </Tooltip>
                 </div>
 
-                <div class="bubble" :class="{ 'bubble--mine': isMine, 'bubble--image-only': imageOnly }">
+                <div class="bubble" :class="{ 'bubble--mine': isMine, 'bubble--image-only': imageOnly, 'bubble--image-with-content': message.imageUrl && !imageOnly }">
                     <div v-if="message.forwardMessageId" class="bubble__reference">转发消息</div>
                     <div v-if="message.replyMessageId" class="bubble__reference">{{ replySummary }}</div>
                     <!-- 文本 / 图文 -->
@@ -578,6 +578,11 @@ function pending(key) {
         padding: 0;
         border: 0;
         background: transparent;
+    }
+
+    &--image-with-content {
+        // 222px 缩略图 + 两侧各 14px 内边距与 1px 边框。
+        max-width: 252px;
     }
 
     &--mine&--image-only &__image {

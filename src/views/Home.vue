@@ -469,7 +469,7 @@ async function confirmLogout() {
     transition: background var(--d-base) var(--ease);
 
     &--window {
-        background: var(--primary-bg);
+        background: var(--bg-composer);
         display: flex;
         align-items: center;
         justify-content: center;
@@ -492,7 +492,7 @@ async function confirmLogout() {
     min-width: 0;
     min-height: 0;
     height: 100%;
-    background: var(--bg);
+    background: var(--bg-content);
 
     &__ws-banner {
         padding: 6px 16px;

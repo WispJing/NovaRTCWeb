@@ -168,12 +168,17 @@ function select(key) {
         border: 0;
         border-radius: var(--r-sm);
         background: transparent;
-        color: var(--text-body);
+        color: var(--icon-nav);
         cursor: pointer;
         transition: background var(--d-fast) var(--ease), color var(--d-fast) var(--ease);
 
         &:hover {
-            background: var(--bg-disabled);
+            background: var(--bg-hover);
+        }
+
+        &:focus-visible {
+            outline: 2px solid var(--focus-ring);
+            outline-offset: 2px;
         }
 
         &--active,

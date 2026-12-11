@@ -118,11 +118,11 @@ function onError() {
         border: 2px solid #fff;
 
         &--online {
-            background: var(--success);
+            background: var(--presence-online);
         }
 
         &--offline {
-            background: #c9c2b2;
+            background: var(--presence-offline);
         }
     }
 }

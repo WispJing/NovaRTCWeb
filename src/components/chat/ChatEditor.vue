@@ -881,7 +881,7 @@ function addDraftImage(file) {
 <style lang="less" scoped>
 .chat-editor {
     border-top: 1px solid var(--border-subtle);
-    background: var(--bg-content);
+    background: var(--bg-composer);
     flex-shrink: 0;
     min-width: 0;
     padding: 0 16px 12px;
@@ -955,18 +955,19 @@ function addDraftImage(file) {
         border: none;
         border-radius: var(--r-sm);
         background: transparent;
-        color: var(--text-body);
+        color: var(--icon-toolbar);
         font-size: 16px;
         cursor: pointer;
         transition: background var(--d-fast) var(--ease);
 
         &:not(:disabled):hover,
         &[aria-expanded='true'] {
-            background: var(--bg);
+            background: var(--primary-bg);
+            color: var(--accent-ink);
         }
 
         &:focus-visible {
-            outline: 2px solid var(--focus-yellow-d);
+            outline: 2px solid var(--focus-ring);
             outline-offset: 1px;
         }
 
@@ -1163,7 +1164,7 @@ function addDraftImage(file) {
         line-height: 1.6;
 
         &::placeholder {
-            color: var(--text-body);
+            color: var(--icon-toolbar);
             font-weight: 400;
             opacity: 1;
         }
@@ -1183,7 +1184,7 @@ function addDraftImage(file) {
 
             &[data-empty='true']::before {
                 position: absolute;
-                color: var(--text-body);
+                color: var(--icon-toolbar);
                 font-weight: 400;
                 content: attr(data-placeholder);
                 pointer-events: none;
@@ -1214,20 +1215,30 @@ function addDraftImage(file) {
     &__footer &__send {
         min-width: 72px;
         min-height: 32px;
-        color: var(--accent-ink);
-        background: var(--primary-bg);
-        border: 2px solid var(--primary-active);
+        color: var(--on-primary);
+        background: var(--primary);
+        border: 1px solid transparent;
+        box-shadow: none;
         font-weight: 700;
 
         &:not(:disabled):hover {
-            border-color: var(--accent-ink);
+            background: var(--primary-hover);
+            box-shadow: none;
+        }
+
+        &:not(:disabled):active {
+            background: var(--primary-active);
+            box-shadow: none;
+        }
+
+        &:focus-visible {
+            outline: 2px solid var(--focus-ring);
+            outline-offset: 2px;
         }
 
         &:disabled {
-            color: var(--text-muted);
+            color: var(--text-on-disabled);
             background: var(--bg-disabled);
-            border-color: var(--border);
-            box-shadow: none;
             opacity: 1;
         }
     }

@@ -1,31 +1,48 @@
-// animal-island-vue 设计 token（来源：animal-island-vue skill / DESIGN TOKENS）
-// 与组件库编译产物保持一致，自定义组件只使用这些变量
+// NovaRTC Web 暖阳薄荷主题；保留组件库的动森圆角、动效与装饰色。
 
 :root {
-    // 主题色：薄荷青
-    --primary: #19c8b9;
-    --primary-hover: #3dd4c6;
-    --primary-active: #11a89b;
-    --primary-bg: #e6f9f6;
-    --accent-ink: #24665b; // 浅薄荷色底上的前景色
+    // 品牌与交互：亮薄荷用于色块和标记，深青用于浅底文字。
+    --primary: #2bb59b;
+    --primary-hover: #25aa91;
+    --primary-active: #23a185;
+    --primary-bg: #e4f6f1;
+    --accent-ink: #176e5d;
+    --focus-ring: #1e967f;
+    --on-primary: #112d26;
 
-    // 暖棕文字
-    --text: #794f27; // 标题 / 侧栏
-    --text-body: #725d42; // 组件内正文
-    --text-secondary: #9f927d;
-    --text-muted: #8a7b66;
-    --text-disabled: #c4b89e;
+    // 暖灰文字和图标
+    --text: #2e2a26;
+    --text-body: var(--text);
+    --text-secondary: #716b63;
+    --text-muted: var(--text-secondary);
+    --text-disabled: #a8a197;
+    --icon-nav: #6e685f;
+    --icon-toolbar: #6b655d;
+    --icon-header: #5c564e;
 
-    // 羊皮纸背景
-    --bg: #f8f8f0;
-    --bg-content: rgb(247, 243, 223); // 卡片 / 弹窗 / 表格内部
-    --bg-disabled: #f0ece2;
+    // 暖奶油底色：导航/列表、聊天区、输入区依次分层。
+    --bg: #fbf8f1;
+    --bg-content: #fffdf9;
+    --bg-composer: #f9f5ec;
+    --bg-inset: #f2ede2;
+    --bg-hover: #f5f0e6;
+    --bg-disabled: #ede7dc;
+    --text-on-disabled: #aba49a;
 
-    // 边框
-    --border: #c4b89e;
-    --border-subtle: #e1d9c8; // 相邻面板之间的分隔线
-    --border-hover: #a89878;
-    --border-strong: #9f927d;
+    // 轻分隔线、可交互边框与消息气泡。
+    --border: #eae3d5;
+    --border-subtle: var(--border);
+    --border-hover: #b5ab9c;
+    --border-strong: #93897b;
+    --bubble-peer-bg: #f3efe6;
+    --bubble-peer-border: #e4ddd0;
+    --bubble-mine-bg: #dcf4ee;
+    --bubble-mine-border: #b8e5da;
+    --bubble-mine-text: #1e332e;
+
+    // 在线点用品牌色，不覆盖错误、警告等独立语义。
+    --presence-online: var(--primary);
+    --presence-offline: var(--text-disabled);
 
     // 状态色
     --success: #6fba2c;

@@ -123,7 +123,7 @@ function call(type) {
     }
 
     &__online {
-        color: var(--success);
+        color: var(--accent-ink);
     }
 
     &__offline {
@@ -145,7 +145,7 @@ function call(type) {
         padding: 2px;
         border: 1px solid var(--border-subtle);
         border-radius: var(--r-sm);
-        background: var(--bg-disabled);
+        background: var(--bg-hover);
     }
 
     &__actions &__action {
@@ -156,16 +156,16 @@ function call(type) {
         height: 32px;
         padding: 0;
         border-radius: var(--r-sm);
-        color: var(--text-body);
+        color: var(--icon-header);
 
         &:hover,
         &[aria-expanded='true'] {
-            background: var(--bg);
-            color: var(--text);
+            background: var(--primary-bg);
+            color: var(--accent-ink);
         }
 
         &:focus-visible {
-            outline: 2px solid var(--focus-yellow-d);
+            outline: 2px solid var(--focus-ring);
             outline-offset: 1px;
         }
     }

@@ -306,7 +306,7 @@ function pending(key) {
     span {
         padding: 3px 12px;
         border-radius: 999px;
-        background: rgba(196, 184, 158, 0.25);
+        background: var(--bg-hover);
         color: var(--text-muted);
         font-size: 12px;
     }
@@ -419,7 +419,7 @@ function pending(key) {
         transition: background var(--d-fast) var(--ease);
 
         &:hover {
-            background: rgba(196, 184, 158, 0.3);
+            background: var(--bg-inset);
         }
     }
 }
@@ -431,17 +431,18 @@ function pending(key) {
 .bubble {
     padding: 9px 13px;
     border-radius: var(--r-base);
-    background: #fff;
-    border: 2px solid var(--border);
-    color: var(--text-body);
+    background: var(--bubble-peer-bg);
+    border: 1px solid var(--bubble-peer-border);
+    color: var(--text);
     font-size: 14px;
     line-height: 1.55;
     word-break: break-word;
     overflow-wrap: anywhere;
 
     &--mine {
-        background: var(--primary-bg);
-        border-color: #bfe9e2;
+        background: var(--bubble-mine-bg);
+        border-color: var(--bubble-mine-border);
+        color: var(--bubble-mine-text);
     }
 
     &__text {
@@ -553,7 +554,7 @@ function pending(key) {
         flex-shrink: 0;
         font-size: 12px;
         font-weight: 700;
-        color: var(--primary);
+        color: var(--accent-ink);
         text-decoration: none;
         padding: 4px 10px;
         border-radius: var(--r-sm);

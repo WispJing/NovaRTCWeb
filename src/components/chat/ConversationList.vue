@@ -123,7 +123,7 @@ function handleMenu(key) {
                         <span class="conv-item__preview" :title="chat.lastMessage">{{ chat.lastMessage }}</span>
                         <span class="conv-item__status-group">
                             <span v-if="preferencesStore.isPinned(chat.chatId)" role="img" aria-label="已置顶" title="已置顶">
-                                <svg class="conv-item__status" viewBox="0 0 24 24" aria-hidden="true">
+                                <svg class="conv-item__status conv-item__status--pinned" viewBox="0 0 24 24" aria-hidden="true">
                                     <path d="m16 3 5 5-3 1-3 4v3l-2 2-3.5-3.5L4 20m5.5-5.5L6 11l2-2h3l4-3Z" />
                                 </svg>
                             </span>
@@ -133,6 +133,7 @@ function handleMenu(key) {
                                 </svg>
                             </span>
                             <AiBadge
+                                class="conv-item__badge"
                                 :count="unreadBadgeCount(chat)"
                                 :dot="mutedGroup(chat) && chat.unreadCount > 0 && unreadBadgeCount(chat) === 0"
                             />
@@ -171,7 +172,7 @@ function handleMenu(key) {
     flex-direction: column;
     min-width: 180px;
     height: 100%;
-    background: var(--bg-content);
+    background: var(--bg);
     border-right: 1px solid var(--border-subtle);
 
     &__resize {
@@ -194,8 +195,22 @@ function handleMenu(key) {
     &__header {
         padding: 14px 14px 6px;
 
+        :deep(.animal-input) {
+            background: var(--bg-inset);
+            box-shadow: none;
+
+            &:focus-within {
+                outline: 2px solid var(--focus-ring);
+                outline-offset: 1px;
+            }
+        }
+
+        :deep(.animal-input__inner) {
+            color: var(--text);
+        }
+
         :deep(input::placeholder) {
-            color: var(--text-body);
+            color: var(--icon-nav);
             opacity: 1;
         }
     }
@@ -229,7 +244,7 @@ function handleMenu(key) {
     transition: background var(--d-fast) var(--ease);
 
     &:hover {
-        background: var(--bg-disabled);
+        background: var(--bg-hover);
     }
 
     &--active {
@@ -276,7 +291,7 @@ function handleMenu(key) {
         flex: 1;
         min-width: 0;
         font-size: 12px;
-        color: var(--text-body);
+        color: var(--text-secondary);
     }
 
     &__status-group {
@@ -284,6 +299,12 @@ function handleMenu(key) {
         flex: 0 0 auto;
         align-items: center;
         gap: 4px;
+
+        .conv-item__badge {
+            background: var(--primary);
+            color: var(--on-primary);
+            box-shadow: none;
+        }
 
         &:empty {
             display: none;
@@ -294,12 +315,16 @@ function handleMenu(key) {
         display: block;
         width: 14px;
         height: 14px;
-        color: var(--text-body);
+        color: var(--icon-nav);
         fill: none;
         stroke: currentColor;
         stroke-width: 1.8;
         stroke-linecap: round;
         stroke-linejoin: round;
+
+        &--pinned {
+            color: var(--accent-ink);
+        }
     }
 
     &__group-tag {

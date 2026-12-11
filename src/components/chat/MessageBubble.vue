@@ -48,6 +48,9 @@ const textParts = computed(() => {
 });
 
 const unsupported = computed(() => props.message.type === 'unknown');
+const imageOnly = computed(() => props.message.type === 'image' && props.message.imageUrl
+    && !props.message.text && !props.message.forwardMessageId && !props.message.replyMessageId);
+const attachmentUrl = computed(() => props.message.imageUrl || props.message.fileUrl || '');
 const canReference = computed(() => props.message.status === 'sent' && !!props.message.messageId
     && ['text', 'image', 'textAndImage', 'video', 'audio', 'file'].includes(props.message.type));
 const replyTarget = computed(() => (chatStore.messagesByChat[props.message.chatId] || [])
@@ -100,6 +103,31 @@ function copyText() {
     if (!text) return;
     if (navigator.clipboard) {
         navigator.clipboard.writeText(text).catch(() => {});
+    }
+}
+
+const downloading = ref(false);
+
+async function downloadAttachment() {
+    if (downloading.value || !attachmentUrl.value) return;
+    downloading.value = true;
+    try {
+        const url = new URL(attachmentUrl.value, window.location.href);
+        if (!['http:', 'https:'].includes(url.protocol)) throw new Error('Invalid attachment URL');
+        const response = await fetch(url, { credentials: 'omit' });
+        if (!response.ok) throw new Error('Attachment unavailable');
+        const objectUrl = URL.createObjectURL(await response.blob());
+        const link = document.createElement('a');
+        link.href = objectUrl;
+        link.download = props.message.fileName || url.pathname.split('/').pop() || '聊天附件';
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+    } catch {
+        Notification.error({ message: '附件下载失败', description: '请稍后重试', position: 'topRight' });
+    } finally {
+        downloading.value = false;
     }
 }
 
@@ -159,26 +187,53 @@ function pending(key) {
             </div>
 
             <div class="msg-row__line">
-                <!-- 悬停操作（自己：撤回/转发/引用/删除；对方：复制/转发/引用/删除） -->
-                <div class="msg-actions">
+                <div class="msg-actions" role="group" aria-label="消息快捷操作">
                     <Tooltip v-if="message.text" title="复制" placement="top">
-                        <button class="msg-actions__btn" @click="copyText">📋</button>
+                        <button type="button" class="msg-actions__btn" aria-label="复制" @click="copyText">
+                            <svg class="msg-actions__icon" viewBox="0 0 24 24" aria-hidden="true">
+                                <rect x="8" y="8" width="12" height="12" rx="2" />
+                                <path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2" />
+                            </svg>
+                        </button>
+                    </Tooltip>
+                    <Tooltip v-if="attachmentUrl" title="下载附件" placement="top">
+                        <button type="button" class="msg-actions__btn" aria-label="下载附件" :disabled="downloading" @click="downloadAttachment">
+                            <svg class="msg-actions__icon" viewBox="0 0 24 24" aria-hidden="true">
+                                <path d="M12 4v11m-4-4 4 4 4-4M5 16v3a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-3" />
+                            </svg>
+                        </button>
                     </Tooltip>
                     <Tooltip v-if="canRecall" title="撤回" placement="top">
-                        <button class="msg-actions__btn" @click="recallConfirmOpen = true">↩️</button>
+                        <button type="button" class="msg-actions__btn" aria-label="撤回" @click="recallConfirmOpen = true">
+                            <svg class="msg-actions__icon" viewBox="0 0 24 24" aria-hidden="true">
+                                <path d="m9 6-5 5 5 5M4 11h11a5 5 0 0 1 5 5v2" />
+                            </svg>
+                        </button>
                     </Tooltip>
                     <Tooltip v-if="canReference" title="转发" placement="top">
-                        <button class="msg-actions__btn" @click="forward">📤</button>
+                        <button type="button" class="msg-actions__btn" aria-label="转发" @click="forward">
+                            <svg class="msg-actions__icon" viewBox="0 0 24 24" aria-hidden="true">
+                                <path d="m15 6 5 5-5 5m5-5H9a5 5 0 0 0-5 5v2" />
+                            </svg>
+                        </button>
                     </Tooltip>
                     <Tooltip v-if="canReference" title="引用" placement="top">
-                        <button class="msg-actions__btn" @click="emit('quote', message)">💬</button>
+                        <button type="button" class="msg-actions__btn" aria-label="引用" @click="emit('quote', message)">
+                            <svg class="msg-actions__icon" viewBox="0 0 24 24" aria-hidden="true">
+                                <path d="M20 5H4v11h4v4l5-4h7zM8 9h8m-8 3h5" />
+                            </svg>
+                        </button>
                     </Tooltip>
                     <Tooltip title="删除" placement="top">
-                        <button class="msg-actions__btn" @click="pending('remove')">🗑️</button>
+                        <button type="button" class="msg-actions__btn msg-actions__btn--danger" aria-label="删除" @click="pending('remove')">
+                            <svg class="msg-actions__icon" viewBox="0 0 24 24" aria-hidden="true">
+                                <path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 10v6m4-6v6" />
+                            </svg>
+                        </button>
                     </Tooltip>
                 </div>
 
-                <div class="bubble" :class="{ 'bubble--mine': isMine }">
+                <div class="bubble" :class="{ 'bubble--mine': isMine, 'bubble--image-only': imageOnly }">
                     <div v-if="message.forwardMessageId" class="bubble__reference">转发消息</div>
                     <div v-if="message.replyMessageId" class="bubble__reference">{{ replySummary }}</div>
                     <!-- 文本 / 图文 -->
@@ -313,6 +368,7 @@ function pending(key) {
 }
 
 .msg-row {
+    container-type: inline-size;
     display: flex;
     gap: 12px;
     padding: 7px 0;
@@ -391,48 +447,117 @@ function pending(key) {
 
         .msg-actions {
             left: auto;
-            right: calc(100% + 6px);
+            right: calc(100% + 8px);
+
+            &::before {
+                left: 100%;
+                right: auto;
+            }
         }
     }
 }
 
 .msg-actions {
-    // 悬停操作栏不参与消息布局，避免图片因可用宽度变化而缩放
+    // 绝对定位不占消息宽度；伪元素连接工具条与气泡，跨过间隔时不闪退。
     position: absolute;
-    left: calc(100% + 6px);
+    z-index: 2;
+    left: calc(100% + 8px);
     bottom: 0;
-    display: none;
+    display: flex;
     align-items: center;
     gap: 2px;
+    padding: 3px;
+    width: max-content;
+    border: 1px solid var(--border);
+    border-radius: var(--r-pill);
+    background: var(--bg-content);
+    box-shadow: var(--shadow-chat-actions);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity var(--d-fast) var(--ease);
+
+    &::before {
+        position: absolute;
+        inset-block: 0;
+        right: 100%;
+        width: 9px;
+        content: '';
+    }
 
     &__btn {
-        display: flex;
-        width: 24px;
-        height: 24px;
-        align-items: center;
-        justify-content: center;
-        border: none;
-        border-radius: 8px;
+        display: grid;
+        width: 26px;
+        height: 26px;
+        padding: 0;
+        place-items: center;
+        border: 0;
+        border-radius: var(--r-pill);
         background: transparent;
-        font-size: 13px;
+        color: var(--chat-action-ink);
         cursor: pointer;
-        transition: background var(--d-fast) var(--ease);
+        transition: background var(--d-fast) var(--ease), color var(--d-fast) var(--ease);
 
-        &:hover {
-            background: var(--bg-inset);
+        &:not(:disabled):hover,
+        &:focus-visible {
+            background: var(--primary-bg);
+            color: var(--action-hover-ink, var(--primary));
         }
+
+        &:focus-visible {
+            outline: 2px solid var(--focus-ring);
+        }
+
+        &:disabled {
+            cursor: progress;
+            opacity: 0.55;
+        }
+
+        &--danger {
+            --action-hover-ink: var(--chat-action-danger);
+        }
+    }
+
+    &__icon {
+        width: 16px;
+        height: 16px;
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 1.8;
+        stroke-linecap: round;
+        stroke-linejoin: round;
     }
 }
 
-.msg-row:hover .msg-actions {
-    display: flex;
+.msg-row__line:hover .msg-actions,
+.msg-row__line:focus-within .msg-actions {
+    opacity: 1;
+    pointer-events: auto;
+}
+
+// 窄聊天栏优先把操作条放在气泡上沿，避免被滚动容器横向裁切。
+@container (max-width: 640px) {
+    .msg-row .msg-actions {
+        left: 0;
+        bottom: calc(100% - 3px);
+
+        &::before {
+            display: none;
+        }
+    }
+
+    .msg-row--mine .msg-actions {
+        right: 0;
+        left: auto;
+    }
 }
 
 .bubble {
-    padding: 9px 13px;
-    border-radius: var(--r-base);
+    --message-edge: var(--bubble-peer-border);
+    min-width: 36px;
+    padding: 8px 14px;
+    border: 1px solid var(--message-edge);
+    border-radius: var(--r-bubble-tip) var(--r-bubble) var(--r-bubble) var(--r-bubble);
     background: var(--bubble-peer-bg);
-    border: 1px solid var(--bubble-peer-border);
     color: var(--text);
     font-size: 14px;
     line-height: 1.55;
@@ -440,9 +565,17 @@ function pending(key) {
     overflow-wrap: anywhere;
 
     &--mine {
+        --message-edge: var(--bubble-mine-border);
+        border-radius: var(--r-bubble) var(--r-bubble-tip) var(--r-bubble) var(--r-bubble);
         background: var(--bubble-mine-bg);
-        border-color: var(--bubble-mine-border);
         color: var(--bubble-mine-text);
+    }
+
+    &--image-only {
+        min-width: 0;
+        padding: 0;
+        border: 0;
+        background: transparent;
     }
 
     &__text {
@@ -456,18 +589,27 @@ function pending(key) {
     }
 
     &__image {
-        display: inline-flex;
-        max-width: 220px;
+        display: block;
+        width: fit-content;
+        max-width: min(222px, 100%);
         padding: 0;
-        border: 0;
+        border: 1px solid var(--message-edge);
         border-radius: var(--r-sm);
+        overflow: hidden;
         background: transparent;
+        box-shadow: var(--shadow-chat-image);
         cursor: zoom-in;
 
+        &:focus-visible {
+            outline: 2px solid var(--focus-ring);
+            outline-offset: 2px;
+        }
+
         :deep(.animal-image) {
+            display: block;
             max-width: 100%;
             padding: 0;
-            border-radius: var(--r-sm);
+            border-radius: 0;
             box-shadow: none;
         }
 
@@ -480,6 +622,7 @@ function pending(key) {
         }
     }
 
+    &__reference + &__image,
     &__text + &__image {
         margin-top: 6px;
     }

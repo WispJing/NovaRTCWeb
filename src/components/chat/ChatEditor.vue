@@ -677,7 +677,7 @@ function addDraftImage(file) {
             @keydown="resizeWithKeyboard"
         />
         <div class="chat-editor__toolbar">
-            <div class="chat-editor__tools" role="group" aria-label="插入内容">
+            <div class="chat-editor__tools" role="group" aria-label="表情与图片">
                 <div class="chat-editor__tool">
                     <Tooltip title="表情" placement="top">
                         <button
@@ -698,20 +698,6 @@ function addDraftImage(file) {
                         <EmojiPicker @select="insertEmoji" />
                     </div>
                 </div>
-                <Tooltip v-if="isGroup" title="提及群成员" placement="top">
-                    <button
-                        type="button"
-                        class="chat-editor__tool-btn"
-                        aria-label="提及群成员"
-                        :aria-expanded="!!mentionTrigger"
-                        :aria-controls="mentionTrigger ? mentionListId : undefined"
-                        :disabled="disabled || busy"
-                        @mousedown.prevent
-                        @click="openMentionPicker"
-                    >@</button>
-                </Tooltip>
-            </div>
-            <div class="chat-editor__tools" role="group" aria-label="发送附件">
                 <Tooltip title="添加图片" placement="top">
                     <button type="button" class="chat-editor__tool-btn" aria-label="添加图片" :disabled="disabled || busy" @click="sendImagePick">
                         <svg v-if="!busy" class="chat-editor__tool-icon" viewBox="0 0 24 24" aria-hidden="true">
@@ -722,16 +708,6 @@ function addDraftImage(file) {
                         <span v-else class="chat-editor__tool-busy" aria-hidden="true">…</span>
                     </button>
                 </Tooltip>
-                <Tooltip title="发送文件" placement="top">
-                    <button type="button" class="chat-editor__tool-btn" aria-label="发送文件" :disabled="disabled || busy" @click="sendFilePick">
-                        <svg v-if="!busy" class="chat-editor__tool-icon" viewBox="0 0 24 24" aria-hidden="true">
-                            <path d="m9 13 5.5-5.5a2 2 0 0 1 2.8 2.8l-7 7a4 4 0 0 1-5.6-5.6l8-8a5.5 5.5 0 0 1 7.8 7.8l-7.2 7.2" />
-                        </svg>
-                        <span v-else class="chat-editor__tool-busy" aria-hidden="true">…</span>
-                    </button>
-                </Tooltip>
-            </div>
-            <div class="chat-editor__tools" role="group" aria-label="截图与语音">
                 <Tooltip title="截图" placement="top">
                     <button
                         type="button"
@@ -749,11 +725,38 @@ function addDraftImage(file) {
                         <span v-else class="chat-editor__tool-busy" aria-hidden="true">…</span>
                     </button>
                 </Tooltip>
+            </div>
+            <div class="chat-editor__tools" role="group" aria-label="语音、提及与文件">
                 <Tooltip title="语音消息" placement="top">
                     <button type="button" class="chat-editor__tool-btn" aria-label="语音消息" :disabled="disabled || busy" @click="voiceTool">
                         <svg v-if="!busy" class="chat-editor__tool-icon" viewBox="0 0 24 24" aria-hidden="true">
                             <rect x="9" y="3" width="6" height="12" rx="3" />
                             <path d="M5 11v1a7 7 0 0 0 14 0v-1m-7 8v3m-3 0h6" />
+                        </svg>
+                        <span v-else class="chat-editor__tool-busy" aria-hidden="true">…</span>
+                    </button>
+                </Tooltip>
+                <Tooltip v-if="isGroup" title="提及群成员" placement="top">
+                    <button
+                        type="button"
+                        class="chat-editor__tool-btn"
+                        aria-label="提及群成员"
+                        :aria-expanded="!!mentionTrigger"
+                        :aria-controls="mentionTrigger ? mentionListId : undefined"
+                        :disabled="disabled || busy"
+                        @mousedown.prevent
+                        @click="openMentionPicker"
+                    >
+                        <svg class="chat-editor__tool-icon" viewBox="0 0 24 24" aria-hidden="true">
+                            <circle cx="12" cy="12" r="3.5" />
+                            <path d="M15.5 8.5v5a2.2 2.2 0 0 0 4.4 0A8 8 0 1 0 17 18.3" />
+                        </svg>
+                    </button>
+                </Tooltip>
+                <Tooltip title="发送文件" placement="top">
+                    <button type="button" class="chat-editor__tool-btn" aria-label="发送文件" :disabled="disabled || busy" @click="sendFilePick">
+                        <svg v-if="!busy" class="chat-editor__tool-icon" viewBox="0 0 24 24" aria-hidden="true">
+                            <path d="m9 13 5.5-5.5a2 2 0 0 1 2.8 2.8l-7 7a4 4 0 0 1-5.6-5.6l8-8a5.5 5.5 0 0 1 7.8 7.8l-7.2 7.2" />
                         </svg>
                         <span v-else class="chat-editor__tool-busy" aria-hidden="true">…</span>
                     </button>
@@ -880,34 +883,38 @@ function addDraftImage(file) {
 
 <style lang="less" scoped>
 .chat-editor {
+    position: relative;
     border-top: 1px solid var(--border-subtle);
     background: var(--bg-composer);
     flex-shrink: 0;
     min-width: 0;
-    padding: 0 16px 12px;
+    padding: 8px 16px 12px;
 
     &__resize {
-        display: grid;
-        height: 14px;
-        place-items: center;
-        cursor: row-resize;
+        // 热区跨过分割线，平时不绘制额外手柄。
+        position: absolute;
+        z-index: 2;
+        inset-inline: 0;
+        top: -5px;
+        height: 8px;
+        cursor: ns-resize;
         touch-action: none;
 
         &::before {
-            width: 32px;
-            height: 3px;
-            border-radius: var(--r-pill);
-            background: var(--border-hover);
+            position: absolute;
+            inset-inline: 0;
+            top: 50%;
+            height: 1px;
             content: '';
         }
 
         &:hover::before,
-        &:focus-visible::before {
-            background: var(--accent-ink);
+        &:active::before {
+            background: var(--primary);
         }
 
         &:focus-visible {
-            outline: 2px solid var(--accent-ink);
+            outline: 2px solid var(--focus-ring);
             outline-offset: -2px;
         }
     }
@@ -927,7 +934,7 @@ function addDraftImage(file) {
         flex-wrap: wrap;
         align-items: center;
         gap: 4px 8px;
-        padding-bottom: 8px;
+        padding-bottom: 6px;
     }
 
     &__tools {
@@ -948,17 +955,18 @@ function addDraftImage(file) {
 
     &__tool-btn {
         display: flex;
-        width: 32px;
-        height: 32px;
+        width: 28px;
+        height: 28px;
+        padding: 0;
         align-items: center;
         justify-content: center;
         border: none;
-        border-radius: var(--r-sm);
+        border-radius: var(--r-chat-tool);
         background: transparent;
         color: var(--icon-toolbar);
         font-size: 16px;
         cursor: pointer;
-        transition: background var(--d-fast) var(--ease);
+        transition: background var(--d-fast) var(--ease), color var(--d-fast) var(--ease);
 
         &:not(:disabled):hover,
         &[aria-expanded='true'] {
@@ -996,7 +1004,8 @@ function addDraftImage(file) {
         margin-left: auto;
 
         &[open] > summary {
-            background: var(--bg);
+            background: var(--primary-bg);
+            color: var(--accent-ink);
         }
     }
 
@@ -1215,19 +1224,20 @@ function addDraftImage(file) {
     &__footer &__send {
         min-width: 72px;
         min-height: 32px;
-        color: var(--on-primary);
+        color: var(--chat-send-text);
         background: var(--primary);
-        border: 1px solid transparent;
+        border: 0;
+        border-radius: var(--r-chat-send);
         box-shadow: none;
         font-weight: 700;
 
         &:not(:disabled):hover {
-            background: var(--primary-hover);
+            background: var(--chat-send-hover);
             box-shadow: none;
         }
 
         &:not(:disabled):active {
-            background: var(--primary-active);
+            background: var(--accent-ink);
             box-shadow: none;
         }
 
@@ -1238,7 +1248,7 @@ function addDraftImage(file) {
 
         &:disabled {
             color: var(--text-on-disabled);
-            background: var(--bg-disabled);
+            background: var(--chat-send-disabled-bg);
             opacity: 1;
         }
     }
@@ -1246,7 +1256,7 @@ function addDraftImage(file) {
     &__hint {
         margin-right: auto;
         font-size: 12px;
-        color: var(--text-secondary);
+        color: var(--text-disabled);
     }
 }
 

@@ -60,8 +60,40 @@ function isCurrentAuth(auth) {
 
 const text = ref('');
 const emojiOpen = ref(false);
+const moreRef = ref(null);
+const moreTrigger = ref(null);
 const messageManagerOpen = ref(false);
 const desktop = isTauri();
+const messagePlaceholder = '输入消息，或选择、拖入、粘贴一张图片';
+
+function closeMore(restoreFocus = false) {
+    if (!moreRef.value?.open) return;
+    moreRef.value.open = false;
+    if (restoreFocus) moreTrigger.value?.focus();
+}
+
+function onMoreEscape(event) {
+    if (!moreRef.value?.open) return;
+    event.stopPropagation();
+    event.preventDefault();
+    closeMore(true);
+}
+
+function onMoreFocusOut(event) {
+    if (event.relatedTarget && !moreRef.value?.contains(event.relatedTarget)) closeMore();
+}
+
+function onOutsidePointer(event) {
+    if (!moreRef.value?.contains(event.target)) closeMore();
+}
+
+function runMoreAction(action) {
+    closeMore(true);
+    action();
+}
+
+onMounted(() => document.addEventListener('pointerdown', onOutsidePointer, true));
+onUnmounted(() => document.removeEventListener('pointerdown', onOutsidePointer, true));
 
 function openMessageManager() {
     if (desktop) emit('open-message-manager', props.chatId);
@@ -450,6 +482,7 @@ onMounted(async () => {
 
 watch([() => props.chatId, () => userStore.token], () => {
     messageManagerOpen.value = false;
+    closeMore();
     draftRevision += 1;
     text.value = '';
     clearDraftImage();
@@ -597,71 +630,98 @@ function addDraftImage(file) {
         @paste="handlePaste"
     >
         <div class="chat-editor__toolbar">
-            <div class="chat-editor__tool chat-editor__tool--emoji">
-                <Tooltip title="表情" placement="top">
-                    <button class="chat-editor__tool-btn" @click="emojiOpen = !emojiOpen">😊</button>
-                </Tooltip>
-                <div v-if="emojiOpen" class="chat-editor__emoji-panel">
-                    <EmojiPicker @select="insertEmoji" />
+            <div class="chat-editor__tools" role="group" aria-label="插入内容">
+                <div class="chat-editor__tool">
+                    <Tooltip title="表情" placement="top">
+                        <button
+                            type="button"
+                            class="chat-editor__tool-btn"
+                            aria-label="表情"
+                            :aria-expanded="emojiOpen"
+                            :disabled="disabled || busy"
+                            @click="emojiOpen = !emojiOpen"
+                        >
+                            <svg class="chat-editor__tool-icon" viewBox="0 0 24 24" aria-hidden="true">
+                                <circle cx="12" cy="12" r="8.5" />
+                                <path d="M8.5 14a4 4 0 0 0 7 0M9 10h.01M15 10h.01" />
+                            </svg>
+                        </button>
+                    </Tooltip>
+                    <div v-if="emojiOpen" class="chat-editor__emoji-panel">
+                        <EmojiPicker @select="insertEmoji" />
+                    </div>
                 </div>
+                <Tooltip v-if="isGroup" title="提及群成员" placement="top">
+                    <button
+                        type="button"
+                        class="chat-editor__tool-btn"
+                        aria-label="提及群成员"
+                        :aria-expanded="!!mentionTrigger"
+                        :aria-controls="mentionTrigger ? mentionListId : undefined"
+                        :disabled="disabled || busy"
+                        @mousedown.prevent
+                        @click="openMentionPicker"
+                    >@</button>
+                </Tooltip>
             </div>
-            <Tooltip title="截图" placement="top">
-                <button
-                    class="chat-editor__tool-btn"
-                    :class="{ 'ai-pending-btn': !isTauri() }"
-                    :disabled="busy"
-                    @click="screenshotTool"
-                >
-                    {{ busy ? '⏳' : '✂️' }}
-                </button>
-            </Tooltip>
-            <Tooltip title="发送图片" placement="top">
-                <button class="chat-editor__tool-btn" :disabled="busy" @click="sendImagePick">
-                    {{ busy ? '⏳' : '🖼️' }}
-                </button>
-            </Tooltip>
-            <Tooltip title="语音消息" placement="top">
-                <button class="chat-editor__tool-btn" :disabled="busy" @click="voiceTool">
-                    {{ busy ? '⏳' : '🎤' }}
-                </button>
-            </Tooltip>
-            <Tooltip title="视频消息" placement="top">
-                <button class="chat-editor__tool-btn" :disabled="busy" @click="sendVideoPick">
-                    {{ busy ? '⏳' : '🎬' }}
-                </button>
-            </Tooltip>
-            <Tooltip title="发送文件" placement="top">
-                <button class="chat-editor__tool-btn" :disabled="busy" @click="sendFilePick">
-                    {{ busy ? '⏳' : '📎' }}
-                </button>
-            </Tooltip>
-            <Tooltip title="消息管理器" placement="top">
-                <button type="button" class="chat-editor__tool-btn" aria-label="消息管理器" @click="openMessageManager">
-                    🗂️
-                </button>
-            </Tooltip>
-            <Tooltip v-if="isGroup" title="提及群成员" placement="top">
-                <button
-                    type="button"
-                    class="chat-editor__tool-btn"
-                    aria-label="提及群成员"
-                    :aria-expanded="!!mentionTrigger"
-                    :aria-controls="mentionTrigger ? mentionListId : undefined"
-                    :disabled="disabled || busy"
-                    @mousedown.prevent
-                    @click="openMentionPicker"
-                >@</button>
-            </Tooltip>
-            <Tooltip title="呼叫 Hermes" placement="top">
-                <button
-                    type="button"
-                    class="chat-editor__tool-btn chat-editor__tool-btn--hermes"
-                    :disabled="disabled"
-                    @click="mentionHermes"
-                >
-                    Hermes
-                </button>
-            </Tooltip>
+            <div class="chat-editor__tools" role="group" aria-label="发送附件">
+                <Tooltip title="添加图片" placement="top">
+                    <button type="button" class="chat-editor__tool-btn" aria-label="添加图片" :disabled="disabled || busy" @click="sendImagePick">
+                        <svg v-if="!busy" class="chat-editor__tool-icon" viewBox="0 0 24 24" aria-hidden="true">
+                            <rect x="3" y="4" width="18" height="16" rx="2" />
+                            <circle cx="8.5" cy="9" r="1.5" />
+                            <path d="m4 17 4-4 3 3 4-5 5 6" />
+                        </svg>
+                        <span v-else class="chat-editor__tool-busy" aria-hidden="true">…</span>
+                    </button>
+                </Tooltip>
+                <Tooltip title="发送文件" placement="top">
+                    <button type="button" class="chat-editor__tool-btn" aria-label="发送文件" :disabled="disabled || busy" @click="sendFilePick">
+                        <svg v-if="!busy" class="chat-editor__tool-icon" viewBox="0 0 24 24" aria-hidden="true">
+                            <path d="m9 13 5.5-5.5a2 2 0 0 1 2.8 2.8l-7 7a4 4 0 0 1-5.6-5.6l8-8a5.5 5.5 0 0 1 7.8 7.8l-7.2 7.2" />
+                        </svg>
+                        <span v-else class="chat-editor__tool-busy" aria-hidden="true">…</span>
+                    </button>
+                </Tooltip>
+            </div>
+            <div class="chat-editor__tools" role="group" aria-label="截图与语音">
+                <Tooltip title="截图" placement="top">
+                    <button
+                        type="button"
+                        class="chat-editor__tool-btn"
+                        aria-label="截图"
+                        :class="{ 'ai-pending-btn': !desktop }"
+                        :disabled="disabled || busy"
+                        @click="screenshotTool"
+                    >
+                        <svg v-if="!busy" class="chat-editor__tool-icon" viewBox="0 0 24 24" aria-hidden="true">
+                            <circle cx="6" cy="7" r="2.5" />
+                            <circle cx="6" cy="17" r="2.5" />
+                            <path d="m8 8.5 12 10m-12-4L20 5" />
+                        </svg>
+                        <span v-else class="chat-editor__tool-busy" aria-hidden="true">…</span>
+                    </button>
+                </Tooltip>
+                <Tooltip title="语音消息" placement="top">
+                    <button type="button" class="chat-editor__tool-btn" aria-label="语音消息" :disabled="disabled || busy" @click="voiceTool">
+                        <svg v-if="!busy" class="chat-editor__tool-icon" viewBox="0 0 24 24" aria-hidden="true">
+                            <rect x="9" y="3" width="6" height="12" rx="3" />
+                            <path d="M5 11v1a7 7 0 0 0 14 0v-1m-7 8v3m-3 0h6" />
+                        </svg>
+                        <span v-else class="chat-editor__tool-busy" aria-hidden="true">…</span>
+                    </button>
+                </Tooltip>
+            </div>
+            <details ref="moreRef" class="chat-editor__more" @focusout="onMoreFocusOut" @keydown.esc="onMoreEscape">
+                <summary ref="moreTrigger" class="chat-editor__tool-btn chat-editor__more-trigger" @click="emojiOpen = false">
+                    <span aria-hidden="true">⋯</span> 更多
+                </summary>
+                <div class="chat-editor__more-panel" role="group" aria-label="更多操作">
+                    <Button type="text" size="small" :disabled="disabled || busy" @click="runMoreAction(sendVideoPick)">视频消息</Button>
+                    <Button type="text" size="small" @click="runMoreAction(openMessageManager)">消息管理器</Button>
+                    <Button type="text" size="small" :disabled="disabled || busy" @click="runMoreAction(mentionHermes)">呼叫 Hermes</Button>
+                </div>
+            </details>
         </div>
 
         <!-- 录音中状态条：点击停止进入试听预览 -->
@@ -681,7 +741,7 @@ function addDraftImage(file) {
                 ref="editorRef"
                 class="chat-editor__input chat-editor__input--rich"
                 :contenteditable="!disabled && !busy"
-                data-placeholder="输入消息；可选择、拖拽或粘贴一张图片"
+                :data-placeholder="messagePlaceholder"
                 :data-empty="!text"
                 role="textbox"
                 aria-label="输入消息"
@@ -707,7 +767,7 @@ function addDraftImage(file) {
                 :value="text"
                 class="chat-editor__input"
                 :disabled="disabled || busy"
-                placeholder="输入消息；可选择、拖拽或粘贴一张图片"
+                :placeholder="messagePlaceholder"
                 aria-label="输入消息"
                 @input="text = $event.target.value"
                 @compositionstart="startComposition"
@@ -745,7 +805,7 @@ function addDraftImage(file) {
             <span class="chat-editor__hint">
                 {{ settingStore.sendKey === 'enter' ? 'Enter 发送 / Shift+Enter 换行' : 'Ctrl+Enter 发送' }}
             </span>
-            <Button type="primary" size="small" :disabled="!canSend()" @click="send">
+            <Button type="primary" size="small" class="chat-editor__send" :disabled="!canSend()" @click="send">
                 发送
             </Button>
         </div>
@@ -773,7 +833,7 @@ function addDraftImage(file) {
 
 <style lang="less" scoped>
 .chat-editor {
-    border-top: 2px solid var(--border);
+    border-top: 1px solid var(--border-subtle);
     background: var(--bg-content);
     padding: 8px 16px 12px;
 
@@ -789,47 +849,111 @@ function addDraftImage(file) {
 
     &__toolbar {
         display: flex;
-        gap: 2px;
-        padding-bottom: 6px;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 4px 8px;
+        padding-bottom: 8px;
     }
 
-    &__tool {
-        position: relative;
+    &__tools {
+        display: flex;
+        align-items: center;
+        gap: 2px;
 
-        &--emoji {
-            position: relative;
+        + .chat-editor__tools {
+            padding-left: 8px;
+            border-left: 1px solid var(--border-subtle);
         }
+    }
+
+    &__tool,
+    &__more {
+        position: relative;
     }
 
     &__tool-btn {
         display: flex;
-        width: 30px;
-        height: 30px;
+        width: 32px;
+        height: 32px;
         align-items: center;
         justify-content: center;
         border: none;
-        border-radius: 8px;
+        border-radius: var(--r-sm);
         background: transparent;
-        font-size: 17px;
+        color: var(--text-body);
+        font-size: 16px;
         cursor: pointer;
         transition: background var(--d-fast) var(--ease);
 
-        &--hermes {
-            width: auto;
-            padding: 0 8px;
-            color: var(--text);
-            font-size: 12px;
-            font-weight: 600;
+        &:not(:disabled):hover,
+        &[aria-expanded='true'] {
+            background: var(--bg);
         }
 
-        &:hover {
-            background: #efe9d2;
+        &:focus-visible {
+            outline: 2px solid var(--focus-yellow-d);
+            outline-offset: 1px;
         }
 
         &:disabled {
             cursor: not-allowed;
             opacity: 0.6;
         }
+    }
+
+    &__tool-icon {
+        width: 18px;
+        height: 18px;
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 1.8;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+    }
+
+    &__tool-busy {
+        font-size: 16px;
+        line-height: 1;
+    }
+
+    &__more {
+        margin-left: auto;
+
+        &[open] > summary {
+            background: var(--bg);
+        }
+    }
+
+    &__more-trigger {
+        width: auto;
+        padding: 0 8px;
+        gap: 4px;
+        font-size: 12px;
+        font-weight: 600;
+        list-style: none;
+
+        &::-webkit-details-marker {
+            display: none;
+        }
+
+        span {
+            font-size: 18px;
+        }
+    }
+
+    &__more-panel {
+        position: absolute;
+        right: 0;
+        bottom: calc(100% + 4px);
+        z-index: 100;
+        display: grid;
+        min-width: 128px;
+        gap: 2px;
+        padding: 4px;
+        border: 1px solid var(--border);
+        border-radius: var(--r-sm);
+        background: var(--bg-content);
+        box-shadow: var(--shadow-surface);
     }
 
     &__recording {
@@ -964,7 +1088,9 @@ function addDraftImage(file) {
         line-height: 1.6;
 
         &::placeholder {
-            color: var(--text-disabled);
+            color: var(--text-body);
+            font-weight: 400;
+            opacity: 1;
         }
 
         &:disabled,
@@ -982,7 +1108,8 @@ function addDraftImage(file) {
 
             &[data-empty='true']::before {
                 position: absolute;
-                color: var(--text-disabled);
+                color: var(--text-body);
+                font-weight: 400;
                 content: attr(data-placeholder);
                 pointer-events: none;
             }
@@ -1006,6 +1133,27 @@ function addDraftImage(file) {
         align-items: center;
         justify-content: flex-end;
         gap: 12px;
+    }
+
+    &__footer &__send {
+        min-width: 72px;
+        min-height: 32px;
+        color: var(--accent-ink);
+        background: var(--primary-bg);
+        border: 2px solid var(--primary-active);
+        font-weight: 700;
+
+        &:not(:disabled):hover {
+            border-color: var(--accent-ink);
+        }
+
+        &:disabled {
+            color: var(--text-muted);
+            background: var(--bg-disabled);
+            border-color: var(--border);
+            box-shadow: none;
+            opacity: 1;
+        }
     }
 
     &__hint {

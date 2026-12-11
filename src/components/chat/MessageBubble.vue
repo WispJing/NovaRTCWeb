@@ -314,8 +314,8 @@ function pending(key) {
 
 .msg-row {
     display: flex;
-    gap: 10px;
-    padding: 6px 0;
+    gap: 12px;
+    padding: 7px 0;
 
     &__avatar {
         margin-top: 2px;
@@ -326,12 +326,15 @@ function pending(key) {
         min-width: 0;
         display: flex;
         flex-direction: column;
+        gap: 4px;
     }
 
     &__name {
+        margin-inline: 4px;
         font-size: 12px;
-        color: var(--text-secondary);
-        margin-bottom: 3px;
+        line-height: 1.4;
+        color: var(--text-body);
+        .ellipsis();
     }
 
     &__line {

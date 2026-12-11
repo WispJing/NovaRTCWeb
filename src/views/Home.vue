@@ -24,7 +24,7 @@ import { getGroup } from '@/api/group.js';
 import { useMessageManagerWindow } from '@/utils/messageManagerWindow.js';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 
-// Tauri 桌面端检测：桌面端窗口操作走 OS 窗口 API，Web 端保持 CSS 全屏切换
+// 桌面端由自绘标题栏控制窗口，Web 端保留布局切换。
 const isTauri = typeof window !== 'undefined' && !!window.__TAURI_INTERNALS__;
 
 const router = useRouter();
@@ -46,11 +46,7 @@ async function openMessageManager(chatId) {
 
 const fullscreen = computed(() => settingStore.fullscreen !== false);
 
-async function toggleFullscreen() {
-    if (isTauri) {
-        await getCurrentWindow().toggleMaximize();
-        return;
-    }
+function toggleFullscreen() {
     settingStore.update({ fullscreen: !fullscreen.value });
 }
 
@@ -316,7 +312,7 @@ async function confirmLogout() {
 </script>
 
 <template>
-    <div class="im-page" :class="{ 'im-page--window': !fullscreen }">
+    <div class="im-page" :class="{ 'im-page--window': !isTauri && !fullscreen }">
     <div class="im-layout">
         <!-- 左侧主菜单 -->
         <SideMenu
@@ -325,6 +321,7 @@ async function confirmLogout() {
             :unread-dot="chatStore.unreadBadgeTotal === 0 && chatStore.unreadTotal > 0"
             :pending-count="contactStore.pendingCount"
             :fullscreen="fullscreen"
+            :show-layout-toggle="!isTauri"
             @select="handleMenu"
         />
 
@@ -464,27 +461,24 @@ async function confirmLogout() {
 </template>
 
 <style lang="less" scoped>
-// 页面容器：全屏占满；窗口化时退为带留白的背景，聊天区收缩成圆角窗口
+// 桌面端贴合标题栏；Web 窗口化保留轻量留白，不再嵌套厚边框。
 .im-page {
     height: 100%;
     background: var(--bg);
     transition: background var(--d-base) var(--ease);
 
     &--window {
-        // 动森标志性波点背景
-        background-color: #a8ded2;
-        background-image: radial-gradient(rgba(255, 255, 255, 0.35) 6px, transparent 6px);
-        background-size: 42px 42px;
+        background: var(--primary-bg);
         display: flex;
         align-items: center;
         justify-content: center;
-        padding: 32px;
+        padding: 16px;
 
         .im-layout {
             height: min(760px, 100%);
             width: min(1200px, 100%);
             border-radius: var(--r-lg);
-            border: 3px solid var(--border-strong);
+            box-shadow: var(--shadow-surface);
             overflow: hidden;
         }
     }
@@ -536,6 +530,6 @@ async function confirmLogout() {
     align-items: center;
     justify-content: center;
     background: var(--bg-content);
-    border-right: 2px solid var(--border);
+    border-right: 1px solid var(--border-subtle);
 }
 </style>

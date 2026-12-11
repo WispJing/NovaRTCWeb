@@ -67,7 +67,7 @@ function handleClose() {
     height: 36px;
     padding-left: 12px;
     background: var(--bg);
-    border-bottom: 1px solid var(--border);
+    border-bottom: 1px solid var(--border-subtle);
     user-select: none;
     flex-shrink: 0;
 }
@@ -106,6 +106,11 @@ function handleClose() {
 
     &:hover {
         background: var(--primary-bg);
+    }
+
+    &:focus-visible {
+        outline: 2px solid var(--text);
+        outline-offset: -3px;
     }
 
     &--close:hover {

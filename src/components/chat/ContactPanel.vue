@@ -170,7 +170,7 @@ async function submitAdd() {
     width: 280px;
     height: 100%;
     background: var(--bg-content);
-    border-right: 2px solid var(--border);
+    border-right: 1px solid var(--border-subtle);
 
     &__header {
         padding: 14px 14px 8px;

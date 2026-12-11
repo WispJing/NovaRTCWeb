@@ -101,7 +101,12 @@ function handleMenu(key) {
     <div class="conv-list" :style="{ width: `${panelWidth}px` }">
         <div class="conv-list__header">
             <Input v-model="keyword" placeholder="搜索会话" allow-clear size="small">
-                <template #prefix>🔍</template>
+                <template #prefix>
+                    <svg class="conv-list__search-icon" viewBox="0 0 24 24" aria-hidden="true">
+                        <circle cx="10.5" cy="10.5" r="5.5" />
+                        <path d="m15 15 4 4" />
+                    </svg>
+                </template>
             </Input>
         </div>
 
@@ -128,29 +133,27 @@ function handleMenu(key) {
                 />
                 <div class="conv-item__body">
                     <div class="conv-item__row">
-                        <span class="conv-item__name">{{ chat.title }}</span>
+                        <span class="conv-item__name" :title="chat.title">{{ chat.title }}</span>
                         <span class="conv-item__time">{{ formatChatTime(chat.lastMessageTime) }}</span>
                     </div>
                     <div class="conv-item__row">
-                        <span class="conv-item__preview">{{ chat.lastMessage }}</span>
-                        <span
-                            v-if="preferencesStore.isPinned(chat.chatId)"
-                            class="conv-item__status"
-                            role="img"
-                            aria-label="已置顶"
-                            title="已置顶"
-                        >📌</span>
-                        <span
-                            v-if="preferencesStore.isMuted(chat.chatId)"
-                            class="conv-item__status"
-                            role="img"
-                            aria-label="消息免打扰"
-                            title="消息免打扰"
-                        >🔕</span>
-                        <AiBadge
-                            :count="unreadBadgeCount(chat)"
-                            :dot="mutedGroup(chat) && chat.unreadCount > 0 && unreadBadgeCount(chat) === 0"
-                        />
+                        <span class="conv-item__preview" :title="chat.lastMessage">{{ chat.lastMessage }}</span>
+                        <span class="conv-item__status-group">
+                            <span v-if="preferencesStore.isPinned(chat.chatId)" role="img" aria-label="已置顶" title="已置顶">
+                                <svg class="conv-item__status" viewBox="0 0 24 24" aria-hidden="true">
+                                    <path d="m16 3 5 5-3 1-3 4v3l-2 2-3.5-3.5L4 20m5.5-5.5L6 11l2-2h3l4-3Z" />
+                                </svg>
+                            </span>
+                            <span v-if="preferencesStore.isMuted(chat.chatId)" role="img" aria-label="消息免打扰" title="消息免打扰">
+                                <svg class="conv-item__status" viewBox="0 0 24 24" aria-hidden="true">
+                                    <path d="m3 3 18 18M18 14v-3a6 6 0 0 0-8-5.7M6.5 9A6 6 0 0 0 6 11v3l-2 3h13m-7 3a2 2 0 0 0 4 0" />
+                                </svg>
+                            </span>
+                            <AiBadge
+                                :count="unreadBadgeCount(chat)"
+                                :dot="mutedGroup(chat) && chat.unreadCount > 0 && unreadBadgeCount(chat) === 0"
+                            />
+                        </span>
                     </div>
                 </div>
                 <span v-if="chat.chatType === 'group'" class="conv-item__group-tag">群</span>
@@ -186,7 +189,7 @@ function handleMenu(key) {
     min-width: 180px;
     height: 100%;
     background: var(--bg-content);
-    border-right: 2px solid var(--border);
+    border-right: 1px solid var(--border-subtle);
 
     &__resize {
         position: absolute;
@@ -207,6 +210,22 @@ function handleMenu(key) {
 
     &__header {
         padding: 14px 14px 6px;
+
+        :deep(input::placeholder) {
+            color: var(--text-body);
+            opacity: 1;
+        }
+    }
+
+    &__search-icon {
+        display: block;
+        width: 16px;
+        height: 16px;
+        color: var(--text-body);
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 1.8;
+        stroke-linecap: round;
     }
 
     &__scroll {
@@ -227,7 +246,7 @@ function handleMenu(key) {
     transition: background var(--d-fast) var(--ease);
 
     &:hover {
-        background: #efe9d2;
+        background: var(--bg-disabled);
     }
 
     &--active {
@@ -257,6 +276,7 @@ function handleMenu(key) {
     &__name {
         .ellipsis();
         flex: 1;
+        min-width: 0;
         font-size: 14px;
         font-weight: 700;
         color: var(--text);
@@ -271,14 +291,32 @@ function handleMenu(key) {
     &__preview {
         .ellipsis();
         flex: 1;
+        min-width: 0;
         font-size: 12px;
-        color: var(--text-secondary);
+        color: var(--text-body);
+    }
+
+    &__status-group {
+        display: flex;
+        flex: 0 0 auto;
+        align-items: center;
+        gap: 4px;
+
+        &:empty {
+            display: none;
+        }
     }
 
     &__status {
-        flex-shrink: 0;
-        font-size: 12px;
-        line-height: 1;
+        display: block;
+        width: 14px;
+        height: 14px;
+        color: var(--text-body);
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 1.8;
+        stroke-linecap: round;
+        stroke-linejoin: round;
     }
 
     &__group-tag {

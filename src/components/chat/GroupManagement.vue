@@ -256,7 +256,7 @@ function openInvite() {
     height: 100%;
     min-height: 0;
     background: var(--bg);
-    border-left: 1px solid var(--bg-disabled);
+    border-left: 1px solid var(--border-subtle);
     color: var(--text-body);
 
     &__scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 20px 16px; }

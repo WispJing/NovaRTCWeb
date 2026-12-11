@@ -43,19 +43,48 @@ function call(type) {
         </div>
 
         <div class="chat-header__actions">
-            <Tooltip title="语音通话" placement="bottom">
-                <Button type="text" class="ai-pending-btn" @click="call('voice')">📞</Button>
-            </Tooltip>
-            <Tooltip title="视频通话" placement="bottom">
-                <Button type="text" class="ai-pending-btn" @click="call('video')">🎥</Button>
-            </Tooltip>
-            <Tooltip v-if="chat.chatType === 'group'" title="群设置" placement="bottom">
-                <Button type="text" @click="emit('togglePanel')">
-                    {{ panelOpen ? '✕' : '👥' }}
+            <div class="chat-header__calls" role="group" aria-label="通话">
+                <Tooltip title="语音通话" placement="bottom">
+                    <Button type="text" size="small" class="chat-header__action ai-pending-btn" aria-label="语音通话" @click="call('voice')">
+                        <svg class="chat-header__icon" viewBox="0 0 24 24" aria-hidden="true">
+                            <path d="M8 3H5a2 2 0 0 0-2 2c0 8.8 7.2 16 16 16a2 2 0 0 0 2-2v-3l-5-2-2 2a12 12 0 0 1-6-6l2-2-2-5Z" />
+                        </svg>
+                    </Button>
+                </Tooltip>
+                <Tooltip title="视频通话" placement="bottom">
+                    <Button type="text" size="small" class="chat-header__action ai-pending-btn" aria-label="视频通话" @click="call('video')">
+                        <svg class="chat-header__icon" viewBox="0 0 24 24" aria-hidden="true">
+                            <rect x="3" y="6" width="13" height="12" rx="2" />
+                            <path d="m16 10 5-3v10l-5-3" />
+                        </svg>
+                    </Button>
+                </Tooltip>
+            </div>
+            <Tooltip v-if="chat.chatType === 'group'" :title="panelOpen ? '关闭群设置' : '群设置'" placement="bottom">
+                <Button
+                    type="text"
+                    size="small"
+                    class="chat-header__action"
+                    :aria-label="panelOpen ? '关闭群设置' : '群设置'"
+                    :aria-expanded="panelOpen"
+                    @click="emit('togglePanel')"
+                >
+                    <svg class="chat-header__icon" viewBox="0 0 24 24" aria-hidden="true">
+                        <path v-if="panelOpen" d="m6 6 12 12M18 6 6 18" />
+                        <template v-else>
+                            <circle cx="9" cy="8" r="3" />
+                            <path d="M3 20v-2a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v2M16 5a3 3 0 0 1 0 6m5 9v-2a4 4 0 0 0-3-3.9" />
+                        </template>
+                    </svg>
                 </Button>
             </Tooltip>
             <Tooltip v-else title="用户资料" placement="bottom">
-                <Button type="text" @click="emit('openProfile')">👤</Button>
+                <Button type="text" size="small" class="chat-header__action" aria-label="用户资料" @click="emit('openProfile')">
+                    <svg class="chat-header__icon" viewBox="0 0 24 24" aria-hidden="true">
+                        <circle cx="12" cy="8" r="3" />
+                        <path d="M5 20v-2a4 4 0 0 1 4-4h6a4 4 0 0 1 4 4v2" />
+                    </svg>
+                </Button>
             </Tooltip>
         </div>
     </div>
@@ -68,7 +97,7 @@ function call(type) {
     justify-content: space-between;
     padding: 12px 20px;
     background: var(--bg-content);
-    border-bottom: 2px solid var(--border);
+    border-bottom: 1px solid var(--border-subtle);
 
     &__info {
         min-width: 0;
@@ -103,13 +132,53 @@ function call(type) {
 
     &__actions {
         display: flex;
+        flex-shrink: 0;
         align-items: center;
-        gap: 4px;
+        gap: 8px;
+        margin-left: 8px;
+    }
 
-        :deep(.animal-button),
-        :deep(button) {
-            font-size: 17px;
+    &__calls {
+        display: flex;
+        align-items: center;
+        gap: 2px;
+        padding: 2px;
+        border: 1px solid var(--border-subtle);
+        border-radius: var(--r-sm);
+        background: var(--bg-disabled);
+    }
+
+    &__actions &__action {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 32px;
+        height: 32px;
+        padding: 0;
+        border-radius: var(--r-sm);
+        color: var(--text-body);
+
+        &:hover,
+        &[aria-expanded='true'] {
+            background: var(--bg);
+            color: var(--text);
         }
+
+        &:focus-visible {
+            outline: 2px solid var(--focus-yellow-d);
+            outline-offset: 1px;
+        }
+    }
+
+    &__icon {
+        display: block;
+        width: 18px;
+        height: 18px;
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 1.7;
+        stroke-linecap: round;
+        stroke-linejoin: round;
     }
 }
 </style>

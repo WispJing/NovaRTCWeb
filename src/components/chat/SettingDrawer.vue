@@ -9,6 +9,7 @@ import AiAvatar from '@/components/animal/AiAvatar.vue';
 import { useUserStore } from '@/stores/user.js';
 import { useSettingStore } from '@/stores/setting.js';
 import { pendingFeature } from '@/utils/pending.js';
+import { isWindowsTauri } from '@/utils/platform.js';
 import { requestNotifyPermission } from '@/utils/notify.js';
 import { uploadFile } from '@/api/file.js';
 import { updateAvatar } from '@/api/user.js';
@@ -30,6 +31,7 @@ const emit = defineEmits(['update:open']);
 
 const userStore = useUserStore();
 const settingStore = useSettingStore();
+const showTraySetting = isWindowsTauri();
 
 // 头像上传进行中
 const avatarUploading = ref(false);
@@ -159,6 +161,14 @@ function close() {
                         :model-value="settingStore.browserNotify"
                         size="small"
                         @update:model-value="toggleBrowserNotify"
+                    />
+                </div>
+                <div v-if="showTraySetting" class="setting__row">
+                    <span>关闭到托盘</span>
+                    <Switch
+                        :model-value="settingStore.closeToTray"
+                        size="small"
+                        @update:model-value="(value) => settingStore.update({ closeToTray: value })"
                     />
                 </div>
             </div>

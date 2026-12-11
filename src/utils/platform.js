@@ -5,3 +5,7 @@
 export function isTauri() {
     return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 }
+
+export function isWindowsTauri() {
+    return isTauri() && /Windows/i.test(window.navigator.userAgent);
+}

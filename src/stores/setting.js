@@ -13,6 +13,7 @@ export const useSettingStore = defineStore('setting', {
                 sendKey: this.sendKey,
                 sound: this.sound,
                 browserNotify: this.browserNotify,
+                closeToTray: this.closeToTray,
                 theme: this.theme,
                 fullscreen: this.fullscreen,
             });

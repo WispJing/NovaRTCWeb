@@ -57,6 +57,7 @@ const DEFAULT_SETTING = {
     sendKey: 'enter', // enter：回车发送；ctrlEnter：Ctrl+Enter 发送
     sound: true, // 新消息声音提醒
     browserNotify: false, // 浏览器桌面通知
+    closeToTray: false, // Windows 主窗口关闭按钮是否隐藏到托盘
     theme: 'default',
     fullscreen: false, // 主聊天页默认窗口化（true 为全屏）
 };

@@ -3,6 +3,10 @@
 mod message_manager;
 #[cfg(desktop)]
 mod screenshot;
+#[cfg(desktop)]
+mod taskbar;
+#[cfg(target_os = "windows")]
+mod tray;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -20,6 +24,12 @@ pub fn run() {
             .manage(message_manager::MessageManagerState::default())
             .plugin(tauri_plugin_global_shortcut::Builder::new().build())
             .setup(|app| {
+                #[cfg(target_os = "windows")]
+                if let Err(error) = tray::setup(app.handle()) {
+                    // 托盘不可用时仍可正常打开和关闭主窗口。
+                    eprintln!("Initialize NovaRTC tray: {error}");
+                }
+
                 // Rust 注册，不授予 Webview 注册/注销系统快捷键的权限。
                 if let Err(error) = app.global_shortcut().on_shortcut("Ctrl+Alt+A", |app, _, event| {
                     if event.state == ShortcutState::Pressed && screenshot::is_enabled(app) {
@@ -60,6 +70,9 @@ pub fn run() {
                 screenshot::complete_screenshot,
                 screenshot::take_screenshot,
                 screenshot::cancel_screenshot,
+                taskbar::set_taskbar_unread,
+                taskbar::set_tray_unread,
+                taskbar::hide_main_to_tray,
             ])
     };
 

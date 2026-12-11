@@ -78,7 +78,7 @@ function scrollToBottom() {
 function tryMarkRead() {
     const chat = props.chat;
     if (props.locating || !chat || !chat.unreadCount) return;
-    if (document.visibilityState !== 'visible') return;
+    if (chatStore.mainHiddenToTray || document.visibilityState !== 'visible') return;
     if (!stickBottom.value) return;
     chatStore.markRead(chat.chatId);
 }
@@ -115,6 +115,10 @@ function onVisibilityChange() {
         tryMarkRead();
     }
 }
+
+watch(() => chatStore.mainHiddenToTray, (hidden) => {
+    if (!hidden) onVisibilityChange();
+}, { flush: 'post' });
 
 onMounted(() => {
     document.addEventListener('visibilitychange', onVisibilityChange);

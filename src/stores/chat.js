@@ -143,6 +143,9 @@ export const useChatStore = defineStore('chat', {
         historyLoadingByChat: {},
         wsStatus: false,
         chatsLoaded: false,
+        // 仅对去重后的实时消息递增；历史同步和已读状态不触发托盘闪烁。
+        realtimeUnreadRevision: 0,
+        mainHiddenToTray: false,
     }),
 
     getters: {
@@ -611,7 +614,7 @@ export const useChatStore = defineStore('chat', {
 
         // 页面回到前台：仅刷新未确认的已读回执（标记已读由 MessageList 按可见+到底判定）
         onVisibilityChange() {
-            if (document.visibilityState !== 'visible') return;
+            if (this.mainHiddenToTray || document.visibilityState !== 'visible') return;
             const chat = this.currentChat;
             if (!chat || chat.chatType !== 'single') return;
             if (this.hasPendingReadReceipts(chat.chatId)) {
@@ -621,7 +624,7 @@ export const useChatStore = defineStore('chat', {
 
         // 已读回执轮询补偿：发送方停留页面时定期拉取对方已读状态（拉取式回执）
         pollReadReceipts() {
-            if (document.visibilityState !== 'visible') return;
+            if (this.mainHiddenToTray || document.visibilityState !== 'visible') return;
             const chat = this.currentChat;
             if (!chat || chat.chatType !== 'single') return;
             if (this.hasPendingReadReceipts(chat.chatId)) {
@@ -991,7 +994,9 @@ export const useChatStore = defineStore('chat', {
                 chat.unreadMentionMessageIds = [...new Set([...(chat.unreadMentionMessageIds || []), message.messageId])];
             }
             // 首次列表尚未返回时，免打扰状态未知；不为普通消息提前提醒。
-            if (chatId !== this.currentChatId && (mentioned || (this.chatsLoaded && !chat.muted))) {
+            const shouldAlert = mentioned || (this.chatsLoaded && !chat.muted);
+            if (shouldAlert) this.realtimeUnreadRevision += 1;
+            if (chatId !== this.currentChatId && shouldAlert) {
                 const setting = useSettingStore();
                 if (setting.sound) {
                     playNotifySound();

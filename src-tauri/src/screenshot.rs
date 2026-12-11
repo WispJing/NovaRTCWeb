@@ -61,8 +61,28 @@ async fn lifecycle(app: &AppHandle) -> tokio::sync::MutexGuard<'_, ()> {
     app.state::<ScreenshotState>().inner().lifecycle.lock().await
 }
 
+#[cfg(target_os = "windows")]
+use crate::tray::main_is_hidden as main_is_hidden_in_tray;
+
+#[cfg(not(target_os = "windows"))]
+fn main_is_hidden_in_tray(_app: &AppHandle) -> bool {
+    false
+}
+
 pub fn is_enabled(app: &AppHandle) -> bool {
-    lock(app).enabled
+    !main_is_hidden_in_tray(app) && lock(app).enabled
+}
+
+#[cfg(target_os = "windows")]
+pub async fn hide_main_for_tray(window: &WebviewWindow) -> Result<(), String> {
+    let app = window.app_handle();
+    let _window_guard = lifecycle(app).await;
+    window.hide().map_err(|error| error.to_string())?;
+    // 取消在途截图但保留当前会话的授权；稍后恢复主窗口仍可正常截图。
+    if let Err(error) = reset(app, true, false) {
+        report_error(app, error);
+    }
+    Ok(())
 }
 
 pub fn set_shortcut_error(app: &AppHandle, error: String) {
@@ -82,6 +102,9 @@ pub fn report_error(app: &AppHandle, error: impl Into<String>) {
 }
 
 fn restore_main(app: &AppHandle) {
+    if main_is_hidden_in_tray(app) {
+        return;
+    }
     if let Some(main) = app.get_webview_window(MAIN) {
         for result in [main.unminimize(), main.show(), main.set_focus()] {
             if let Err(error) = result {
@@ -173,7 +196,7 @@ async fn begin(app: &AppHandle, generation: u64) -> Result<(), String> {
     let window_guard = lifecycle(app).await;
     let authorized = {
         let state = lock(app);
-        state.generation == generation && state.enabled && state.active
+        state.generation == generation && state.enabled && state.active && !main_is_hidden_in_tray(app)
     };
     if !authorized {
         return Ok(());
@@ -288,7 +311,7 @@ async fn begin(app: &AppHandle, generation: u64) -> Result<(), String> {
 pub async fn start(app: AppHandle) -> Result<(), String> {
     let generation = {
         let mut state = lock(&app);
-        if !state.enabled {
+        if !state.enabled || main_is_hidden_in_tray(&app) {
             return Err("Screenshot is disabled for the current conversation".into());
         }
         if state.active || state.capturing || state.result.is_some()

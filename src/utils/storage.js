@@ -1,6 +1,8 @@
 // 浏览器存储：登录身份按标签页隔离，偏好设置与记住账号跨标签页共享
 // key：authToken / UserInfo / ImSetting / LoginAccount
 
+import { isWindowsTauri } from './platform.js';
+
 const TOKEN_KEY = 'authToken';
 const USER_KEY = 'UserInfo';
 const SETTING_KEY = 'ImSetting';
@@ -57,7 +59,7 @@ const DEFAULT_SETTING = {
     sendKey: 'enter', // enter：回车发送；ctrlEnter：Ctrl+Enter 发送
     sound: true, // 新消息声音提醒
     browserNotify: false, // 浏览器桌面通知
-    closeToTray: false, // Windows 主窗口关闭按钮是否隐藏到托盘
+    closeToTray: isWindowsTauri(), // Windows 默认隐藏到托盘，已保存设置优先
     theme: 'default',
     fullscreen: false, // 主聊天页默认窗口化（true 为全屏）
 };

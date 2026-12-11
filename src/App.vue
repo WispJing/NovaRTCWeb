@@ -37,7 +37,11 @@ async function closeToTray() {
     } catch (error) {
         chatStore.mainHiddenToTray = false;
         console.warn('[Tray] 隐藏主窗口失败', error);
-        Notification.error({ message: '无法隐藏到托盘', position: 'topRight' });
+        const reason = error instanceof Error ? error.message : String(error);
+        const description = /not allowed|acl|command .*not found/i.test(reason)
+            ? '当前客户端未授权或不支持托盘命令，请安装最新 Windows 客户端。'
+            : '窗口已保留，可关闭「关闭到托盘」后重试。';
+        Notification.error({ message: '无法隐藏到托盘', description, position: 'topRight' });
     }
 }
 

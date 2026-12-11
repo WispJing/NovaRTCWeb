@@ -35,8 +35,8 @@ pub fn setup(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     let icon = app.default_window_icon().cloned().ok_or_else(|| {
         std::io::Error::new(std::io::ErrorKind::NotFound, "NovaRTC tray icon not found")
     })?;
-    let open = MenuItem::with_id(app, OPEN_ID, "打开 NovaRTC", true, None::<&str>)?;
-    let exit = MenuItem::with_id(app, EXIT_ID, "退出 NovaRTC", true, None::<&str>)?;
+    let open = MenuItem::with_id(app, OPEN_ID, "打开主页", true, None::<&str>)?;
+    let exit = MenuItem::with_id(app, EXIT_ID, "退出", true, None::<&str>)?;
     let menu = Menu::with_items(app, &[&open, &exit])?;
 
     let normal = Image::new_owned(icon.rgba().to_vec(), icon.width(), icon.height());

@@ -1896,9 +1896,176 @@ export const io = $root.io = (() => {
                             return FriendRequestEvent;
                         })();
 
+                        proto.MentionSpan = (function() {
+
+                            function MentionSpan(properties) {
+                                if (properties)
+                                    for (let keys = Object.keys(properties), i = 0; i < keys.length; ++i)
+                                        if (properties[keys[i]] != null && keys[i] !== "__proto__")
+                                            this[keys[i]] = properties[keys[i]];
+                            }
+
+                            MentionSpan.prototype.start = 0;
+                            MentionSpan.prototype.length = 0;
+                            MentionSpan.prototype.userId = "";
+                            MentionSpan.prototype.all = false;
+
+                            MentionSpan.create = function create(properties) {
+                                return new MentionSpan(properties);
+                            };
+
+                            MentionSpan.encode = function encode(message, writer, q) {
+                                if (!writer)
+                                    writer = $Writer.create();
+                                if (q === undefined)
+                                    q = 0;
+                                if (q > $util.recursionLimit)
+                                    throw Error("max depth exceeded");
+                                if (message.start != null && Object.hasOwnProperty.call(message, "start"))
+                                    writer.uint32(8).int32(message.start);
+                                if (message.length != null && Object.hasOwnProperty.call(message, "length"))
+                                    writer.uint32(16).int32(message.length);
+                                if (message.userId != null && Object.hasOwnProperty.call(message, "userId"))
+                                    writer.uint32(26).string(message.userId);
+                                if (message.all != null && Object.hasOwnProperty.call(message, "all"))
+                                    writer.uint32(32).bool(message.all);
+                                return writer;
+                            };
+
+                            MentionSpan.encodeDelimited = function encodeDelimited(message, writer) {
+                                return this.encode(message, writer && writer.len ? writer.fork() : writer).ldelim();
+                            };
+
+                            MentionSpan.decode = function decode(reader, length, error, long) {
+                                if (!(reader instanceof $Reader))
+                                    reader = $Reader.create(reader);
+                                if (long === undefined)
+                                    long = 0;
+                                if (long > $Reader.recursionLimit)
+                                    throw Error("maximum nesting depth exceeded");
+                                let end = length === undefined ? reader.len : reader.pos + length, message = new $root.io.github.xiaotang.novartc.server.proto.MentionSpan();
+                                while (reader.pos < end) {
+                                    let tag = reader.uint32();
+                                    if (tag === error)
+                                        break;
+                                    switch (tag >>> 3) {
+                                    case 1: {
+                                            message.start = reader.int32();
+                                            break;
+                                        }
+                                    case 2: {
+                                            message.length = reader.int32();
+                                            break;
+                                        }
+                                    case 3: {
+                                            message.userId = reader.string();
+                                            break;
+                                        }
+                                    case 4: {
+                                            message.all = reader.bool();
+                                            break;
+                                        }
+                                    default:
+                                        reader.skipType(tag & 7, long);
+                                        break;
+                                    }
+                                }
+                                return message;
+                            };
+
+                            MentionSpan.decodeDelimited = function decodeDelimited(reader) {
+                                if (!(reader instanceof $Reader))
+                                    reader = new $Reader(reader);
+                                return this.decode(reader, reader.uint32());
+                            };
+
+                            MentionSpan.verify = function verify(message, long) {
+                                if (typeof message !== "object" || message === null)
+                                    return "object expected";
+                                if (long === undefined)
+                                    long = 0;
+                                if (long > $util.recursionLimit)
+                                    return "maximum nesting depth exceeded";
+                                if (message.start != null && Object.hasOwnProperty.call(message, "start"))
+                                    if (!$util.isInteger(message.start))
+                                        return "start: integer expected";
+                                if (message.length != null && Object.hasOwnProperty.call(message, "length"))
+                                    if (!$util.isInteger(message.length))
+                                        return "length: integer expected";
+                                if (message.userId != null && Object.hasOwnProperty.call(message, "userId"))
+                                    if (!$util.isString(message.userId))
+                                        return "userId: string expected";
+                                if (message.all != null && Object.hasOwnProperty.call(message, "all"))
+                                    if (typeof message.all !== "boolean")
+                                        return "all: boolean expected";
+                                return null;
+                            };
+
+                            MentionSpan.fromObject = function fromObject(object, long) {
+                                if (object instanceof $root.io.github.xiaotang.novartc.server.proto.MentionSpan)
+                                    return object;
+                                if (!$util.isObject(object))
+                                    throw TypeError(".io.github.xiaotang.novartc.server.proto.MentionSpan: object expected");
+                                if (long === undefined)
+                                    long = 0;
+                                if (long > $util.recursionLimit)
+                                    throw Error("maximum nesting depth exceeded");
+                                let message = new $root.io.github.xiaotang.novartc.server.proto.MentionSpan();
+                                if (object.start != null)
+                                    message.start = object.start | 0;
+                                if (object.length != null)
+                                    message.length = object.length | 0;
+                                if (object.userId != null)
+                                    message.userId = String(object.userId);
+                                if (object.all != null)
+                                    message.all = Boolean(object.all);
+                                return message;
+                            };
+
+                            MentionSpan.toObject = function toObject(message, options, q) {
+                                if (!options)
+                                    options = {};
+                                if (q === undefined)
+                                    q = 0;
+                                if (q > $util.recursionLimit)
+                                    throw Error("max depth exceeded");
+                                let object = {};
+                                if (options.defaults) {
+                                    object.start = 0;
+                                    object.length = 0;
+                                    object.userId = "";
+                                    object.all = false;
+                                }
+                                if (message.start != null && Object.hasOwnProperty.call(message, "start"))
+                                    object.start = message.start;
+                                if (message.length != null && Object.hasOwnProperty.call(message, "length"))
+                                    object.length = message.length;
+                                if (message.userId != null && Object.hasOwnProperty.call(message, "userId"))
+                                    object.userId = message.userId;
+                                if (message.all != null && Object.hasOwnProperty.call(message, "all"))
+                                    object.all = message.all;
+                                return object;
+                            };
+
+                            MentionSpan.prototype.toJSON = function toJSON() {
+                                return this.constructor.toObject(this, $protobuf.util.toJSONOptions);
+                            };
+
+                            MentionSpan.getTypeUrl = function getTypeUrl(typeUrlPrefix) {
+                                if (typeUrlPrefix === undefined) {
+                                    typeUrlPrefix = "type.googleapis.com";
+                                }
+                                return typeUrlPrefix + "/io.github.xiaotang.novartc.server.proto.MentionSpan";
+                            };
+
+                            return MentionSpan;
+                        })();
+
                         proto.MsgBody = (function() {
 
                             function MsgBody(properties) {
+                                this.mentionUserIds = [];
+                                this.mentionSpans = [];
                                 if (properties)
                                     for (let keys = Object.keys(properties), i = 0; i < keys.length; ++i)
                                         if (properties[keys[i]] != null && keys[i] !== "__proto__")
@@ -1915,6 +2082,9 @@ export const io = $root.io = (() => {
                             MsgBody.prototype.clientMessageId = "";
                             MsgBody.prototype.replyMessageId = "";
                             MsgBody.prototype.forwardMessageId = "";
+                            MsgBody.prototype.mentionUserIds = $util.emptyArray;
+                            MsgBody.prototype.mentionAll = false;
+                            MsgBody.prototype.mentionSpans = $util.emptyArray;
                             MsgBody.prototype.textContent = null;
                             MsgBody.prototype.imageContent = null;
                             MsgBody.prototype.textAndImageContent = null;
@@ -1990,6 +2160,14 @@ export const io = $root.io = (() => {
                                     writer.uint32(170).string(message.replyMessageId);
                                 if (message.forwardMessageId != null && Object.hasOwnProperty.call(message, "forwardMessageId"))
                                     writer.uint32(178).string(message.forwardMessageId);
+                                if (message.mentionUserIds != null && message.mentionUserIds.length)
+                                    for (let i = 0; i < message.mentionUserIds.length; ++i)
+                                        writer.uint32(186).string(message.mentionUserIds[i]);
+                                if (message.mentionAll != null && Object.hasOwnProperty.call(message, "mentionAll"))
+                                    writer.uint32(192).bool(message.mentionAll);
+                                if (message.mentionSpans != null && message.mentionSpans.length)
+                                    for (let i = 0; i < message.mentionSpans.length; ++i)
+                                        $root.io.github.xiaotang.novartc.server.proto.MentionSpan.encode(message.mentionSpans[i], writer.uint32(202).fork(), q + 1).ldelim();
                                 return writer;
                             };
 
@@ -2048,6 +2226,22 @@ export const io = $root.io = (() => {
                                         }
                                     case 22: {
                                             message.forwardMessageId = reader.string();
+                                            break;
+                                        }
+                                    case 23: {
+                                            if (!(message.mentionUserIds && message.mentionUserIds.length))
+                                                message.mentionUserIds = [];
+                                            message.mentionUserIds.push(reader.string());
+                                            break;
+                                        }
+                                    case 24: {
+                                            message.mentionAll = reader.bool();
+                                            break;
+                                        }
+                                    case 25: {
+                                            if (!(message.mentionSpans && message.mentionSpans.length))
+                                                message.mentionSpans = [];
+                                            message.mentionSpans.push($root.io.github.xiaotang.novartc.server.proto.MentionSpan.decode(reader, reader.uint32(), undefined, long + 1));
                                             break;
                                         }
                                     case 8: {
@@ -2172,6 +2366,25 @@ export const io = $root.io = (() => {
                                 if (message.forwardMessageId != null && Object.hasOwnProperty.call(message, "forwardMessageId"))
                                     if (!$util.isString(message.forwardMessageId))
                                         return "forwardMessageId: string expected";
+                                if (message.mentionUserIds != null && Object.hasOwnProperty.call(message, "mentionUserIds")) {
+                                    if (!Array.isArray(message.mentionUserIds))
+                                        return "mentionUserIds: array expected";
+                                    for (let i = 0; i < message.mentionUserIds.length; ++i)
+                                        if (!$util.isString(message.mentionUserIds[i]))
+                                            return "mentionUserIds: string[] expected";
+                                }
+                                if (message.mentionAll != null && Object.hasOwnProperty.call(message, "mentionAll"))
+                                    if (typeof message.mentionAll !== "boolean")
+                                        return "mentionAll: boolean expected";
+                                if (message.mentionSpans != null && Object.hasOwnProperty.call(message, "mentionSpans")) {
+                                    if (!Array.isArray(message.mentionSpans))
+                                        return "mentionSpans: array expected";
+                                    for (let i = 0; i < message.mentionSpans.length; ++i) {
+                                        let error = $root.io.github.xiaotang.novartc.server.proto.MentionSpan.verify(message.mentionSpans[i], long + 1);
+                                        if (error)
+                                            return "mentionSpans." + error;
+                                    }
+                                }
                                 if (message.textContent != null && Object.hasOwnProperty.call(message, "textContent")) {
                                     properties.content = 1;
                                     {
@@ -2397,6 +2610,25 @@ export const io = $root.io = (() => {
                                     message.replyMessageId = String(object.replyMessageId);
                                 if (object.forwardMessageId != null)
                                     message.forwardMessageId = String(object.forwardMessageId);
+                                if (object.mentionUserIds) {
+                                    if (!Array.isArray(object.mentionUserIds))
+                                        throw TypeError(".io.github.xiaotang.novartc.server.proto.MsgBody.mentionUserIds: array expected");
+                                    message.mentionUserIds = [];
+                                    for (let i = 0; i < object.mentionUserIds.length; ++i)
+                                        message.mentionUserIds[i] = String(object.mentionUserIds[i]);
+                                }
+                                if (object.mentionAll != null)
+                                    message.mentionAll = Boolean(object.mentionAll);
+                                if (object.mentionSpans) {
+                                    if (!Array.isArray(object.mentionSpans))
+                                        throw TypeError(".io.github.xiaotang.novartc.server.proto.MsgBody.mentionSpans: array expected");
+                                    message.mentionSpans = [];
+                                    for (let i = 0; i < object.mentionSpans.length; ++i) {
+                                        if (!$util.isObject(object.mentionSpans[i]))
+                                            throw TypeError(".io.github.xiaotang.novartc.server.proto.MsgBody.mentionSpans: object expected");
+                                        message.mentionSpans[i] = $root.io.github.xiaotang.novartc.server.proto.MentionSpan.fromObject(object.mentionSpans[i], long + 1);
+                                    }
+                                }
                                 if (object.textContent != null) {
                                     if (!$util.isObject(object.textContent))
                                         throw TypeError(".io.github.xiaotang.novartc.server.proto.MsgBody.textContent: object expected");
@@ -2468,6 +2700,10 @@ export const io = $root.io = (() => {
                                 if (q > $util.recursionLimit)
                                     throw Error("max depth exceeded");
                                 let object = {};
+                                if (options.arrays || options.defaults) {
+                                    object.mentionUserIds = [];
+                                    object.mentionSpans = [];
+                                }
                                 if (options.defaults) {
                                     object.messageId = "";
                                     object.messageType = options.enums === String ? "TEXT" : 0;
@@ -2483,6 +2719,7 @@ export const io = $root.io = (() => {
                                     object.clientMessageId = "";
                                     object.replyMessageId = "";
                                     object.forwardMessageId = "";
+                                    object.mentionAll = false;
                                 }
                                 if (message.messageId != null && Object.hasOwnProperty.call(message, "messageId"))
                                     object.messageId = message.messageId;
@@ -2569,6 +2806,18 @@ export const io = $root.io = (() => {
                                     object.replyMessageId = message.replyMessageId;
                                 if (message.forwardMessageId != null && Object.hasOwnProperty.call(message, "forwardMessageId"))
                                     object.forwardMessageId = message.forwardMessageId;
+                                if (message.mentionUserIds && message.mentionUserIds.length) {
+                                    object.mentionUserIds = [];
+                                    for (let j = 0; j < message.mentionUserIds.length; ++j)
+                                        object.mentionUserIds[j] = message.mentionUserIds[j];
+                                }
+                                if (message.mentionAll != null && Object.hasOwnProperty.call(message, "mentionAll"))
+                                    object.mentionAll = message.mentionAll;
+                                if (message.mentionSpans && message.mentionSpans.length) {
+                                    object.mentionSpans = [];
+                                    for (let j = 0; j < message.mentionSpans.length; ++j)
+                                        object.mentionSpans[j] = $root.io.github.xiaotang.novartc.server.proto.MentionSpan.toObject(message.mentionSpans[j], options, q + 1);
+                                }
                                 return object;
                             };
 

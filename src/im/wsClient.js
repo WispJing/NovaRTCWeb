@@ -108,8 +108,14 @@ export class ImWebSocket {
         ws.binaryType = 'arraybuffer';
 
         ws.onopen = () => {
-            // 首帧必须是 AUTH，否则后端会直接断开
-            this.send(buildAuthFrame(this.userId, this.token));
+            // 首帧必须是 AUTH。组帧或发送失败时关闭连接，避免停在未就绪状态。
+            try {
+                this.send(buildAuthFrame(this.userId, this.token));
+            } catch {
+                console.error('[ImWS] 无法发送认证帧');
+                ws.close();
+                return;
+            }
             this._authTimer = setTimeout(() => {
                 if (!this._ready) {
                     console.warn('[ImWS] 认证超时');

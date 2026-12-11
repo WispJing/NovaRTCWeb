@@ -52,8 +52,24 @@ yarn build
 | 变量 | 说明 |
 | --- | --- |
 | `VITE_API_PROXY` | 开发代理目标（NovaRTC REST，默认 `http://localhost:7000`） |
-| `VITE_WS_URL` | IM WebSocket 地址（默认 `ws://localhost:9688/ws`） |
+| `VITE_WS_URL` | IM WebSocket 地址。生产网页未设置或保留旧默认 `ws://localhost:9688/ws` 时使用同源 `/ws`，HTTP 使用 `ws://`、HTTPS 使用 `wss://`。独立 IM 网关请在打包前设置完整地址；开发和 Tauri 的默认直连地址不变。 |
+| `VITE_WS_PROXY` | Vite 开发和预览时，同源 `/ws` 的上游（默认 `ws://localhost:9688`，不带路径）。 |
 | `VITE_API_BASE` | REST 绝对地址，仅桌面端 `.env.tauri` 使用（Web 部署走同域 `/api`） |
+
+## Web 生产部署
+
+部署静态产物时，需要在站点入口把 `/api/` 转发到 REST 服务，并把 `/ws` 转发到 Netty IM。Vite 的代理仅用于开发和本地预览，不会随静态产物部署。以下为 Nginx `server` 块内的 WebSocket 路由示例（请按实际部署替换上游地址）：
+
+```nginx
+location = /ws {
+    proxy_pass http://127.0.0.1:9688;
+    proxy_http_version 1.1;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection "upgrade";
+}
+```
+
+部署后，在浏览器开发者工具的「网络 → WS」确认 `/ws` 握手返回 `101`，再用两个不同账号在私聊和群聊互发消息，确认输入框恢复且不用刷新即可收到消息。
 
 ## Tauri 桌面打包
 

@@ -6,18 +6,16 @@
 // - 群聊发送：is_group=true + group_chat_info{chat_id, group_id}
 // - chat_id 必填，取自 /api/chat/list 或 /api/contact/start 返回的 ChatInfoVO
 
-import protobuf from 'protobufjs';
-import protoSource from './proto/ChatMessage.proto?raw';
+import { io } from './proto/ChatMessage.js';
 import { normalizeAssetUrl } from '@/utils/assetUrl.js';
 
-// 直接解析同一份协议定义，避免生成文件与协议字段不同步。
-const protoRoot = protobuf.parse(protoSource).root;
-const protoPackage = 'io.github.xiaotang.novartc.server.proto';
-const MsgBody = protoRoot.lookupType(`${protoPackage}.MsgBody`);
+// 使用静态编解码器：打包后的 WebView 禁止动态生成函数，首帧 AUTH 也不能例外。
+const proto = io.github.xiaotang.novartc.server.proto;
+const MsgBody = proto.MsgBody;
 
 // MessageType 枚举：TEXT=0 IMAGE=1 VIDEO=2 AUDIO=3 FILE=4 TEXT_AND_IMAGE=5
 // SYSTEM=6 PING=7 PONG=8 AUTH=9 PRESENCE=10 FRIEND_REQUEST=11
-export const MessageType = protoRoot.lookupEnum(`${protoPackage}.MessageType`).values;
+export const MessageType = proto.MessageType;
 
 // 前端消息类型字符串映射
 const TYPE_NAMES = {

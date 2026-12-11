@@ -2,7 +2,7 @@ import { defineConfig, loadEnv } from 'vite';
 import vue from '@vitejs/plugin-vue';
 import { fileURLToPath, URL } from 'node:url';
 
-// 开发代理：/api → NovaRTC 后端（默认 :7000）
+// Vite 开发和预览代理：/api → REST，/ws → Netty IM
 export default defineConfig(({ mode }) => {
     const env = loadEnv(mode, process.cwd(), '');
     return {
@@ -30,6 +30,11 @@ export default defineConfig(({ mode }) => {
             proxy: {
                 '/api': {
                     target: env.VITE_API_PROXY || 'http://localhost:7000',
+                    changeOrigin: true,
+                },
+                '^/ws(?:\\?|$)': {
+                    target: env.VITE_WS_PROXY || 'ws://localhost:9688',
+                    ws: true,
                     changeOrigin: true,
                 },
             },

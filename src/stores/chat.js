@@ -23,11 +23,22 @@ import * as contactApi from '@/api/contact.js';
 import { ImWebSocket } from '@/im/wsClient.js';
 import { buildChatFrame, normalizeHistory } from '@/im/messageCodec.js';
 import { uuid } from '@/utils/id.js';
+import { isTauri } from '@/utils/platform.js';
 import { normalizeAssetUrl } from '@/utils/assetUrl.js';
 import { playNotifySound, showBrowserNotification } from '@/utils/notify.js';
 import { useUserStore } from './user.js';
 import { useContactStore } from './contact.js';
 import { useSettingStore } from './setting.js';
+
+function resolveWsUrl() {
+    const localDefault = 'ws://localhost:9688/ws';
+    const configured = import.meta.env.VITE_WS_URL || localDefault;
+    if (configured !== localDefault || import.meta.env.DEV || isTauri()) return configured;
+
+    // 生产网页经同源 /ws 反代，不依赖访客电脑或对外暴露 IM 端口。
+    const { protocol, host } = window.location;
+    return `${protocol === 'https:' ? 'wss' : 'ws'}://${host}/ws`;
+}
 
 // ws 实例不进响应式 state，避免 Proxy 包装 WebSocket 对象
 let wsClient = null;
@@ -1126,7 +1137,7 @@ export const useChatStore = defineStore('chat', {
             contactStore.setMyUserId(userStore.userInfo.userId);
 
             wsClient = new ImWebSocket({
-                url: import.meta.env.VITE_WS_URL || 'ws://localhost:9688/ws',
+                url: resolveWsUrl(),
                 userId: userStore.userInfo.userId,
                 token: userStore.token,
             });

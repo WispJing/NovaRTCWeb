@@ -35,7 +35,8 @@ yarn proto            # pbjs 重新生成 src/im/proto/ChatMessage.js（后端�
 | 变量 | 文件 | 说明 |
 | --- | --- | --- |
 | `VITE_API_PROXY` | `.env.development` / `.env.production` | 开发 dev-server 代理目标；生产留空表示同域 `/api` |
-| `VITE_WS_URL` | 三个 env 均有 | IM WebSocket 地址（默认 `ws://localhost:9688/ws`） |
+| `VITE_WS_URL` | 三个 env 均有 | IM WebSocket 地址。开发和 Tauri 默认直连 `ws://localhost:9688/ws`；生产网页使用同源 `/ws`，除非打包时另设网关地址 |
+| `VITE_WS_PROXY` | Vite 开发和预览 | 同源 `/ws` 的代理目标（默认 `ws://localhost:9688`，不带路径） |
 | `VITE_API_BASE` | 仅 `.env.tauri` | 桌面端无代理，REST 绝对地址（`http://localhost:7000/api`） |
 
 ## 目录结构

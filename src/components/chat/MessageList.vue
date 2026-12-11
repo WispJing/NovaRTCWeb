@@ -209,6 +209,8 @@ async function loadOlder() {
 <style lang="less" scoped>
 .msg-list {
     flex: 1;
+    min-height: 0;
+    overflow-x: hidden;
     overflow-y: auto;
     padding: 16px 20px;
     scroll-behavior: smooth;

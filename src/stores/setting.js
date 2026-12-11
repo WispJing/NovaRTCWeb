@@ -16,6 +16,8 @@ export const useSettingStore = defineStore('setting', {
                 closeToTray: this.closeToTray,
                 theme: this.theme,
                 fullscreen: this.fullscreen,
+                conversationListWidth: this.conversationListWidth,
+                chatInputHeight: this.chatInputHeight,
             });
         },
     },

@@ -9,6 +9,8 @@ import AiEmpty from '@/components/animal/AiEmpty.vue';
 import AiContextMenu from '@/components/animal/AiContextMenu.vue';
 import { formatChatTime } from '@/utils/time.js';
 import { useConversationPreferencesStore } from '@/stores/conversationPreferences.js';
+import { useSettingStore } from '@/stores/setting.js';
+import { usePaneResize } from './usePaneResize.js';
 
 const props = defineProps({
     conversations: { type: Array, default: () => [] },
@@ -21,34 +23,15 @@ const preferencesStore = useConversationPreferencesStore();
 const keyword = ref('');
 const MIN_WIDTH = 180;
 const MAX_WIDTH = 400;
-const panelWidth = ref(220);
-const resizeStart = ref(null);
-
-function resizeTo(width) {
-    panelWidth.value = Math.max(MIN_WIDTH, Math.min(MAX_WIDTH, Math.round(width)));
-}
-function startResize(event) {
-    if (event.button !== 0) return;
-    event.preventDefault();
-    resizeStart.value = { pointerId: event.pointerId, x: event.clientX, width: panelWidth.value };
-    event.currentTarget.setPointerCapture(event.pointerId);
-}
-function moveResize(event) {
-    if (resizeStart.value?.pointerId !== event.pointerId) return;
-    resizeTo(resizeStart.value.width + event.clientX - resizeStart.value.x);
-}
-function stopResize(event) {
-    if (resizeStart.value?.pointerId === event.pointerId) resizeStart.value = null;
-}
-function resizeWithKeyboard(event) {
-    if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
-        event.preventDefault();
-        resizeTo(panelWidth.value + (event.key === 'ArrowRight' ? 10 : -10));
-    } else if (event.key === 'Home' || event.key === 'End') {
-        event.preventDefault();
-        resizeTo(event.key === 'Home' ? MIN_WIDTH : MAX_WIDTH);
-    }
-}
+const settingStore = useSettingStore();
+const { size: panelWidth, startResize, moveResize, stopResize, resizeWithKeyboard } = usePaneResize({
+    value: () => settingStore.conversationListWidth,
+    min: MIN_WIDTH,
+    max: MAX_WIDTH,
+    fallback: 220,
+    axis: 'x',
+    save: (width) => settingStore.update({ conversationListWidth: width }),
+});
 
 const visibleConversations = computed(() => {
     const word = keyword.value.trim().toLowerCase();

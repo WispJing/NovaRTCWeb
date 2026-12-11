@@ -473,7 +473,7 @@ function pending(key) {
         :deep(.animal-image__img) {
             width: auto;
             height: auto;
-            max-width: 220px;
+            max-width: min(220px, 100%);
             max-height: 220px;
             object-fit: contain;
         }
@@ -490,7 +490,7 @@ function pending(key) {
 
     &__video {
         display: block;
-        max-width: 260px;
+        max-width: min(260px, 100%);
         max-height: 220px;
         border-radius: var(--r-sm);
         background: #000;
@@ -500,10 +500,14 @@ function pending(key) {
         display: flex;
         align-items: center;
         gap: 8px;
-        min-width: 220px;
+        width: 220px;
+        max-width: 100%;
+        flex-wrap: wrap;
 
         audio {
             flex: 1;
+            min-width: min(145px, 100%);
+            max-width: 100%;
             height: 32px;
         }
     }
@@ -518,8 +522,8 @@ function pending(key) {
         display: flex;
         align-items: center;
         gap: 10px;
-        min-width: 220px;
-        max-width: 280px;
+        width: 280px;
+        max-width: 100%;
     }
 
     &__file-icon {

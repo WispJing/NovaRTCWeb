@@ -464,6 +464,7 @@ async function confirmLogout() {
 // 桌面端贴合标题栏；Web 窗口化保留轻量留白，不再嵌套厚边框。
 .im-page {
     height: 100%;
+    overflow-x: clip;
     background: var(--bg);
     transition: background var(--d-base) var(--ease);
 
@@ -489,6 +490,7 @@ async function confirmLogout() {
     flex: 1;
     flex-direction: column;
     min-width: 0;
+    min-height: 0;
     height: 100%;
     background: var(--bg);
 

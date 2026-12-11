@@ -62,6 +62,8 @@ const DEFAULT_SETTING = {
     closeToTray: isWindowsTauri(), // Windows 默认隐藏到托盘，已保存设置优先
     theme: 'default',
     fullscreen: false, // 主聊天页默认窗口化（true 为全屏）
+    conversationListWidth: 220,
+    chatInputHeight: 84,
 };
 
 export function getSetting() {

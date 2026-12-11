@@ -12,6 +12,7 @@ import { Button, Notification, Tooltip } from 'animal-island-vue';
 import EmojiPicker from './EmojiPicker.vue';
 import MessageManager from './MessageManager.vue';
 import { useGroupMentions } from './useGroupMentions.js';
+import { usePaneResize } from './usePaneResize.js';
 import AiAvatar from '@/components/animal/AiAvatar.vue';
 import AiAttachmentPreview from '@/components/animal/AiAttachmentPreview.vue';
 import { pendingFeature } from '@/utils/pending.js';
@@ -44,6 +45,33 @@ const props = defineProps({
 const emit = defineEmits(['send', 'send-image', 'send-text-image', 'send-attachment', 'cancel-reply', 'open-message-manager']);
 
 const settingStore = useSettingStore();
+const editorPane = ref(null);
+const MIN_INPUT_HEIGHT = 64;
+const MAX_INPUT_HEIGHT = 360;
+const inputHeightLimit = ref(MAX_INPUT_HEIGHT);
+let paneObserver;
+const { size: inputHeight, startResize, moveResize, stopResize, resizeWithKeyboard } = usePaneResize({
+    value: () => settingStore.chatInputHeight,
+    min: MIN_INPUT_HEIGHT,
+    max: inputHeightLimit,
+    fallback: 84,
+    axis: 'y',
+    save: (height) => settingStore.update({ chatInputHeight: height }),
+});
+
+onMounted(() => {
+    const chatPane = editorPane.value?.parentElement;
+    if (!chatPane) return;
+    // 小窗口临时压缩输入框，不覆盖用户保存的高度。
+    const fitHeight = () => {
+        inputHeightLimit.value = Math.max(MIN_INPUT_HEIGHT, Math.min(MAX_INPUT_HEIGHT, Math.floor(chatPane.clientHeight * 0.46)));
+    };
+    fitHeight();
+    paneObserver = new ResizeObserver(fitHeight);
+    paneObserver.observe(chatPane);
+});
+onUnmounted(() => paneObserver?.disconnect());
+
 const chatStore = useChatStore();
 const userStore = useUserStore();
 let authRevision = 0;
@@ -624,11 +652,30 @@ function addDraftImage(file) {
 
 <template>
     <div
+        ref="editorPane"
         class="chat-editor"
+        :style="{ '--chat-input-height': `${inputHeight}px` }"
         @drop="handleDrop"
         @dragover.prevent
         @paste="handlePaste"
     >
+        <div
+            class="chat-editor__resize"
+            role="separator"
+            tabindex="0"
+            title="上下拖动调整输入框高度"
+            aria-label="调整输入框高度"
+            aria-orientation="horizontal"
+            :aria-valuemin="MIN_INPUT_HEIGHT"
+            :aria-valuemax="inputHeightLimit"
+            :aria-valuenow="inputHeight"
+            @pointerdown="startResize"
+            @pointermove="moveResize"
+            @pointerup="stopResize"
+            @pointercancel="stopResize"
+            @lostpointercapture="stopResize"
+            @keydown="resizeWithKeyboard"
+        />
         <div class="chat-editor__toolbar">
             <div class="chat-editor__tools" role="group" aria-label="插入内容">
                 <div class="chat-editor__tool">
@@ -835,7 +882,35 @@ function addDraftImage(file) {
 .chat-editor {
     border-top: 1px solid var(--border-subtle);
     background: var(--bg-content);
-    padding: 8px 16px 12px;
+    flex-shrink: 0;
+    min-width: 0;
+    padding: 0 16px 12px;
+
+    &__resize {
+        display: grid;
+        height: 14px;
+        place-items: center;
+        cursor: row-resize;
+        touch-action: none;
+
+        &::before {
+            width: 32px;
+            height: 3px;
+            border-radius: var(--r-pill);
+            background: var(--border-hover);
+            content: '';
+        }
+
+        &:hover::before,
+        &:focus-visible::before {
+            background: var(--accent-ink);
+        }
+
+        &:focus-visible {
+            outline: 2px solid var(--accent-ink);
+            outline-offset: -2px;
+        }
+    }
 
     &__reply {
         display: flex;
@@ -1076,7 +1151,7 @@ function addDraftImage(file) {
         min-width: 0;
         display: block;
         width: 100%;
-        height: 84px;
+        height: var(--chat-input-height);
         resize: none;
         border: none;
         outline: none;
@@ -1118,7 +1193,8 @@ function addDraftImage(file) {
 
     :deep(.chat-editor__mention-atom) {
         display: inline-block;
-        white-space: pre;
+        max-width: 100%;
+        white-space: pre-wrap;
     }
 
     :deep(.chat-editor__mention-label) {

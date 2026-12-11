@@ -572,10 +572,16 @@ function pending(key) {
     }
 
     &--image-only {
+        // 在外层也限制宽度，避免原图的固有宽度撑开透明气泡。
         min-width: 0;
+        max-width: 222px;
         padding: 0;
         border: 0;
         background: transparent;
+    }
+
+    &--mine&--image-only &__image {
+        margin-inline-start: auto;
     }
 
     &__text {

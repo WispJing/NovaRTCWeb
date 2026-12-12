@@ -3,6 +3,7 @@
 // 图片加载失败时降级为色块 + 首字；可选在线状态点
 
 import { computed, ref, watch } from 'vue';
+import { normalizeAssetUrl } from '@/utils/assetUrl.js';
 
 const props = defineProps({
     name: { type: String, default: '' },
@@ -26,8 +27,10 @@ const PALETTE = [
     '#9a835a',
 ];
 
+// 登录缓存、联系人和群成员的头像不经过消息编解码，统一在显示时解析。
+const imageSrc = computed(() => normalizeAssetUrl(props.src));
 const fallback = ref(false);
-watch(() => props.src, () => {
+watch(imageSrc, () => {
     fallback.value = false;
 });
 
@@ -41,7 +44,7 @@ const bgColor = computed(() => {
     return PALETTE[hash % PALETTE.length];
 });
 
-const showImage = computed(() => !!props.src && !fallback.value);
+const showImage = computed(() => !!imageSrc.value && !fallback.value);
 
 function onError() {
     fallback.value = true;
@@ -52,7 +55,7 @@ function onError() {
     <span class="ai-avatar" :style="{ width: `${size}px`, height: `${size}px` }">
         <img
             v-if="showImage"
-            :src="src"
+            :src="imageSrc"
             :alt="name"
             class="ai-avatar__img"
             @error="onError"

@@ -47,7 +47,7 @@ yarn dev
 yarn build
 ```
 
-环境变量（`.env.development` / `.env.production`）：
+环境变量（`.env.development` / `.env.production` / `.env.tauri`）：
 
 | 变量 | 说明 |
 | --- | --- |
@@ -55,6 +55,9 @@ yarn build
 | `VITE_WS_URL` | IM WebSocket 地址。生产网页未设置或保留旧默认 `ws://localhost:9688/ws` 时使用同源 `/ws`，HTTP 使用 `ws://`、HTTPS 使用 `wss://`。独立 IM 网关请在打包前设置完整地址；开发和 Tauri 的默认直连地址不变。 |
 | `VITE_WS_PROXY` | Vite 开发和预览时，同源 `/ws` 的上游（默认 `ws://localhost:9688`，不带路径）。 |
 | `VITE_API_BASE` | REST 绝对地址，仅桌面端 `.env.tauri` 使用（Web 部署走同域 `/api`） |
+| `VITE_FILE_BASE` | 图片、头像和附件的访问源，例如 `http://localhost:7000`（不带 `/api`）。Web 留空走同源，Tauri 必填。 |
+
+后端返回 `/api/file/object/{bucket}/{key}`，客户端显示或下载时才拼接访问源。历史消息中的旧代理地址与 MinIO 直链也按当前客户端配置加载。更换 Tauri 文件服务器后，完全退出托盘客户端并重新运行 `yarn tauri dev`，启动脚本会同步配置 CSP。
 
 ## Web 生产部署
 

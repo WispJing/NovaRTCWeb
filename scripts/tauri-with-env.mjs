@@ -3,26 +3,10 @@ import { readFile, writeFile, mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { loadEnv } from 'vite';
 
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const envPath = path.join(projectRoot, '.env.tauri');
 const tauriConfigPath = path.join(projectRoot, 'src-tauri', 'tauri.conf.json');
-
-function parseEnv(text) {
-    const values = {};
-    for (const line of text.split(/\r?\n/)) {
-        const match = line.match(/^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$/);
-        if (!match) continue;
-        let value = match[2];
-        if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) {
-            value = value.slice(1, -1);
-        } else {
-            value = value.replace(/\s+#.*$/, '').trim();
-        }
-        values[match[1]] = value;
-    }
-    return values;
-}
 
 function originFrom(value, key) {
     if (!value) return '';
@@ -40,23 +24,17 @@ function appendCspOrigins(csp, originsByDirective) {
     for (const [name, origins] of Object.entries(originsByDirective)) {
         const index = directives.findIndex((part) => part.startsWith(`${name} `));
         if (index >= 0) {
-            const existing = new Set(directives[index].split(' '));
-            directives[index] += origins.filter((origin) => origin && !existing.has(origin)).map((origin) => ` ${origin}`).join('');
+            const sources = new Set([...directives[index].split(' '), ...origins.filter(Boolean)]);
+            directives[index] = [...sources].join(' ');
         }
     }
     return `${directives.join('; ')};`;
 }
 
-let env;
-try {
-    env = parseEnv(await readFile(envPath, 'utf8'));
-} catch (error) {
-    console.error(`无法读取 ${envPath}: ${error.message}`);
-    process.exit(1);
-}
-
 let originsByDirective;
 try {
+    // 和前端使用同一套 tauri 环境变量优先级，避免本地覆盖地址后 CSP 仍放行旧主机。
+    const env = loadEnv('tauri', projectRoot);
     const fileOrigin = originFrom(env.VITE_FILE_BASE, 'VITE_FILE_BASE');
     if (!fileOrigin) throw new Error('请在 .env.tauri 配置 VITE_FILE_BASE');
     const apiOrigin = originFrom(env.VITE_API_BASE, 'VITE_API_BASE');

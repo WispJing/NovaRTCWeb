@@ -7,7 +7,7 @@
 // - chat_id 必填，取自 /api/chat/list 或 /api/contact/start 返回的 ChatInfoVO
 
 import { io } from './proto/ChatMessage.js';
-import { normalizeAssetUrl } from '@/utils/assetUrl.js';
+import { normalizeAssetUrl, toAssetPath } from '@/utils/assetUrl.js';
 
 // 使用静态编解码器：打包后的 WebView 禁止动态生成函数，首帧 AUTH 也不能例外。
 const proto = io.github.xiaotang.novartc.server.proto;
@@ -72,7 +72,7 @@ export function buildPongFrame(pingId) {
 
 // 组帧单聊/群聊消息。chat：规范化会话对象（见 stores/chat.js）；me：当前用户
 // 附件消息（file/video/audio）使用 fileUrl/fileName/fileSize/contentType/duration，
-// 对应后端 FileContent/VideoContent/AudioContent（url 为文件上传接口返回的 MinIO 直链）
+// 本地占位、转发或重试可能携带完整展示地址，组帧时统一还原为不含本机地址的代理路径。
 export function buildChatFrame({
     chat,
     me,
@@ -101,7 +101,7 @@ export function buildChatFrame({
         // 复用本地临时消息的时间戳，服务端回推时才能准确替换发送中的气泡。
         timestamp,
         isGroup: chat.chatType === 'group',
-        sender: { userId: me.userId, username: me.username, avatarUrl: me.avatarUrl || '' },
+        sender: { userId: me.userId, username: me.username, avatarUrl: toAssetPath(me.avatarUrl) },
     };
 
     if (chat.chatType === 'group') {
@@ -125,18 +125,18 @@ export function buildChatFrame({
     if (fields.messageType === MessageType.TEXT) {
         fields.textContent = { text };
     } else if (fields.messageType === MessageType.IMAGE) {
-        fields.imageContent = { imageUrl: normalizeAssetUrl(imageUrl), imageDescription };
+        fields.imageContent = { imageUrl: toAssetPath(imageUrl), imageDescription };
     } else if (fields.messageType === MessageType.TEXT_AND_IMAGE) {
         fields.textAndImageContent = {
             textContent: { text },
-            imageContent: { imageUrl: normalizeAssetUrl(imageUrl), imageDescription },
+            imageContent: { imageUrl: toAssetPath(imageUrl), imageDescription },
         };
     } else if (fields.messageType === MessageType.FILE) {
-        fields.fileContent = { fileUrl: normalizeAssetUrl(fileUrl), fileName, fileSize, contentType };
+        fields.fileContent = { fileUrl: toAssetPath(fileUrl), fileName, fileSize, contentType };
     } else if (fields.messageType === MessageType.VIDEO) {
-        fields.videoContent = { videoUrl: normalizeAssetUrl(fileUrl), fileName, fileSize };
+        fields.videoContent = { videoUrl: toAssetPath(fileUrl), fileName, fileSize };
     } else if (fields.messageType === MessageType.AUDIO) {
-        fields.audioContent = { audioUrl: normalizeAssetUrl(fileUrl), fileName, fileSize, durationSeconds: duration };
+        fields.audioContent = { audioUrl: toAssetPath(fileUrl), fileName, fileSize, durationSeconds: duration };
     }
 
     return encodeMsgBody(fields);

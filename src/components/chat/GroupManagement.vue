@@ -5,12 +5,14 @@ import { Button, Input, Modal } from 'animal-island-vue';
 import AiAvatar from '@/components/animal/AiAvatar.vue';
 import AiEmpty from '@/components/animal/AiEmpty.vue';
 import { useContactStore } from '@/stores/contact.js';
+import { useChatStore } from '@/stores/chat.js';
 import { useUserStore } from '@/stores/user.js';
 import * as api from '@/api/group.js';
 import * as hermesApi from '@/api/hermes.js';
 
 const props = defineProps({ chat: { type: Object, default: null } });
-const emit = defineEmits(['left', 'updated']);
+const emit = defineEmits(['left']);
+const chats = useChatStore();
 const contacts = useContactStore();
 const user = useUserStore();
 const detail = ref(null);
@@ -78,6 +80,9 @@ async function load() {
         const result = await api.getGroup(id);
         if (current === generation) {
             detail.value = result;
+            if (selectedMember.value) {
+                selectedMember.value = result.members.find((member) => member.userId === selectedMember.value.userId) || null;
+            }
             if (['OWNER', 'ADMIN'].includes(result.role)) loadHermesPolicy(result.chatId, current);
         }
     } catch {
@@ -95,6 +100,10 @@ watch(() => props.chat?.groupId, () => {
     confirmation.value = null;
     load();
 }, { immediate: true });
+// 仅已打开的资料面板需要完整成员；自己的操作由 execute 在请求完成后刷新。
+watch([() => chats.groupRevisions[props.chat?.groupId], () => chats.reconnectRevision], () => {
+    if (!busy.value && props.chat?.groupId) load();
+});
 onBeforeUnmount(() => { generation++; });
 async function execute(action, close, leave = false) {
     if (busy.value || !props.chat?.groupId) return;
@@ -106,10 +115,7 @@ async function execute(action, close, leave = false) {
         if (props.chat?.groupId !== id || current !== generation) return;
         close?.();
         if (leave) emit('left', props.chat.chatId);
-        else {
-            emit('updated');
-            await load();
-        }
+        else await load();
     } catch {
         // 请求层已统一提示。
     } finally {

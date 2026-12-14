@@ -104,6 +104,14 @@ export function useGroupMentions({ props, text, editorRef, busy, chatStore, user
     }
 
     watch([() => props.chatId, groupId, () => userStore.token, () => userStore.userId], resetContext, { flush: 'sync' });
+    // 成员变化仅作废候选缓存，不清空正在输入的草稿。
+    watch([() => chatStore.mentionRevisions[groupId.value], () => chatStore.reconnectRevision], () => {
+        request++;
+        detail.value = null;
+        status.value = '';
+        activeIndex.value = 0;
+        if (trigger.value) loadMembers();
+    });
     watch(editorRef, (editor) => {
         if (editor && isGroup.value) doc.render(editor, parts);
     }, { flush: 'post' });

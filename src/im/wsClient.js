@@ -156,6 +156,18 @@ export class ImWebSocket {
             return;
         }
 
+        // 版本化的服务端控制帧不进入聊天记录，也不作为普通系统通知弹出。
+        if (msg.messageType === MessageType.SYSTEM && msg.messageId?.startsWith('realtime:v1:')) {
+            if (msg.sender?.userId !== 'system' || msg.singleChatInfo?.user2Id !== this.userId
+                || msg.singleChatInfo.chatId || msg.isGroup) return;
+            try {
+                const event = JSON.parse(msg.textContent.text);
+                if (event?.payload && typeof event.payload === 'object') this.emit('realtime', event);
+            } catch (error) {
+                console.warn('[ImWS] 实时事件处理失败', error);
+            }
+            return;
+        }
         switch (msg.messageType) {
             case MessageType.AUTH: {
                 const auth = msg.authMessage;

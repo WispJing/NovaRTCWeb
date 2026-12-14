@@ -11,10 +11,7 @@
 // 3. 窗口最小化/页面隐藏期间收到的消息不算已读，未读数累计，回到前台后按第 2 条判定。
 // 4. 群聊后端恒返回 read=false，无已读回执语义，不参与回执刷新。
 //
-// 已读回执为拉取式：后端标记已读时不推送，发送方通过 /api/chat/history 返回的
-// read 字段（自己的单聊消息 = 对方是否已读）刷新，触发点：切回会话、
-// 回到前台且无未读、5 秒轮询补偿（有未读时跳过，因后端 history 会顺带标已读，
-// 未真正看到不能算已读）。
+// 单聊回执与本人各端的已读增量由服务端推送；断线后用无标读副作用的快照补偿。
 
 import { defineStore } from 'pinia';
 import { Notification } from 'animal-island-vue';
@@ -43,11 +40,11 @@ function resolveWsUrl() {
 // ws 实例不进响应式 state，避免 Proxy 包装 WebSocket 对象
 let wsClient = null;
 
-// 已读回执轮询定时器（连接时启动，断开时清理）
-let readPollTimer = null;
+// 保留近期回执，覆盖回执先于发送确认、历史响应以及 MQ 重投的情况。
+const recentReads = new Set();
+const removedGroups = new Set();
 const readRequests = new Map();
 const muteRequests = new Map();
-const receiptRequests = new Set();
 // 同一会话的首屏、上拉和定位共享普通历史的分页游标，其他会话不互相阻塞。
 const historyPageRequests = new Map();
 // 重连补偿跨多个请求；断开或重新连接后，旧补偿结果不再生效。
@@ -98,6 +95,9 @@ function normalizeChat(vo) {
         targetUserNum: vo.targetUserNum || '',
         groupId: vo.groupId || '',
         groupNum: vo.groupNum || '',
+        role: vo.role || '',
+        muteAll: vo.muteAll === true,
+        muteUntil: vo.muteUntil || null,
         online: !!vo.online,
         memberCount: vo.memberCount || 0,
         onlineCount: vo.onlineCount || 0,
@@ -135,6 +135,9 @@ function mergeUnreadMentions(remote, before, current) {
 export const useChatStore = defineStore('chat', {
     state: () => ({
         conversations: [],
+        groupRevisions: {},
+        mentionRevisions: {},
+        reconnectRevision: 0,
         currentChatId: null,
         messagesByChat: {},
         // 记录本次登录期间收到的撤回，防止并发历史请求或延迟 WS 消息恢复原内容。
@@ -168,19 +171,26 @@ export const useChatStore = defineStore('chat', {
             const epoch = chatSessionEpoch;
             const requestSequence = ++chatListRequestSequence;
             const before = new Map(this.conversations.map((chat) => [chat.chatId, { ...chat }]));
+            const removedBefore = new Set(removedGroups);
             const list = await chatApi.listChats(silent);
             if (epoch !== chatSessionEpoch || (generation !== null && generation !== syncGeneration)
                 || requestSequence < appliedChatListSequence) return false;
             appliedChatListSequence = requestSequence;
             const current = new Map(this.conversations.map((chat) => [chat.chatId, chat]));
             let concurrentUnread = false;
-            const merged = (list || []).map((vo) => {
+            const merged = (list || []).filter((vo) => {
+                if (!removedGroups.has(vo.chatId)) return true;
+                if (!removedBefore.has(vo.chatId)) return false;
+                // 请求开始前已离群，最新快照中再次出现说明已重新加入。
+                removedGroups.delete(vo.chatId);
+                return true;
+            }).map((vo) => {
                 const chat = normalizeChat(vo);
                 const existing = current.get(chat.chatId);
                 const snapshot = before.get(chat.chatId);
                 current.delete(chat.chatId);
                 if (!existing) return chat;
-                if (!snapshot) return { ...existing, muted: chat.muted, unreadMentionMessageIds: [
+                if (!snapshot) return { ...chat, ...existing, muted: chat.muted, unreadMentionMessageIds: [
                     ...new Set([...chat.unreadMentionMessageIds, ...(existing.unreadMentionMessageIds || [])]),
                 ] };
                 Object.keys(chat).forEach((key) => {
@@ -275,43 +285,8 @@ export const useChatStore = defineStore('chat', {
             // 实时消息可能已创建数组，但并不代表历史已经加载。
             if (!this.cursors[chatId]) {
                 await this.loadHistory(chatId);
-            } else {
-                // 已加载过的会话：拉取一次历史以刷新已读回执（后端为拉取式）
-                this.refreshReadStatus(chatId);
             }
             if (epoch === chatSessionEpoch && this.currentChatId === chatId) this.markRead(chatId);
-        },
-
-        // 从无副作用快照逐页刷新所有已加载的待回执消息，包括旧页。
-        async refreshReadStatus(chatId) {
-            if (receiptRequests.has(chatId)) return;
-            const pending = new Set((this.messagesByChat[chatId] || [])
-                .filter((message) => message.status === 'sent' && message.read === false && message.messageId)
-                .map((message) => message.messageId));
-            if (!pending.size) return;
-            receiptRequests.add(chatId);
-            const epoch = chatSessionEpoch;
-            try {
-                let before = null;
-                while (pending.size) {
-                    const page = await chatApi.getHistorySnapshot(chatId, before, 100);
-                    if (epoch !== chatSessionEpoch) return;
-                    const list = this.messagesByChat[chatId] || [];
-                    const byId = new Map(list.map((message) => [message.messageId, message]));
-                    for (const record of page.records || []) {
-                        if (!pending.delete(record.messageId)) continue;
-                        const message = byId.get(record.messageId);
-                        // 已读不可因并发旧响应回退。
-                        if (message && record.read === true) message.read = true;
-                    }
-                    if (!page.hasMore || page.nextBeforeChatSeq == null || page.nextBeforeChatSeq === before) break;
-                    before = page.nextBeforeChatSeq;
-                }
-            } catch {
-                // 旧服务端没有快照接口时不回退到有副作用的历史接口。
-            } finally {
-                if (epoch === chatSessionEpoch) receiptRequests.delete(chatId);
-            }
         },
 
         // 从联系人发起单聊
@@ -457,7 +432,9 @@ export const useChatStore = defineStore('chat', {
         },
 
         normalizeRecord(record) {
-            return normalizeHistory(record);
+            const message = normalizeHistory(record);
+            if (recentReads.has(`${message.chatId}:${message.messageId}`)) message.read = true;
+            return message;
         },
 
         // 仅以服务端确认属于当前发送者和会话的幂等标识关联；旧记录无标识时不猜测。
@@ -540,7 +517,7 @@ export const useChatStore = defineStore('chat', {
                     if (captured.has(message.messageId) && !unread.has(message.messageId)
                         && message.sender?.userId !== userId) message.read = true;
                 }
-                await this.fetchChats();
+                // 角标由 selfRead 事件扣减，不重新拉取全部会话。
             } catch {
                 // 失败或结果未知时不回退到无边界的全会话标读。
             }
@@ -586,10 +563,6 @@ export const useChatStore = defineStore('chat', {
                     inFlight = batch.filter((id) => !confirmed.has(id));
                     if (inFlight.length) throw new Error('已读确认不完整');
                 }
-                // 释放队列后再刷新，刷新期间的新标读请求不能被遗失。
-                if (readRequests.get(chatId) === state) readRequests.delete(chatId);
-                // 使用服务端权威统计修正角标，不能把并发确认当作新增计数。
-                if (epoch === chatSessionEpoch) await this.fetchChats();
             } catch {
                 // 请求结果未知时只保留原先已捕获的 ID；不回退到旧的全会话标读。
                 retryIds = [...new Set([...inFlight, ...state.queued])];
@@ -603,32 +576,6 @@ export const useChatStore = defineStore('chat', {
                         }
                     }, 1000);
                 }
-            }
-        },
-
-        // 当前会话是否存在我发出且未确认已读的单聊消息（回执轮询条件）
-        hasPendingReadReceipts(chatId) {
-            const list = this.messagesByChat[chatId] || [];
-            return list.some((message) => message.status === 'sent' && message.read === false);
-        },
-
-        // 页面回到前台：仅刷新未确认的已读回执（标记已读由 MessageList 按可见+到底判定）
-        onVisibilityChange() {
-            if (this.mainHiddenToTray || document.visibilityState !== 'visible') return;
-            const chat = this.currentChat;
-            if (!chat || chat.chatType !== 'single') return;
-            if (this.hasPendingReadReceipts(chat.chatId)) {
-                this.refreshReadStatus(chat.chatId);
-            }
-        },
-
-        // 已读回执轮询补偿：发送方停留页面时定期拉取对方已读状态（拉取式回执）
-        pollReadReceipts() {
-            if (this.mainHiddenToTray || document.visibilityState !== 'visible') return;
-            const chat = this.currentChat;
-            if (!chat || chat.chatType !== 'single') return;
-            if (this.hasPendingReadReceipts(chat.chatId)) {
-                this.refreshReadStatus(chat.chatId);
             }
         },
 
@@ -910,6 +857,8 @@ export const useChatStore = defineStore('chat', {
             }
 
             const chatId = message.chatId;
+            if (removedGroups.has(chatId)) return;
+            if (recentReads.has(`${chatId}:${message.messageId}`)) message.read = true;
             if (!chatId) {
                 // 无会话归属的系统消息在 ws 层已单独提示
                 return;
@@ -984,6 +933,7 @@ export const useChatStore = defineStore('chat', {
             // 历史或实时消息已包含同一 ID（包括已撤回消息）时，不重复更新摘要、未读和通知。
             if (!this.pushMessage(chatId, { ...message, status: 'sent' })) return;
             this.touchConversation(chatId, summaryOf(message), message.timestamp);
+            if (message.read === true) return;
 
             // 新消息先累计未读；当前会话由 MessageList 在「可见且滚动到底」时
             // 标记已读，视图不在底部或窗口隐藏时保持未读（对齐 QQ/微信）
@@ -1055,6 +1005,58 @@ export const useChatStore = defineStore('chat', {
             return chat;
         },
 
+        applyRealtime({ type, payload }) {
+            const { chatId, groupId } = payload;
+            if (type === 'groupPresence') {
+                const group = this.conversations.find((item) => item.chatType === 'group' && item.groupId === groupId);
+                if (group && Number.isInteger(payload.onlineCount)) group.onlineCount = payload.onlineCount;
+                return;
+            }
+            if (!chatId) return;
+            const chat = this.findChat(chatId);
+            if (type === 'group' && groupId) {
+                if (payload.removed) {
+                    removedGroups.add(chatId);
+                    this.conversations = this.conversations.filter((item) => item.chatId !== chatId);
+                    delete this.messagesByChat[chatId];
+                    delete this.cursors[chatId];
+                    delete this.groupRevisions[groupId];
+                    delete this.mentionRevisions[groupId];
+                    return;
+                }
+                removedGroups.delete(chatId);
+                const state = {
+                    chatType: 'group', chatId, groupId, groupNum: payload.groupNum, title: payload.title,
+                    memberCount: payload.memberCount, onlineCount: payload.onlineCount ?? chat?.onlineCount ?? 0,
+                    role: payload.role, muteAll: payload.muteAll === true, muteUntil: payload.muteUntil || null,
+                };
+                if (chat) Object.assign(chat, state);
+                else this.conversations.unshift(normalizeChat(state));
+                this.groupRevisions[groupId] = (this.groupRevisions[groupId] || 0) + 1;
+                if (!['announcement', 'mute', 'mute-all'].includes(payload.operation)) {
+                    this.mentionRevisions[groupId] = (this.mentionRevisions[groupId] || 0) + 1;
+                }
+                return;
+            }
+            if (type === 'preference' && chat) chat.muted = payload.muted === true;
+            if (!['read', 'selfRead'].includes(type) || !Array.isArray(payload.messageIds)) return;
+            const ids = new Set();
+            for (const id of payload.messageIds) {
+                const key = `${chatId}:${id}`;
+                if (recentReads.has(key)) continue;
+                recentReads.add(key);
+                if (recentReads.size > 10000) recentReads.delete(recentReads.values().next().value);
+                ids.add(id);
+            }
+            for (const message of this.messagesByChat[chatId] || []) {
+                if (ids.has(message.messageId)) message.read = true;
+            }
+            if (type === 'selfRead' && chat) {
+                this.clearUnreadMentions(chatId, ids);
+                chat.unreadCount = Math.max(0, chat.unreadCount - ids.size);
+            }
+        },
+
         // ---- 在线状态（WS PRESENCE）----
 
         applyPresence(userId, online) {
@@ -1073,7 +1075,8 @@ export const useChatStore = defineStore('chat', {
             try {
                 await this.fetchChats(generation);
                 if (generation !== syncGeneration) return;
-                const chatIds = Object.keys(this.cursors);
+                this.reconnectRevision++;
+                const chatIds = Object.keys(this.cursors).filter((id) => this.findChat(id));
                 for (const chatId of chatIds) {
                     await this.syncChatSnapshot(chatId, generation);
                     if (generation !== syncGeneration) return;
@@ -1153,9 +1156,13 @@ export const useChatStore = defineStore('chat', {
                     this.wsStatus = true;
                     // 每次重连重新检查当前连接能力，再重发同一首帧。
                     for (const localId of pendingSends.keys()) this.sendPendingFrame(localId);
-                    if (hasConnected) {
+                    contactStore.fetchContacts().catch(() => {});
+                    contactStore.fetchFriendRequests().catch(() => {});
+                    if (hasConnected || this.chatsLoaded) {
                         const generation = ++syncGeneration;
                         this.syncAfterReconnect(generation);
+                    } else {
+                        this.fetchChats(syncGeneration).catch(() => {});
                     }
                     hasConnected = true;
                 })
@@ -1182,6 +1189,7 @@ export const useChatStore = defineStore('chat', {
                     userStore.forceLogout();
                     window.location.hash = '#/login';
                 })
+                .on('realtime', (event) => this.applyRealtime(event))
                 .on('chat', (message) => {
                     this.handleIncoming(message);
                 })
@@ -1209,22 +1217,10 @@ export const useChatStore = defineStore('chat', {
                 });
 
             wsClient.connect();
-
-            // 前台可见性监听：回到前台补已读（先移除再绑定，避免重连重复绑定）
-            document.removeEventListener('visibilitychange', this.onVisibilityChange);
-            document.addEventListener('visibilitychange', this.onVisibilityChange);
-
-            // 已读回执轮询补偿：5 秒一次，仅在可见 + 单聊 + 存在未回执消息时真正请求
-            readPollTimer = setInterval(this.pollReadReceipts, 5000);
         },
 
         disconnectWs() {
             syncGeneration += 1;
-            if (readPollTimer) {
-                clearInterval(readPollTimer);
-                readPollTimer = null;
-            }
-            document.removeEventListener('visibilitychange', this.onVisibilityChange);
             if (wsClient) {
                 wsClient.close();
                 wsClient = null;
@@ -1240,7 +1236,11 @@ export const useChatStore = defineStore('chat', {
             sendAckTimers.clear();
             pendingSends.clear();
             readRequests.clear();
-            receiptRequests.clear();
+            recentReads.clear();
+            removedGroups.clear();
+            this.groupRevisions = {};
+            this.mentionRevisions = {};
+            this.reconnectRevision = 0;
             historyPageRequests.clear();
             this.conversations = [];
             this.currentChatId = null;

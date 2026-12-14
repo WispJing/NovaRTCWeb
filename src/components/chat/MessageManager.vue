@@ -8,6 +8,7 @@ import { normalizeHistory } from '@/im/messageCodec.js';
 import { useChatStore } from '@/stores/chat.js';
 import { useUserStore } from '@/stores/user.js';
 import { pendingFeature } from '@/utils/pending.js';
+import { downloadBlob } from '@/utils/download.js';
 
 const props = defineProps({
     open: { type: Boolean, default: false },
@@ -42,7 +43,7 @@ const types = [
     { key: 'recall', label: '已撤回' }, { key: 'unknown', label: '其他' },
 ];
 const labels = Object.fromEntries(types.map((item) => [item.key, item.label]));
-// 撤回通知可能晚于快照返回；展示实时使用已知撤回状态。
+// 撤回通知可能晚于快照返回；展示和导出都使用最新的已知撤回状态。
 const safeRecords = computed(() => {
     if (!desktop) return records.value.map((message) => chatStore.applyKnownRecall(message));
     const recalled = new Set(props.recalledIds);
@@ -152,6 +153,22 @@ async function locate(messageId) {
     }
 }
 
+function exportSelected() {
+    const chosen = new Set(selected.value);
+    const messages = safeRecords.value.filter((message) => chosen.has(message.messageId));
+    if (!messages.length) return;
+    // 仅导出摘要，不写入附件地址；BOM 方便 Windows 文本编辑器识别中文。
+    const text = messages.map((message) => {
+        const time = Number.isFinite(message.timestamp) ? new Date(message.timestamp).toLocaleString() : '';
+        return `${time}  ${message.sender?.username || '未知发送者'}  [${labels[message.type] || '其他'}]\r\n${summary(message)}`;
+    }).join('\r\n\r\n');
+    try {
+        downloadBlob(new Blob(['\ufeff', text], { type: 'text/plain;charset=utf-8' }), '聊天记录.txt');
+    } catch {
+        Notification.error({ message: '聊天记录导出失败', description: '请稍后重试', position: 'topRight' });
+    }
+}
+
 function showImage(message) {
     return !!message.imageUrl && (message.type === 'image' || message.type === 'textAndImage');
 }
@@ -173,7 +190,7 @@ function showImage(message) {
                 <div class="message-manager__toolbar">
                     <Checkbox size="small" :model-value="allVisibleSelected ? ['all'] : []" :options="[{ label: '全选当前结果', value: 'all' }]" :disabled="!visibleIds.length" @update:model-value="toggleVisible" />
                     <span class="message-manager__selection" title="含筛选后隐藏的已选消息">已选 {{ selected.length }} 条</span>
-                    <p class="message-manager__hint">点击消息定位</p>
+                    <p class="message-manager__hint">点击消息定位 · 仅导出文本摘要，不含附件及其链接</p>
                 </div>
             </header>
             <section class="message-manager__list" tabindex="0" aria-label="历史消息列表" aria-live="polite" :aria-busy="loading">
@@ -228,6 +245,7 @@ function showImage(message) {
                 <div class="message-manager__actions">
                     <Button size="small" @click="emit('close')">取消</Button>
                     <Button size="small" :disabled="!selected.length" @click="pendingFeature('批量删除消息')">批量删除</Button>
+                    <Button size="small" type="primary" :disabled="!selected.length" @click="exportSelected">导出已选</Button>
                 </div>
             </footer>
         </section>
@@ -297,6 +315,7 @@ function showImage(message) {
 
     &__toolbar {
         display: flex;
+        flex-wrap: wrap;
         gap: 8px;
         align-items: center;
         white-space: nowrap;

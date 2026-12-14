@@ -107,7 +107,7 @@ pub async fn open_message_manager(window: WebviewWindow, session_id: String) -> 
     }
 
     let url = WebviewUrl::App(format!("index.html?messageManager={session_id}").into());
-    let result = WebviewWindowBuilder::new(app, MESSAGE_MANAGER, url)
+    let builder = WebviewWindowBuilder::new(app, MESSAGE_MANAGER, url)
         .title("消息管理器 - NovaRTC")
         .inner_size(640.0, 560.0)
         .min_inner_size(450.0, 360.0)
@@ -117,8 +117,10 @@ pub async fn open_message_manager(window: WebviewWindow, session_id: String) -> 
         .always_on_top(false)
         .visible(false)
         // 与 animal-tokens.less 中的 --bg 保持一致，覆盖原生窗口和 WebView 的首帧。
-        .background_color(Color(0xf8, 0xf8, 0xf0, 0xff))
-        .build();
+        .background_color(Color(0xf8, 0xf8, 0xf0, 0xff));
+    #[cfg(target_os = "windows")]
+    let builder = builder.on_download(crate::download::on_download);
+    let result = builder.build();
     let manager = match result {
         Ok(manager) => manager,
         Err(error) => {

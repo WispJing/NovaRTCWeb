@@ -1,4 +1,6 @@
 //! NovaRTC IM 入口；桌面截图只在 Rust 内存中流转，不落盘或自动上传。
+#[cfg(target_os = "windows")]
+mod download;
 #[cfg(desktop)]
 mod message_manager;
 #[cfg(desktop)]
@@ -24,6 +26,12 @@ pub fn run() {
             .manage(message_manager::MessageManagerState::default())
             .plugin(tauri_plugin_global_shortcut::Builder::new().build())
             .setup(|app| {
+                #[cfg(target_os = "windows")]
+                if let Some(config) = app.config().app.windows.iter().find(|window| window.label == "main") {
+                    tauri::WebviewWindowBuilder::from_config(app, config)?
+                        .on_download(download::on_download)
+                        .build()?;
+                }
                 #[cfg(target_os = "windows")]
                 if let Err(error) = tray::setup(app.handle()) {
                     // 托盘不可用时仍可正常打开和关闭主窗口。
@@ -76,6 +84,16 @@ pub fn run() {
             ])
     };
 
-    builder.run(tauri::generate_context!())
+    let context = tauri::generate_context!();
+    // Windows 主窗口需在 setup 中绑定下载回调，保留原配置但不重复创建。
+    #[cfg(target_os = "windows")]
+    let context = {
+        let mut context = context;
+        if let Some(main) = context.config_mut().app.windows.iter_mut().find(|window| window.label == "main") {
+            main.create = false;
+        }
+        context
+    };
+    builder.run(context)
         .expect("error while running tauri application");
 }

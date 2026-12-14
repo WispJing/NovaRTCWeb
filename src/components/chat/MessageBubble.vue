@@ -8,6 +8,7 @@ import { Button, Image, Modal, Notification, Tooltip } from 'animal-island-vue';
 import AiAvatar from '@/components/animal/AiAvatar.vue';
 import { pendingFeature } from '@/utils/pending.js';
 import { formatBytes } from '@/utils/upload.js';
+import { downloadBlob } from '@/utils/download.js';
 import { useChatStore } from '@/stores/chat.js';
 
 // 撤回时限：与后端一致（2 分钟）
@@ -116,14 +117,7 @@ async function downloadAttachment() {
         if (!['http:', 'https:'].includes(url.protocol)) throw new Error('Invalid attachment URL');
         const response = await fetch(url, { credentials: 'omit' });
         if (!response.ok) throw new Error('Attachment unavailable');
-        const objectUrl = URL.createObjectURL(await response.blob());
-        const link = document.createElement('a');
-        link.href = objectUrl;
-        link.download = props.message.fileName || url.pathname.split('/').pop() || '聊天附件';
-        document.body.appendChild(link);
-        link.click();
-        link.remove();
-        setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+        downloadBlob(await response.blob(), props.message.fileName || url.pathname.split('/').pop() || '聊天附件');
     } catch {
         Notification.error({ message: '附件下载失败', description: '请稍后重试', position: 'topRight' });
     } finally {
@@ -278,14 +272,14 @@ function pending(key) {
                             <div class="bubble__file-name">{{ message.fileName || '文件' }}</div>
                             <div class="bubble__file-size">{{ formatBytes(message.fileSize) }}</div>
                         </div>
-                        <a
+                        <button
                             class="bubble__file-download"
-                            :href="message.fileUrl"
-                            target="_blank"
-                            rel="noopener"
+                            type="button"
+                            :disabled="downloading || !attachmentUrl"
+                            @click="downloadAttachment"
                         >
-                            下载
-                        </a>
+                            {{ downloading ? '下载中…' : '下载' }}
+                        </button>
                     </div>
 
                     <!-- 未知消息类型 -->
@@ -706,6 +700,8 @@ function pending(key) {
 
     &__file-download {
         flex-shrink: 0;
+        background: transparent;
+        cursor: pointer;
         font-size: 12px;
         font-weight: 700;
         color: var(--accent-ink);

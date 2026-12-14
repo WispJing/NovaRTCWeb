@@ -56,14 +56,8 @@ let chatListRequestSequence = 0;
 let appliedChatListSequence = 0;
 // 确认超时仅表示结果未知，不能认定服务器没有保存。
 const sendAckTimers = new Map();
-const SEND_ACK_TIMEOUT = 15000;
-const SEND_RETRY_LIMIT = 3; // 含首次发送
-const SEND_RETRY_WINDOW = 60000;
 // 仅内存保存首次编码的不可变帧，退出登录时销毁；不跨账号、刷新或进程恢复。
 const pendingSends = new Map();
-
-const HISTORY_LIMIT = 20;
-const HISTORY_LOCATE_LIMIT = 100;
 
 function historySequence(value) {
     if (typeof value === 'number' && Number.isSafeInteger(value) && value > 0) return BigInt(value);
@@ -134,6 +128,9 @@ function mergeUnreadMentions(remote, before, current) {
 
 export const useChatStore = defineStore('chat', {
     state: () => ({
+        sendPolicy: { ackTimeoutMs: 15000, maxAttempts: 3, retryWindowMs: 60000 }, // 含首次发送
+        historyPageSize: 20,
+        locatePageSize: 100,
         conversations: [],
         groupRevisions: {},
         mentionRevisions: {},
@@ -345,7 +342,7 @@ export const useChatStore = defineStore('chat', {
                     }
                     const cursor = this.cursors[chatId];
                     if (cursor && !cursor.hasMore) return false;
-                    const loaded = await this.requestHistoryPage(chatId, cursor, HISTORY_LOCATE_LIMIT, canApply);
+                    const loaded = await this.requestHistoryPage(chatId, cursor, this.locatePageSize, canApply);
                     if (!loaded) break;
                 }
                 return canApply() && hasTarget();
@@ -355,7 +352,7 @@ export const useChatStore = defineStore('chat', {
             }
         },
 
-        requestHistoryPage(chatId, cursor, limit = HISTORY_LIMIT, isCurrent = () => true) {
+        requestHistoryPage(chatId, cursor, limit = this.historyPageSize, isCurrent = () => true) {
             const epoch = chatSessionEpoch;
             const canApply = () => epoch === chatSessionEpoch && isCurrent();
             // 先登记请求，再开始取页；等待者总是在请求清理后才读取新游标。
@@ -712,7 +709,7 @@ export const useChatStore = defineStore('chat', {
                     duration: payload.duration || 0,
                 });
                 entry = { frame, userId: userStore.userInfo.userId, token: userStore.token, chatId: message.chatId,
-                    epoch: chatSessionEpoch, attempts: 0, deadline: Date.now() + SEND_RETRY_WINDOW,
+                    epoch: chatSessionEpoch, attempts: 0, deadline: Date.now() + this.sendPolicy.retryWindowMs,
                     safe: wsClient.safeMessageRetry };
                 message.retrySafe = entry.safe;
                 pendingSends.set(message.localId, entry);
@@ -731,7 +728,7 @@ export const useChatStore = defineStore('chat', {
                 clearPendingSend(localId);
                 return;
             }
-            if (Date.now() >= entry.deadline || entry.attempts >= SEND_RETRY_LIMIT
+            if (Date.now() >= entry.deadline || entry.attempts >= this.sendPolicy.maxAttempts
                 || (entry.attempts > 0 && (!entry.safe || (wsClient?.ready && !wsClient.safeMessageRetry)))) {
                 message.status = 'unknown';
                 clearPendingSend(localId);
@@ -751,7 +748,7 @@ export const useChatStore = defineStore('chat', {
                 }
             }
             clearSendAckTimer(localId);
-            const delay = Math.min(SEND_ACK_TIMEOUT, Math.max(0, entry.deadline - Date.now()));
+            const delay = Math.min(this.sendPolicy.ackTimeoutMs, Math.max(0, entry.deadline - Date.now()));
             sendAckTimers.set(localId, setTimeout(() => {
                 sendAckTimers.delete(localId);
                 this.sendPendingFrame(localId);

@@ -15,14 +15,14 @@ import { uploadFile } from '@/api/file.js';
 import { updateAvatar } from '@/api/user.js';
 import { setUserInfo } from '@/utils/storage.js';
 import {
-    IMAGE_EXTENSIONS,
-    MAX_AVATAR_MB,
+    createUploadPolicy,
     notifyInvalidFile,
     pickFile,
     toAccept,
     validateFile,
 } from '@/utils/upload.js';
 
+const upload = createUploadPolicy();
 const props = defineProps({
     open: { type: Boolean, default: false },
 });
@@ -39,9 +39,9 @@ const avatarUploading = ref(false);
 // 更换头像：选图 → 上传（bizType=avatar）→ 后端按 fileId 落库 → 本地同步
 async function changeAvatar() {
     if (avatarUploading.value || !userStore.userInfo) return;
-    const file = await pickFile(toAccept(IMAGE_EXTENSIONS));
+    const file = await pickFile(toAccept(upload.imageExtensions));
     if (!file) return;
-    const error = validateFile(file, IMAGE_EXTENSIONS, MAX_AVATAR_MB);
+    const error = validateFile(file, upload.imageExtensions, upload.maxAvatarMB);
     if (error) {
         notifyInvalidFile(error);
         return;

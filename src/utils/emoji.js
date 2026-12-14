@@ -1,6 +1,6 @@
 // Unicode 表情面板数据（自包含，无外部素材依赖）
 
-export const EMOJI_GROUPS = [
+export const createEmojiGroups = () => [
     {
         name: '常用',
         list: [
@@ -48,5 +48,3 @@ export const EMOJI_GROUPS = [
         ],
     },
 ];
-
-export const ALL_EMOJIS = EMOJI_GROUPS.flatMap((group) => group.list);

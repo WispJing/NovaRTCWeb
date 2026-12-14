@@ -7,11 +7,6 @@ import { getHistorySnapshot } from '@/api/chat.js';
 import { normalizeHistory } from '@/im/messageCodec.js';
 import { getToken } from '@/utils/storage.js';
 
-const PAGE_REQUEST = 'message-manager:page-request';
-const LOCATE_REQUEST = 'message-manager:locate-request';
-const WINDOW_CLOSED = 'message-manager:closed';
-const UPDATE = 'message-manager:update';
-
 export function useMessageManagerWindow(chatStore, userStore, onLocate) {
     let active = null;
     let opening = false;
@@ -126,9 +121,9 @@ export function useMessageManagerWindow(chatStore, userStore, onLocate) {
         active = session;
         try {
             if (!unlisteners.length) {
-                unlisteners.push(await listen(PAGE_REQUEST, ({ payload }) => { void reply(payload); }, { target: 'main' }));
-                unlisteners.push(await listen(LOCATE_REQUEST, ({ payload }) => { void locate(payload); }, { target: 'main' }));
-                unlisteners.push(await listen(WINDOW_CLOSED, ({ payload }) => {
+                unlisteners.push(await listen('message-manager:page-request', ({ payload }) => { void reply(payload); }, { target: 'main' }));
+                unlisteners.push(await listen('message-manager:locate-request', ({ payload }) => { void locate(payload); }, { target: 'main' }));
+                unlisteners.push(await listen('message-manager:closed', ({ payload }) => {
                     if (active?.id !== payload.sessionId) return;
                     active = null;
                     if (payload.startupTimedOut) {
@@ -176,7 +171,7 @@ export async function connectMessageManagerWindow(sessionId, onRecalls) {
     const pending = new Map();
     let sequence = 0;
     let disposed = false;
-    const unlisten = await listen(UPDATE, ({ payload }) => {
+    const unlisten = await listen('message-manager:update', ({ payload }) => {
         if (payload.kind === 'recalls') {
             onRecalls(payload.messageIds);
             return;

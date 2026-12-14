@@ -18,26 +18,31 @@ const MsgBody = proto.MsgBody;
 export const MessageType = proto.MessageType;
 
 // 前端消息类型字符串映射
-const TYPE_NAMES = {
-    [MessageType.TEXT]: 'text',
-    [MessageType.IMAGE]: 'image',
-    [MessageType.VIDEO]: 'video',
-    [MessageType.AUDIO]: 'audio',
-    [MessageType.FILE]: 'file',
-    [MessageType.TEXT_AND_IMAGE]: 'textAndImage',
-    [MessageType.SYSTEM]: 'system',
-    [MessageType.RECALL]: 'recall',
-};
+function messageTypeName(type) {
+    switch (type) {
+        case MessageType.TEXT: return 'text';
+        case MessageType.IMAGE: return 'image';
+        case MessageType.VIDEO: return 'video';
+        case MessageType.AUDIO: return 'audio';
+        case MessageType.FILE: return 'file';
+        case MessageType.TEXT_AND_IMAGE: return 'textAndImage';
+        case MessageType.SYSTEM: return 'system';
+        case MessageType.RECALL: return 'recall';
+        default: return 'unknown';
+    }
+}
 
 // 前端发送类型 → 协议枚举
-const FRAME_TYPES = {
-    text: MessageType.TEXT,
-    image: MessageType.IMAGE,
-    textAndImage: MessageType.TEXT_AND_IMAGE,
-    file: MessageType.FILE,
-    video: MessageType.VIDEO,
-    audio: MessageType.AUDIO,
-};
+function outgoingFrameType(type) {
+    switch (type) {
+        case 'image': return MessageType.IMAGE;
+        case 'textAndImage': return MessageType.TEXT_AND_IMAGE;
+        case 'file': return MessageType.FILE;
+        case 'video': return MessageType.VIDEO;
+        case 'audio': return MessageType.AUDIO;
+        default: return MessageType.TEXT;
+    }
+}
 
 export function encodeMsgBody(fields) {
     return MsgBody.encode(MsgBody.create(fields)).finish();
@@ -94,7 +99,7 @@ export function buildChatFrame({
     duration = 0,
 }) {
     const fields = {
-        messageType: FRAME_TYPES[type] || MessageType.TEXT,
+        messageType: outgoingFrameType(type),
         clientMessageId,
         replyMessageId,
         forwardMessageId,
@@ -162,7 +167,7 @@ function normalizeMentionSpans(value) {
 // 将服务端 MsgBody 规范化为前端统一消息模型
 // myUserId 用于单聊时计算对端用户
 export function normalizeIncoming(msg, myUserId) {
-    const type = TYPE_NAMES[msg.messageType] || 'unknown';
+    const type = messageTypeName(msg.messageType);
     const allowMentions = msg.isGroup && !msg.forwardMessageId && type !== 'recall';
     const result = {
         messageId: msg.messageId || '',

@@ -4,10 +4,9 @@ import { getGroup } from '@/api/group.js';
 import { getToken } from '@/utils/storage.js';
 import { createMentionDocument, mentionRanges, normalizeMentionRange, partText, replaceMentionRange } from './groupMentionDocument.js';
 
-const HISTORY_LIMIT = 50;
 const lineFeeds = (value) => value.replace(/\r\n?/g, '\n');
 
-export function useGroupMentions({ props, text, editorRef, busy, chatStore, userStore }) {
+export function useGroupMentions({ props, text, editorRef, busy, chatStore, userStore, historyLimit = 50 }) {
     const groupId = computed(() => {
         const chat = chatStore.findChat(props.chatId);
         return chat?.chatType === 'group' ? chat.groupId : '';
@@ -181,7 +180,7 @@ export function useGroupMentions({ props, text, editorRef, busy, chatStore, user
 
     function remember(state) {
         undoStack.push(state);
-        if (undoStack.length > HISTORY_LIMIT) undoStack.shift();
+        if (undoStack.length > historyLimit) undoStack.shift();
         redoStack.length = 0;
     }
 

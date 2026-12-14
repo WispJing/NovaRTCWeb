@@ -14,12 +14,11 @@ import {
 } from './messageCodec.js';
 import { uuid } from '@/utils/id.js';
 
-const MAX_RECONNECT = 10;
-const AUTH_TIMEOUT = 10000;
-const HEARTBEAT_INTERVAL = 25000;
-
 export class ImWebSocket {
-    constructor({ url, userId, token }) {
+    constructor({ url, userId, token, maxReconnect = 10, authTimeoutMs = 10000, heartbeatIntervalMs = 25000 }) {
+        this.maxReconnect = maxReconnect;
+        this.authTimeoutMs = authTimeoutMs;
+        this.heartbeatIntervalMs = heartbeatIntervalMs;
         this.url = url;
         this.userId = userId;
         this.token = token;
@@ -121,7 +120,7 @@ export class ImWebSocket {
                     console.warn('[ImWS] 认证超时');
                     ws.close();
                 }
-            }, AUTH_TIMEOUT);
+            }, this.authTimeoutMs);
         };
 
         ws.onmessage = (event) => {
@@ -244,7 +243,7 @@ export class ImWebSocket {
         this._clearHeartbeat();
         this._heartbeatTimer = setInterval(() => {
             this.send(buildPingFrame(uuid()));
-        }, HEARTBEAT_INTERVAL);
+        }, this.heartbeatIntervalMs);
     }
 
     _clearHeartbeat() {
@@ -270,7 +269,7 @@ export class ImWebSocket {
         if (this._manualClose || this._authFailed) {
             return;
         }
-        if (this._reconnectAttempts >= MAX_RECONNECT) {
+        if (this._reconnectAttempts >= this.maxReconnect) {
             this.emit('reconnectFailed');
             return;
         }

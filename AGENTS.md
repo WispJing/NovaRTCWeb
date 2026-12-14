@@ -112,6 +112,7 @@ docs/               # 移动端 app 页面开发计划（状态：待开发，�
 
 ## 代码风格约定（沿用现状）
 
+- **业务常量**：不要定义模块级业务静态常量。类型优先使用协议枚举，业务参数放在配置或实例中；保留局部 `const`、共享技术资源和生成代码。
 - **语言与格式**：纯 JavaScript ESM；4 空格缩进、单引号、带分号、多行尾逗号；无格式化工具配置，保持一致即可。
 - **导入**：路径别名 `@` → `src`（vite.config.js 配置）；import 路径带 `.js` 后缀（如 `@/utils/storage.js`）。
 - **组件**：SFC 用 `<script setup>`（Composition API）；自研基础组件放 `components/animal/` 并以 `Ai` 前缀命名；`<style lang="less" scoped>`，类名 BEM 风格（`.ai-avatar__img`、`--online` 修饰）。

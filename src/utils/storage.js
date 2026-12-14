@@ -3,14 +3,24 @@
 
 import { isWindowsTauri } from './platform.js';
 
-const TOKEN_KEY = 'authToken';
-const USER_KEY = 'UserInfo';
-const SETTING_KEY = 'ImSetting';
-const LOGIN_ACCOUNT_KEY = 'LoginAccount';
+// 延迟访问浏览器存储，避免导入模块时触发存储权限异常。
+function storageEntry(getStorage, key) {
+    return {
+        read: () => getStorage().getItem(key),
+        write: (value) => getStorage().setItem(key, value),
+        remove: () => getStorage().removeItem(key),
+        removeLegacy: () => localStorage.removeItem(key),
+    };
+}
 
-function readJson(storage, key, fallback = null) {
+const tokenEntry = storageEntry(() => sessionStorage, 'authToken');
+const userEntry = storageEntry(() => sessionStorage, 'UserInfo');
+const settingEntry = storageEntry(() => localStorage, 'ImSetting');
+const accountEntry = storageEntry(() => localStorage, 'LoginAccount');
+
+function readJson(entry, fallback = null) {
     try {
-        const raw = storage.getItem(key);
+        const raw = entry.read();
         return raw ? JSON.parse(raw) : fallback;
     } catch {
         return fallback;
@@ -20,70 +30,69 @@ function readJson(storage, key, fallback = null) {
 // ---- 登录凭据 ----
 
 export function getToken() {
-    return sessionStorage.getItem(TOKEN_KEY) || '';
+    return tokenEntry.read() || '';
 }
 
 export function setToken(token) {
-    sessionStorage.setItem(TOKEN_KEY, token || '');
+    tokenEntry.write(token || '');
     // 清理旧版本遗留的跨标签页凭据，避免 JWT 继续保存在 localStorage。
-    localStorage.removeItem(TOKEN_KEY);
+    tokenEntry.removeLegacy();
 }
 
 // ---- 当前用户 ----
 
 export function getUserInfo() {
-    return readJson(sessionStorage, USER_KEY, null);
+    return readJson(userEntry);
 }
 
 export function setUserInfo(user) {
     if (user) {
-        sessionStorage.setItem(USER_KEY, JSON.stringify(user));
+        userEntry.write(JSON.stringify(user));
     } else {
-        sessionStorage.removeItem(USER_KEY);
+        userEntry.remove();
     }
-    localStorage.removeItem(USER_KEY);
+    userEntry.removeLegacy();
 }
 
 // 退出登录时清理全部凭据
 export function clearAuth() {
-    sessionStorage.removeItem(TOKEN_KEY);
-    sessionStorage.removeItem(USER_KEY);
+    tokenEntry.remove();
+    userEntry.remove();
     // 兼容清理旧版本曾写入 localStorage 的凭据。
-    localStorage.removeItem(TOKEN_KEY);
-    localStorage.removeItem(USER_KEY);
+    tokenEntry.removeLegacy();
+    userEntry.removeLegacy();
 }
 
 // ---- 个人设置（后端暂无设置接口，仅本地生效）----
 
-const DEFAULT_SETTING = {
-    sendKey: 'enter', // enter：回车发送；ctrlEnter：Ctrl+Enter 发送
-    sound: true, // 新消息声音提醒
-    browserNotify: false, // 浏览器桌面通知
-    closeToTray: isWindowsTauri(), // Windows 默认隐藏到托盘，已保存设置优先
-    theme: 'default',
-    fullscreen: false, // 主聊天页默认窗口化（true 为全屏）
-    conversationListWidth: 220,
-    chatInputHeight: 84,
-};
-
 export function getSetting() {
-    return { ...DEFAULT_SETTING, ...readJson(localStorage, SETTING_KEY, {}) };
+    return {
+        sendKey: 'enter', // enter：回车发送；ctrlEnter：Ctrl+Enter 发送
+        sound: true,
+        browserNotify: false,
+        closeToTray: isWindowsTauri(), // Windows 默认隐藏到托盘，已保存设置优先
+        theme: 'default',
+        fullscreen: false,
+        conversationListWidth: 220,
+        chatInputHeight: 84,
+        ...readJson(settingEntry, {}),
+    };
 }
 
 export function setSetting(setting) {
-    localStorage.setItem(SETTING_KEY, JSON.stringify(setting));
+    settingEntry.write(JSON.stringify(setting));
 }
 
 // ---- 记住账号 ----
 
 export function getLoginAccount() {
-    return localStorage.getItem(LOGIN_ACCOUNT_KEY) || '';
+    return accountEntry.read() || '';
 }
 
 export function setLoginAccount(userNum) {
     if (userNum) {
-        localStorage.setItem(LOGIN_ACCOUNT_KEY, userNum);
+        accountEntry.write(userNum);
     } else {
-        localStorage.removeItem(LOGIN_ACCOUNT_KEY);
+        accountEntry.remove();
     }
 }

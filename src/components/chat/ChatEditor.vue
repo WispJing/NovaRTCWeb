@@ -21,9 +21,7 @@ import { syncScreenshotAccess } from '@/utils/screenshot.js';
 import { screenshotBytes } from '@/utils/screenshotBytes.js';
 import { uploadFile } from '@/api/file.js';
 import {
-    ALLOWED_EXTENSIONS,
-    IMAGE_EXTENSIONS,
-    MAX_FILE_MB,
+    createUploadPolicy,
     getFileExtension,
     notifyInvalidFile,
     pickFile,
@@ -44,6 +42,7 @@ const props = defineProps({
 
 const emit = defineEmits(['send', 'send-image', 'send-text-image', 'send-attachment', 'cancel-reply', 'open-message-manager']);
 
+const upload = createUploadPolicy();
 const settingStore = useSettingStore();
 const editorPane = ref(null);
 const MIN_INPUT_HEIGHT = 64;
@@ -247,7 +246,7 @@ async function sendImagePick() {
     const chatId = props.chatId;
     const revision = draftRevision;
     const auth = captureAuth();
-    const file = await pickFile(toAccept(IMAGE_EXTENSIONS));
+    const file = await pickFile(toAccept(upload.imageExtensions));
     if (!file || !isCurrentAuth(auth) || busy.value || props.disabled || revision !== draftRevision || chatId !== props.chatId) return;
     addDraftImage(file);
 }
@@ -257,7 +256,7 @@ async function sendVideoPick() {
 }
 
 async function sendFilePick() {
-    await pickValidateUpload(ALLOWED_EXTENSIONS, 'file');
+    await pickValidateUpload(upload.allowedExtensions, 'file');
 }
 
 // 选择 → 前端校验 → 上传 → 按业务类型发送对应消息
@@ -268,7 +267,7 @@ async function pickValidateUpload(extensions, bizType) {
     const auth = captureAuth();
     const file = await pickFile(toAccept(extensions));
     if (!file || !isCurrentAuth(auth) || busy.value || revision !== draftRevision || chatId !== props.chatId || props.disabled) return;
-    const error = validateFile(file, extensions, MAX_FILE_MB);
+    const error = validateFile(file, extensions, upload.maxFileMB);
     if (error) {
         notifyInvalidFile(error);
         return;
@@ -325,7 +324,7 @@ async function voiceTool() {
     const auth = captureAuth();
     const file = await pickFile('.mp3');
     if (!file || !isCurrentAuth(auth) || busy.value || revision !== draftRevision || chatId !== props.chatId || props.disabled) return;
-    const error = validateFile(file, ['mp3'], MAX_FILE_MB);
+    const error = validateFile(file, ['mp3'], upload.maxFileMB);
     if (error) {
         notifyInvalidFile(error);
         return;
@@ -603,7 +602,7 @@ function closePreview() {
 
 function findImageFile(files) {
     return Array.from(files || []).find((file) =>
-        IMAGE_EXTENSIONS.includes(getFileExtension(file.name))
+        upload.imageExtensions.includes(getFileExtension(file.name))
     );
 }
 
@@ -635,7 +634,7 @@ function handlePaste(event) {
 }
 
 function addDraftImage(file) {
-    const error = validateFile(file, IMAGE_EXTENSIONS, MAX_FILE_MB);
+    const error = validateFile(file, upload.imageExtensions, upload.maxFileMB);
     if (error) {
         notifyInvalidFile(error);
         return false;

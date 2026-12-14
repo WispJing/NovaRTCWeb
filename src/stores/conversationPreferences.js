@@ -3,10 +3,8 @@ import { defineStore } from 'pinia';
 import { Notification } from 'animal-island-vue';
 import { useChatStore } from './chat.js';
 
-const PINNED_KEY_PREFIX = 'ImPinnedChats:';
-
 function pinnedKey(userId) {
-    return `${PINNED_KEY_PREFIX}${userId}`;
+    return `ImPinnedChats:${userId}`;
 }
 
 function readPinned(userId) {

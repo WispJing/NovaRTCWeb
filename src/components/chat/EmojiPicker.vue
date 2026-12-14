@@ -2,12 +2,13 @@
 // 表情面板（自包含 Unicode 表情，无外部素材依赖）
 
 import { onBeforeUnmount, onMounted, ref } from 'vue';
-import { EMOJI_GROUPS } from '@/utils/emoji.js';
+import { createEmojiGroups } from '@/utils/emoji.js';
 
 const emit = defineEmits(['select']);
 
 const panelRef = ref(null);
-const activeGroup = ref(EMOJI_GROUPS[0].name);
+const emojiGroups = createEmojiGroups();
+const activeGroup = ref(emojiGroups[0].name);
 
 function pick(emoji) {
     emit('select', emoji);
@@ -32,7 +33,7 @@ onBeforeUnmount(() => {
     <div ref="panelRef" class="emoji-picker">
         <div class="emoji-picker__tabs">
             <button
-                v-for="group in EMOJI_GROUPS"
+                v-for="group in emojiGroups"
                 :key="group.name"
                 class="emoji-picker__tab"
                 :class="{ 'emoji-picker__tab--active': activeGroup === group.name }"
@@ -42,7 +43,7 @@ onBeforeUnmount(() => {
             </button>
         </div>
         <div class="emoji-picker__grid">
-            <template v-for="group in EMOJI_GROUPS" :key="group.name">
+            <template v-for="group in emojiGroups" :key="group.name">
                 <template v-if="group.name === activeGroup">
                     <button
                         v-for="emoji in group.list"

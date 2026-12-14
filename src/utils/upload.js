@@ -3,20 +3,16 @@
 
 import { Notification } from 'animal-island-vue';
 
-// 后端允许的全部扩展名（小写）
-export const ALLOWED_EXTENSIONS = [
-    'jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp',
-    'mp4', 'mp3', 'wav',
-    'pdf', 'doc', 'docx', 'xls', 'xlsx', 'zip',
-];
-
-// 图片类扩展名（发送图片 / 头像 / 截图场景）
-export const IMAGE_EXTENSIONS = ['jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp'];
-
-// 单文件上限（MB），与后端 minio.max-file-size / spring multipart 对齐
-export const MAX_FILE_MB = 20;
-// 头像建议上限（MB），前端收紧
-export const MAX_AVATAR_MB = 5;
+// 各组件独立持有上传策略；单文件上限与后端对齐，头像另行收紧。
+export function createUploadPolicy() {
+    const imageExtensions = ['jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp'];
+    return {
+        imageExtensions,
+        allowedExtensions: [...imageExtensions, 'mp4', 'mp3', 'wav', 'pdf', 'doc', 'docx', 'xls', 'xlsx', 'zip'],
+        maxFileMB: 20,
+        maxAvatarMB: 5,
+    };
+}
 
 // 扩展名列表 → input accept 字符串
 export function toAccept(extensions) {
@@ -33,7 +29,7 @@ export function getFileExtension(fileName) {
 }
 
 // 校验文件扩展名与大小，返回错误文案；通过返回 ''
-export function validateFile(file, extensions, maxMB = MAX_FILE_MB) {
+export function validateFile(file, extensions, maxMB = createUploadPolicy().maxFileMB) {
     if (!file) {
         return '未选择文件';
     }

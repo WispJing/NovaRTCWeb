@@ -10,13 +10,17 @@ const { messageWindow } = getPlatform();
 const ready = ref(false);
 const connectionFailed = ref(false);
 const recalledIds = ref([]);
+const liveRecords = ref([]);
 let unsubscribe;
 let disposed = false;
 
 onMounted(async () => {
     try {
         // 必须先订阅再挂载列表，避免首个分页请求的回复丢失。
-        unsubscribe = await messageWindow.subscribe((ids) => { recalledIds.value = ids; });
+        unsubscribe = await messageWindow.subscribe({
+            onRecalls: (ids) => { recalledIds.value = ids; },
+            onMessages: (records) => { liveRecords.value = [...liveRecords.value, ...records]; },
+        });
         if (disposed) unsubscribe();
         else ready.value = true;
     } catch {
@@ -50,6 +54,7 @@ async function close() {
                 :load-snapshot="messageWindow.loadPage"
                 :locate-message="messageWindow.locateMessage"
                 :recalled-ids="recalledIds"
+                :live-records="liveRecords"
                 @close="close"
             />
             <p v-else class="message-manager-window__status" role="status">

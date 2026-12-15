@@ -14,6 +14,8 @@ const props = defineProps({
     loadSnapshot: { type: Function, required: true },
     locateMessage: { type: Function, default: null },
     recalledIds: { type: Array, default: () => [] },
+    // 宿主增量推送的新消息，按到达顺序传入；分页与实时事件可能重叠，统一按 messageId 去重。
+    liveRecords: { type: Array, default: () => [] },
 });
 const emit = defineEmits(['close']);
 const records = ref([]);
@@ -27,6 +29,7 @@ const loading = ref(false);
 const error = ref('');
 const chatTitle = ref('');
 const locatingId = ref('');
+const liveRevision = ref(0);
 let generation = 0;
 
 const types = [
@@ -65,7 +68,7 @@ const visible = computed(() => {
 });
 // 只对展示作虚拟化，筛选、全选和导出仍面向完整结果集。
 const { scrollRef, listRef, rows, padding, vMeasure, onScroll } = useVirtualMessages(() => visible.value, {
-    resetKey: () => [props.open, props.chatId, keyword.value, type.value, sender.value],
+    resetKey: () => [props.open, props.chatId, keyword.value, type.value, sender.value, liveRevision.value],
 });
 const visibleIds = computed(() => visible.value.map((message) => message.messageId).filter(Boolean));
 const allVisibleSelected = computed(() => {
@@ -124,6 +127,31 @@ watch(() => [props.open, props.chatId], () => {
     reset();
     if (canLoad()) loadMore();
 }, { immediate: true, flush: 'sync' });
+function appendLiveRecords(incoming) {
+    if (!Array.isArray(incoming) || !canLoad()) return;
+    const seen = new Set(records.value.map((message) => message.messageId).filter(Boolean));
+    const fresh = [];
+    for (const message of incoming) {
+        if (!message?.messageId || seen.has(message.messageId)) continue;
+        seen.add(message.messageId);
+        fresh.push(message);
+    }
+    if (!fresh.length) return;
+    // 新消息始终是最新的记录；用户正在顶部查看时跟随新消息，翻阅旧记录时保持原阅读锚点。
+    if (!scrollRef.value || scrollRef.value.scrollTop <= 1) liveRevision.value += 1;
+    const merged = [...records.value];
+    for (const message of fresh.slice().reverse()) {
+        const timestamp = Number.isFinite(message.timestamp) ? message.timestamp : null;
+        let index = 0;
+        if (timestamp !== null) {
+            const older = merged.findIndex((item) => !Number.isFinite(item.timestamp) || item.timestamp < timestamp);
+            index = older < 0 ? merged.length : older;
+        }
+        merged.splice(index, 0, message);
+    }
+    records.value = merged;
+}
+watch(() => props.liveRecords, appendLiveRecords, { immediate: true, flush: 'sync' });
 onBeforeUnmount(reset);
 function toggleVisible() {
     const ids = new Set(visibleIds.value);

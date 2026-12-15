@@ -18,7 +18,7 @@ import AiAttachmentPreview from '@/components/animal/AiAttachmentPreview.vue';
 import { useScreenshot } from '@/composables/useScreenshot.js';
 import { useVoiceMessage } from '@/composables/useVoiceMessage.js';
 import { getPlatform } from '@/platform/index.js';
-import { loadManagerPage } from '@/utils/messageManagerWindow.js';
+import { createManagerLiveCursor, loadManagerPage, readManagerLiveRecords } from '@/utils/messageManagerWindow.js';
 import { uploadFile } from '@/api/file.js';
 import {
     createUploadPolicy,
@@ -107,6 +107,8 @@ const emojiOpen = ref(false);
 const moreRef = ref(null);
 const moreTrigger = ref(null);
 const messageManagerOpen = ref(false);
+const managerLiveRecords = ref([]);
+let managerLiveCursor = null;
 const messagePlaceholder = '输入消息，或选择、拖入、粘贴一张图片';
 
 function closeMore(restoreFocus = false) {
@@ -142,6 +144,23 @@ function openMessageManager() {
     if (capabilities.standaloneMessageWindow) emit('open-message-manager', props.chatId);
     else messageManagerOpen.value = true;
 }
+
+function resetManagerLive() {
+    managerLiveCursor = messageManagerOpen.value && props.chatId
+        ? createManagerLiveCursor(chatStore, props.chatId)
+        : null;
+    managerLiveRecords.value = [];
+}
+watch([messageManagerOpen, () => props.chatId], resetManagerLive, { flush: 'sync' });
+watch(
+    () => (chatStore.messagesByChat[props.chatId] || []).map((message) => message.messageId || ''),
+    () => {
+        if (!managerLiveCursor || managerLiveCursor.chatId !== props.chatId) return;
+        const records = readManagerLiveRecords(chatStore, managerLiveCursor, false);
+        if (records.length) managerLiveRecords.value = [...managerLiveRecords.value, ...records];
+    },
+    { flush: 'sync' },
+);
 
 function loadManagerSnapshot(before, isCurrent) {
     // 禁言或断线不影响查看历史；过期请求不能把撤回结果写回新会话。
@@ -607,6 +626,7 @@ function addDraftImage(file) {
             :locate-message="locateMessage"
             :load-snapshot="loadManagerSnapshot"
             :recalled-ids="chatStore.recalledMessageIdsByChat[chatId]"
+            :live-records="managerLiveRecords"
             @close="messageManagerOpen = false"
         />
 

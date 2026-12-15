@@ -37,10 +37,11 @@ export function createMessageWindowClient(sessionId) {
         else request.resolve(page);
     }
 
-    async function subscribe(onRecalls) {
+    async function subscribe({ onRecalls, onMessages }) {
         const unsubscribe = await listenNative('message-manager:update', (payload) => {
             if (!connected) return;
             if (payload.kind === 'recalls') onRecalls(payload.messageIds);
+            else if (payload.kind === 'messages' && Array.isArray(payload.records)) onMessages(payload.records);
             else if (payload.kind === 'page') settle(payload.requestId, payload.page);
             else settle(payload.requestId, null, new PlatformError('UNAVAILABLE', '历史消息加载失败'));
         }, { target: 'message-manager' });

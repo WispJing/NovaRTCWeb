@@ -522,8 +522,9 @@ function pending(key) {
     }
 }
 
-.msg-row__line:hover .msg-actions,
-.msg-row__line:focus-within .msg-actions {
+// 整行（含头像和气泡两侧留白）均可唤出快捷操作，键盘聚焦时同样保留。
+.msg-row:hover .msg-actions,
+.msg-row:focus-within .msg-actions {
     opacity: 1;
     pointer-events: auto;
 }

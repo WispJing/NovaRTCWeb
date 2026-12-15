@@ -61,15 +61,16 @@ const replyTo = ref(null);
 const forwardSource = ref(null);
 const forwardTarget = ref('');
 const messageListRef = ref(null);
-const locatingMessage = ref(false);
+const locatingChatId = ref('');
 let conversationRevision = 0;
 watch(() => [chatStore.currentChatId, userStore.token], () => { conversationRevision += 1; }, { flush: 'sync' });
 
 async function locateChatMessage(chatId, messageId, isRequestCurrent) {
-    if (!chatId || !messageId || !chatStore.findChat(chatId) || locatingMessage.value) return false;
+    if (!chatId || !messageId || !chatStore.findChat(chatId) || locatingChatId.value) return false;
     const revision = conversationRevision;
     const isCurrent = () => !homeDisposed && revision === conversationRevision && isRequestCurrent();
-    locatingMessage.value = true;
+    // 只暂停目标会话的自动跟随，等待历史请求期间切去其他会话仍应显示末条。
+    locatingChatId.value = chatId;
     try {
         const found = await chatStore.ensureHistoryMessage(chatId, messageId, isCurrent);
         if (!found || !isCurrent() || !chatStore.findChat(chatId)) return false;
@@ -80,11 +81,13 @@ async function locateChatMessage(chatId, messageId, isRequestCurrent) {
         // 定位不调用 openChat，避免查看一条旧消息时将整个会话标为已读。
         chatStore.currentChatId = chatId;
         const locatedRevision = conversationRevision;
+        const canFocus = () => !homeDisposed && locatedRevision === conversationRevision && isRequestCurrent();
         await nextTick();
-        return !homeDisposed && locatedRevision === conversationRevision && isRequestCurrent()
-            && !!messageListRef.value?.focusMessage(messageId);
+        // 虚拟列表要先挂载目标窗口；等待实际聚焦后再解除定位期间的标读保护。
+        if (!canFocus()) return false;
+        return (await messageListRef.value?.focusMessage(messageId, canFocus)) === true;
     } finally {
-        locatingMessage.value = false;
+        locatingChatId.value = '';
     }
 }
 
@@ -312,7 +315,7 @@ async function confirmLogout() {
                 />
                 <MessageList
                     ref="messageListRef"
-                    :locating="locatingMessage"
+                    :locating="locatingChatId === currentChat.chatId"
                     @click.capture="groupPanelOpen = false"
                     :messages="chatStore.currentMessages"
                     :chat="currentChat"

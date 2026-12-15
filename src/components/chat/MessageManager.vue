@@ -3,6 +3,7 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { Button, Checkbox, Image, Input, Notification, Select } from 'animal-island-vue';
 import AiAvatar from '@/components/animal/AiAvatar.vue';
+import { useVirtualMessages } from './useVirtualMessages.js';
 import { getHistorySnapshot } from '@/api/chat.js';
 import { normalizeHistory } from '@/im/messageCodec.js';
 import { useChatStore } from '@/stores/chat.js';
@@ -70,8 +71,15 @@ const visible = computed(() => {
         && (!query || summary(message).toLocaleLowerCase().includes(query))
     );
 });
+// 只对展示作虚拟化，筛选、全选和导出仍面向完整结果集。
+const { scrollRef, listRef, rows, padding, vMeasure, onScroll } = useVirtualMessages(() => visible.value, {
+    resetKey: () => [props.open, props.chatId, keyword.value, type.value, sender.value],
+});
 const visibleIds = computed(() => visible.value.map((message) => message.messageId).filter(Boolean));
-const allVisibleSelected = computed(() => visibleIds.value.length > 0 && visibleIds.value.every((id) => selected.value.includes(id)));
+const allVisibleSelected = computed(() => {
+    const chosen = new Set(selected.value);
+    return visibleIds.value.length > 0 && visibleIds.value.every((id) => chosen.has(id));
+});
 
 function reset() {
     generation += 1;
@@ -193,47 +201,53 @@ function showImage(message) {
                     <p class="message-manager__hint">点击消息定位 · 仅导出文本摘要，不含附件及其链接</p>
                 </div>
             </header>
-            <section class="message-manager__list" tabindex="0" aria-label="历史消息列表" aria-live="polite" :aria-busy="loading">
-                <div
-                    v-for="(message, index) in visible"
-                    :key="message.messageId || `missing-${index}`"
-                    class="message-manager__item"
-                    :class="{ 'message-manager__item--locatable': locateMessage && message.messageId }"
-                    @click="locate(message.messageId)"
-                >
-                    <div v-if="message.messageId" @click.stop>
-                        <Checkbox v-model="selected" :options="[{ label: '选择', value: message.messageId }]" size="small" />
-                    </div>
-                    <AiAvatar :name="message.sender?.username || '用户'" :src="message.sender?.avatarUrl || ''" :size="32" />
-                    <div class="message-manager__body">
-                        <div class="message-manager__meta">
-                            <strong>{{ message.sender?.username || '未知发送者' }}</strong>
-                            <span>{{ labels[message.type] || '其他' }}</span>
-                            <span>{{ Number.isFinite(message.timestamp) ? new Date(message.timestamp).toLocaleString() : '' }}</span>
+            <section ref="scrollRef" class="message-manager__list" tabindex="0" aria-label="历史消息列表" :aria-busy="loading" @scroll.passive="onScroll">
+                <div ref="listRef" :style="padding" role="list">
+                    <div
+                        v-for="{ message, index, key } in rows"
+                        :key="key"
+                        v-measure="index"
+                        role="listitem"
+                        :aria-posinset="index + 1"
+                        :aria-setsize="visible.length"
+                        class="message-manager__item"
+                        :class="{ 'message-manager__item--locatable': locateMessage && message.messageId }"
+                        @click="locate(message.messageId)"
+                    >
+                        <div v-if="message.messageId" @click.stop>
+                            <Checkbox v-model="selected" :options="[{ label: '选择', value: message.messageId }]" size="small" />
                         </div>
-                        <div v-if="!showImage(message) || message.text" class="message-manager__content">{{ showImage(message) ? message.text : summary(message) }}</div>
-                        <div v-if="showImage(message)" class="message-manager__image">
-                            <Image
-                                :key="message.imageUrl"
-                                :src="message.imageUrl"
-                                :alt="message.imageDescription || '聊天图片'"
-                                :width="112"
-                                :height="80"
-                                color="default"
-                                :preview="false"
-                                lazy
-                            />
+                        <AiAvatar :name="message.sender?.username || '用户'" :src="message.sender?.avatarUrl || ''" :size="32" />
+                        <div class="message-manager__body">
+                            <div class="message-manager__meta">
+                                <strong>{{ message.sender?.username || '未知发送者' }}</strong>
+                                <span>{{ labels[message.type] || '其他' }}</span>
+                                <span>{{ Number.isFinite(message.timestamp) ? new Date(message.timestamp).toLocaleString() : '' }}</span>
+                            </div>
+                            <div v-if="!showImage(message) || message.text" class="message-manager__content">{{ showImage(message) ? message.text : summary(message) }}</div>
+                            <div v-if="showImage(message)" class="message-manager__image">
+                                <Image
+                                    :key="message.imageUrl"
+                                    :src="message.imageUrl"
+                                    :alt="message.imageDescription || '聊天图片'"
+                                    :width="112"
+                                    :height="80"
+                                    color="default"
+                                    :preview="false"
+                                    lazy
+                                />
+                            </div>
                         </div>
+                        <button
+                            v-if="locateMessage && message.messageId"
+                            type="button"
+                            class="message-manager__locate"
+                            :disabled="!!locatingId"
+                            @click.stop="locate(message.messageId)"
+                        >{{ locatingId === message.messageId ? '定位中…' : '定位' }}</button>
                     </div>
-                    <button
-                        v-if="locateMessage && message.messageId"
-                        type="button"
-                        class="message-manager__locate"
-                        :disabled="!!locatingId"
-                        @click.stop="locate(message.messageId)"
-                    >{{ locatingId === message.messageId ? '定位中…' : '定位' }}</button>
                 </div>
-                <p v-if="!visible.length && !loading" class="message-manager__empty">{{ error || (desktop || chatId ? '已加载范围内没有匹配消息。' : '请选择会话。') }}</p>
+                <p v-if="!visible.length && !loading" class="message-manager__empty" role="status">{{ error || (desktop || chatId ? '已加载范围内没有匹配消息。' : '请选择会话。') }}</p>
             </section>
             <footer class="message-manager__footer">
                 <div class="message-manager__pagination">
@@ -328,9 +342,11 @@ function showImage(message) {
 
     // 仅列表滚动：min-height: 0 允许它让出头尾所需的空间。
     &__list {
+        position: relative;
         flex: 1 1 0;
         min-height: 0;
         overflow-y: auto;
+        overflow-anchor: none;
         overscroll-behavior-y: contain;
         border: 1px solid var(--border);
         border-radius: var(--r-sm);
@@ -339,7 +355,7 @@ function showImage(message) {
     &__list:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
     &__empty { padding: 8px 16px; color: var(--text-muted); font-size: 12px; }
     &__item { display: flex; gap: 8px; padding: 8px 16px; border-bottom: 1px solid var(--border); }
-    &__item:last-child { border-bottom: 0; }
+    &__item:last-child { border-bottom-color: transparent; }
     &__item--locatable { cursor: pointer; }
     &__item--locatable:hover, &__item--locatable:focus-within { background: var(--primary-bg); }
     &__image {

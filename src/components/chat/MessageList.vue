@@ -1,9 +1,10 @@
 <script setup>
-// 消息列表：时间分组、自动滚动到底、上拉加载更早消息、可见且到底时标记已读
+// 消息列表：按完整历史下标分组和预览，只渲染可视窗口，可见且到底时标记已读。
 
-import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import MessageBubble from './MessageBubble.vue';
 import ChatImageViewer from './ChatImageViewer.vue';
+import { useVirtualMessages } from './useVirtualMessages.js';
 import AiEmpty from '@/components/animal/AiEmpty.vue';
 import { formatMessageTime } from '@/utils/time.js';
 import { useChatStore } from '@/stores/chat.js';
@@ -21,28 +22,38 @@ const props = defineProps({
 
 const emit = defineEmits(['loadOlder', 'forward', 'quote']);
 
-const scrollRef = ref(null);
-const stickBottom = ref(true);
+const {
+    scrollRef, listRef, rows, padding, vMeasure, onScroll, atBottom, centerMessage, stopFollowing,
+} = useVirtualMessages(() => props.messages, {
+    resetKey: () => props.chat?.chatId,
+    // 自己发送始终跟随；对方消息仅在原本就靠近底部时跟随。前插历史不触发此策略。
+    followTail: (last, nearBottom) => !props.locating && (nearBottom || !!last.localId || last.sender?.userId === props.myId),
+    onTop: loadOlder,
+    onBottom: tryMarkRead,
+});
 const imageViewer = ref(null);
 const highlightedId = ref('');
 let highlightTimer;
-let restoreScrollTimer;
-let scrollRevision = 0;
 
-function focusMessage(messageId) {
-    const el = scrollRef.value;
-    const target = el?.querySelector(`[data-msg-id="${CSS.escape(messageId)}"]`);
-    if (!target) return false;
+function loadOlder() {
+    if (!props.hasMore || props.loading || props.locating) return;
+    // 一屏能容纳所有消息时顶部也是底部，主动翻页应保持原消息的位置而不是继续贴底。
+    stopFollowing();
+    emit('loadOlder');
+}
 
-    scrollRevision += 1;
-    clearTimeout(restoreScrollTimer);
+function onWheel(event) {
+    // 正常上滚由 onTop 处理；已经到顶或内容不足一屏时不会再产生 scroll 事件。
+    if (!event.ctrlKey && event.deltaY < 0 && scrollRef.value?.scrollTop <= 1) loadOlder();
+}
+
+async function focusMessage(messageId, isCurrent = () => true) {
+    const target = await centerMessage(messageId, isCurrent);
+    if (!target || !isCurrent()) return false;
+
     clearTimeout(highlightTimer);
     highlightedId.value = messageId;
     target.focus({ preventScroll: true });
-    // 只滚动聊天列表，不带动外层页面；定位优先于列表默认的平滑滚动。
-    const offset = target.getBoundingClientRect().top - el.getBoundingClientRect().top;
-    el.scrollTo({ top: el.scrollTop + offset - (el.clientHeight - target.offsetHeight) / 2, behavior: 'instant' });
-    stickBottom.value = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
     highlightTimer = setTimeout(() => { highlightedId.value = ''; }, 2500);
     return true;
 }
@@ -65,49 +76,14 @@ function showTimeDivider(index) {
     return cur.timestamp - prev.timestamp > 5 * 60 * 1000;
 }
 
-function scrollToBottom() {
-    nextTick(() => {
-        const el = scrollRef.value;
-        if (el && !props.locating) {
-            el.scrollTop = el.scrollHeight;
-        }
-    });
-}
-
 // 已读判定（对齐 QQ/微信）：新消息真正被看到才算已读，即窗口可见且视图停留在底部
 function tryMarkRead() {
     const chat = props.chat;
     if (props.locating || !chat || !chat.unreadCount) return;
     if (chatStore.mainHiddenToTray || document.visibilityState !== 'visible') return;
-    if (!stickBottom.value) return;
+    if (!atBottom()) return;
     chatStore.markRead(chat.chatId);
 }
-
-function onScroll() {
-    const el = scrollRef.value;
-    if (!el) return;
-    // 距离底部 80px 内视为跟随
-    stickBottom.value = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
-    // 滚动到底部 = 新消息被看到，补标已读
-    tryMarkRead();
-}
-
-// 新消息到达：自己发送的消息始终滚动到底；收到的消息仅在用户停留底部时跟随
-watch(
-    () => props.messages.length,
-    (len) => {
-        if (!len || props.locating) return;
-        const last = props.messages[len - 1];
-        const mine = !!(last && last.sender && last.sender.userId === props.myId);
-        if (mine || stickBottom.value) {
-            // 滚动到底后视图即处于底部，同步跟随状态供已读判定使用
-            stickBottom.value = true;
-            scrollToBottom();
-            tryMarkRead();
-        }
-    },
-    { flush: 'post' }
-);
 
 // 回到前台：视图已在底部（新消息可见）才补标已读，否则等用户滚动到底部
 function onVisibilityChange() {
@@ -131,49 +107,20 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
     document.removeEventListener('visibilitychange', onVisibilityChange);
-    scrollRevision += 1;
-    clearTimeout(restoreScrollTimer);
     clearTimeout(highlightTimer);
 });
 
-// 切换会话：直接到底部
-watch(
-    () => props.chat && props.chat.chatId,
-    () => {
-        imageViewer.value?.close();
-        highlightedId.value = '';
-        clearTimeout(highlightTimer);
-        if (props.locating) return;
-        stickBottom.value = true;
-        scrollToBottom();
-    }
-);
-
-// 加载更早消息后保持可视位置（简单处理：加载完回到原顶部消息）
-async function loadOlder() {
-    const el = scrollRef.value;
-    const firstId = props.messages[0]?.messageId;
-    const chatId = props.chat?.chatId;
-    const revision = scrollRevision;
-    emit('loadOlder');
-    await nextTick();
-    // 等待父级更新后定位
-    if (revision !== scrollRevision) return;
-    clearTimeout(restoreScrollTimer);
-    restoreScrollTimer = setTimeout(() => {
-        if (!el || !firstId || props.locating || chatId !== props.chat?.chatId) return;
-        const target = el.querySelector(`[data-msg-id="${CSS.escape(firstId)}"]`);
-        if (target) {
-            target.scrollIntoView();
-        }
-    }, 50);
-}
+watch(() => props.chat?.chatId, () => {
+    imageViewer.value?.close();
+    highlightedId.value = '';
+    clearTimeout(highlightTimer);
+});
 </script>
 
 <template>
-    <div ref="scrollRef" class="msg-list" @scroll.passive="onScroll">
+    <div ref="scrollRef" class="msg-list" @scroll.passive="onScroll" @wheel.passive="onWheel">
         <div v-if="hasMore" class="msg-list__more">
-            <button class="msg-list__more-btn" :disabled="loading" @click="loadOlder">
+            <button class="msg-list__more-btn" :disabled="loading || locating" @click="loadOlder">
                 {{ loading ? '加载中…' : '加载更早的消息' }}
             </button>
         </div>
@@ -188,37 +135,47 @@ async function loadOlder() {
             description="发送第一条消息，开始聊天吧"
         />
 
-        <template v-for="(message, index) in messages" :key="message.messageId || message.localId || index">
-            <div v-if="showTimeDivider(index)" class="msg-list__time">
-                {{ formatMessageTime(message.timestamp) }}
-            </div>
+        <div ref="listRef" :style="padding" role="list" aria-label="聊天消息">
             <div
-                :data-msg-id="message.messageId"
-                :class="{ 'msg-list__target': highlightedId && highlightedId === message.messageId }"
-                tabindex="-1"
+                v-for="{ message, index, key } in rows"
+                :key="key"
+                v-measure="index"
+                role="listitem"
+                :aria-posinset="index + 1"
+                :aria-setsize="messages.length"
             >
-                <MessageBubble
-                    :message="message"
-                    :my-id="myId"
-                    :show-name="chat && chat.chatType === 'group'"
-                    @preview-image="previewImage(index)"
-                    @forward="emit('forward', $event)"
-                    @quote="emit('quote', $event)"
-                />
+                <div v-if="showTimeDivider(index)" class="msg-list__time">
+                    {{ formatMessageTime(message.timestamp) }}
+                </div>
+                <div
+                    :data-msg-id="message.messageId"
+                    :class="{ 'msg-list__target': highlightedId && highlightedId === message.messageId }"
+                    tabindex="-1"
+                >
+                    <MessageBubble
+                        :message="message"
+                        :my-id="myId"
+                        :show-name="chat && chat.chatType === 'group'"
+                        @preview-image="previewImage(index)"
+                        @forward="emit('forward', $event)"
+                        @quote="emit('quote', $event)"
+                    />
+                </div>
             </div>
-        </template>
+        </div>
         <ChatImageViewer ref="imageViewer" />
     </div>
 </template>
 
 <style lang="less" scoped>
 .msg-list {
+    position: relative;
     flex: 1;
     min-height: 0;
     overflow-x: hidden;
     overflow-y: auto;
     padding: 16px 20px;
-    scroll-behavior: smooth;
+    overflow-anchor: none;
 
     &__target {
         border-radius: var(--r-sm);

@@ -1,33 +1,65 @@
-// 桌面消息管理桥：主窗口固定会话、代查历史并处理已下发消息的定位。
+// 消息管理只在主窗口查询历史。页内面板直接消费快照，独立窗口仅接收展示所需的字段。
 import { onBeforeUnmount, watch } from 'vue';
 import { Notification } from 'animal-island-vue';
-import { invoke } from '@tauri-apps/api/core';
-import { listen } from '@tauri-apps/api/event';
 import { normalizeHistory } from '@/im/messageCodec.js';
+import { getPlatform } from '@/platform/index.js';
 import { getToken } from '@/utils/storage.js';
 
+export async function loadManagerPage(chatStore, chatId, before, isCurrent) {
+    const page = await chatStore.historySnapshot(chatId, before, 50);
+    // 合并撤回会更新 Store，必须先丢弃已关闭、切换账号或切换会话前的请求。
+    if (!isCurrent()) return null;
+    if (!page || !chatStore.findChat(chatId)) throw new Error('会话已失效');
+    const { standaloneMessageWindow } = getPlatform().capabilities;
+    const records = (page.records || []).filter((record) => record.chatId === chatId).map((record) => {
+        const item = chatStore.applyKnownRecall(normalizeHistory(record));
+        const timestamp = record.serverTime ? item.timestamp : null;
+        // 页内定位可按上界重取原页。跨窗只发送展示字段，定位上界由主窗单独保存。
+        if (!standaloneMessageWindow) return { ...item, pageBefore: before, timestamp };
+        const recalled = item.type === 'recall';
+        const hasImage = item.type === 'image' || item.type === 'textAndImage';
+        return {
+            messageId: item.messageId,
+            type: item.type,
+            text: recalled ? '' : item.text,
+            imageUrl: hasImage && /^https?:\/\//i.test(item.imageUrl) ? item.imageUrl : '',
+            imageDescription: recalled ? '' : item.imageDescription,
+            fileName: recalled ? '' : item.fileName,
+            sender: item.sender,
+            timestamp,
+        };
+    });
+    return { records, nextBeforeChatSeq: page.nextBeforeChatSeq, hasMore: !!page.hasMore };
+}
+
 export function useMessageManagerWindow(chatStore, userStore, onLocate) {
+    const { messageWindow } = getPlatform();
     let active = null;
     let opening = false;
-    const unlisteners = [];
     let disposed = false;
 
     function isCurrent(session) {
         return !!session && active === session && userStore.token === session.token && getToken() === session.token;
     }
 
-    function publish(session, message) {
-        return invoke('publish_message_manager', { sessionId: session.id, message });
-    }
-
-    function stopListening() {
-        unlisteners.splice(0).forEach((unlisten) => { unlisten().catch(() => {}); });
+    function detach() {
+        const session = active;
+        active = null;
+        session?.unsubscribe?.();
+        return session;
     }
 
     function close() {
-        const session = active;
-        active = null;
-        if (session) invoke('close_message_manager', { sessionId: session.id }).catch(() => {});
+        const session = detach();
+        if (session) messageWindow.close(session.id).catch(() => {});
+    }
+
+    function onClosed({ sessionId, startupTimedOut }) {
+        if (active?.id !== sessionId) return;
+        detach();
+        if (startupTimedOut) {
+            Notification.warning({ message: '消息管理器启动超时', description: '请重新打开消息管理器。', position: 'topRight' });
+        }
     }
 
     async function reply({ sessionId, requestId, beforeChatSeq }) {
@@ -36,40 +68,16 @@ export function useMessageManagerWindow(chatStore, userStore, onLocate) {
         session.loading = true;
         let message;
         try {
-            const page = await chatStore.historySnapshot(session.chatId, beforeChatSeq, 50);
-            if (!isCurrent(session)) return;
-            if (!page || !chatStore.findChat(session.chatId)) throw new Error('会话已失效');
-            const records = (page.records || []).filter((record) => record.chatId === session.chatId).map((record) => {
-                const item = chatStore.applyKnownRecall(normalizeHistory(record));
-                const recalled = item.type === 'recall';
-                const hasImage = item.type === 'image' || item.type === 'textAndImage';
-                return {
-                    messageId: item.messageId,
-                    type: item.type,
-                    text: recalled ? '' : item.text,
-                    imageUrl: hasImage && /^https?:\/\//i.test(item.imageUrl) ? item.imageUrl : '',
-                    imageDescription: recalled ? '' : item.imageDescription,
-                    fileName: recalled ? '' : item.fileName,
-                    sender: item.sender,
-                    timestamp: record.serverTime ? item.timestamp : null,
-                };
-            });
-            message = {
-                kind: 'page', requestId,
-                page: {
-                    records,
-                    chatTitle: session.chatTitle,
-                    nextBeforeChatSeq: page.nextBeforeChatSeq,
-                    hasMore: !!page.hasMore,
-                },
-            };
+            const page = await loadManagerPage(chatStore, session.chatId, beforeChatSeq, () => isCurrent(session));
+            if (!page) return;
+            message = { kind: 'page', requestId, page: { ...page, chatTitle: session.chatTitle } };
         } catch {
             message = { kind: 'error', requestId };
         } finally {
             session.loading = false;
         }
         if (!isCurrent(session)) return;
-        const publication = publish(session, message).then(() => {
+        const publication = messageWindow.publish(session.id, message).then(() => {
             if (message.kind !== 'page' || !isCurrent(session)) return;
             for (const { messageId } of message.page.records) {
                 // 仅信任主窗实际发出的分页上界，不接受子窗传入任意会话或定位游标。
@@ -99,19 +107,15 @@ export function useMessageManagerWindow(chatStore, userStore, onLocate) {
         } catch {
             // 失败统一由子窗提示；主窗不因失败聚焦。
         }
-        await invoke('complete_message_manager_locate', { sessionId, requestId, located: located && canLocate() })
-            .catch(() => {});
+        await messageWindow.completeLocate(sessionId, requestId, located && canLocate()).catch(() => {});
     }
 
     async function open(chatId) {
         if (disposed || opening || !chatId || !userStore.token) return;
-        if (active) {
-            await invoke('open_message_manager', { sessionId: active.id });
-            return;
-        }
-        opening = true;
-        const session = {
-            id: Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join(''),
+        // 重复打开仅聚焦原窗口，不能把旧窗的请求切换到新选中的聊天会话。
+        const creating = !active;
+        const session = active || {
+            id: messageWindow.createSessionId(),
             chatId,
             chatTitle: chatStore.findChat(chatId)?.title || '',
             token: userStore.token,
@@ -120,106 +124,43 @@ export function useMessageManagerWindow(chatStore, userStore, onLocate) {
             publications: new Set(),
         };
         active = session;
+        opening = true;
         try {
-            if (!unlisteners.length) {
-                unlisteners.push(await listen('message-manager:page-request', ({ payload }) => { void reply(payload); }, { target: 'main' }));
-                unlisteners.push(await listen('message-manager:locate-request', ({ payload }) => { void locate(payload); }, { target: 'main' }));
-                unlisteners.push(await listen('message-manager:closed', ({ payload }) => {
-                    if (active?.id !== payload.sessionId) return;
-                    active = null;
-                    if (payload.startupTimedOut) {
-                        Notification.warning({ message: '消息管理器启动超时', description: '请重新打开消息管理器。', position: 'topRight' });
-                    }
-                }, { target: 'main' }));
+            if (creating) {
+                const unsubscribe = await messageWindow.subscribe({ onPage: reply, onLocate: locate, onClosed });
+                if (active !== session) return unsubscribe();
+                session.unsubscribe = unsubscribe;
             }
-            if (!isCurrent(session)) return;
-            await invoke('open_message_manager', { sessionId: session.id });
+            if (!isCurrent(session)) return close();
+            await messageWindow.open(session.id);
             // 关闭可能早于原生窗口创建完成，补做一次仅针对该会话的关闭。
-            if (!isCurrent(session)) await invoke('close_message_manager', { sessionId: session.id }).catch(() => {});
+            if (!isCurrent(session)) {
+                if (active === session) detach();
+                await messageWindow.close(session.id).catch(() => {});
+            }
         } catch (error) {
-            if (active === session) close();
-            stopListening();
+            if (active !== session) return;
+            if (creating) close();
             throw error;
         } finally {
             opening = false;
-            if (disposed) stopListening();
         }
     }
 
-    watch(() => userStore.token, close, { flush: 'sync' });
-    watch(() => chatStore.conversations, (conversations, previous) => {
-        const chatId = active?.chatId;
-        if (chatId && previous?.some((chat) => chat.chatId === chatId)
-            && !conversations.some((chat) => chat.chatId === chatId)) close();
+    watch([() => userStore.token, () => userStore.userId], close, { flush: 'sync' });
+    watch(() => chatStore.conversations.map((chat) => chat.chatId), (ids) => {
+        if (active && !ids.includes(active.chatId)) close();
     });
     watch(() => chatStore.recalledMessageIdsByChat, () => {
         const session = active;
         if (isCurrent(session)) {
             const ids = chatStore.recalledMessageIdsByChat[session.chatId] || [];
-            publish(session, { kind: 'recalls', messageIds: [...ids] }).catch(() => {});
+            messageWindow.publish(session.id, { kind: 'recalls', messageIds: [...ids] }).catch(() => {});
         }
     }, { deep: true });
     onBeforeUnmount(() => {
         disposed = true;
         close();
-        stopListening();
     });
     return { open };
-}
-
-// 子窗口先订阅结果，再发分页请求；不读取或写入登录凭据。
-export async function connectMessageManagerWindow(sessionId, onRecalls) {
-    const pending = new Map();
-    let sequence = 0;
-    let disposed = false;
-    const unlisten = await listen('message-manager:update', ({ payload }) => {
-        if (payload.kind === 'recalls') {
-            onRecalls(payload.messageIds);
-            return;
-        }
-        const request = pending.get(payload.requestId);
-        if (!request) return;
-        pending.delete(payload.requestId);
-        clearTimeout(request.timer);
-        if (payload.kind === 'page') request.resolve(payload.page);
-        else request.reject(new Error('历史消息加载失败'));
-    }, { target: 'message-manager' });
-    return {
-        loadPage(beforeChatSeq) {
-            if (disposed) return Promise.reject(new Error('窗口已关闭'));
-            const requestId = ++sequence;
-            return new Promise((resolve, reject) => {
-                function fail(error) {
-                    const request = pending.get(requestId);
-                    if (!request) return;
-                    clearTimeout(request.timer);
-                    pending.delete(requestId);
-                    reject(error);
-                }
-                const timer = setTimeout(() => fail(new Error('历史消息加载超时')), 35000);
-                pending.set(requestId, { resolve, reject, timer });
-                invoke('request_message_manager_page', {
-                    sessionId, requestId, beforeChatSeq: beforeChatSeq == null ? null : String(beforeChatSeq),
-                }).catch(fail);
-            });
-        },
-        async locateMessage(messageId) {
-            if (disposed || typeof messageId !== 'string' || !messageId) return false;
-            try {
-                const located = await invoke('request_message_manager_locate', { sessionId, messageId });
-                return !disposed && located === true;
-            } catch {
-                return false;
-            }
-        },
-        dispose() {
-            disposed = true;
-            unlisten().catch(() => {});
-            for (const { reject, timer } of pending.values()) {
-                clearTimeout(timer);
-                reject(new Error('窗口已关闭'));
-            }
-            pending.clear();
-        },
-    };
 }

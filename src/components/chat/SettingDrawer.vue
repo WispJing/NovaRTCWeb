@@ -3,21 +3,20 @@
 // 头像修改已对接后端（上传 avatar + /api/user/update-avatar）；
 // 昵称等资料修改后端待补；快捷键/声音/浏览器通知为本地设置
 
-import { ref } from 'vue';
+import { onBeforeUnmount, ref } from 'vue';
 import { Button, Drawer, Notification, Radio, Switch } from 'animal-island-vue';
 import AiAvatar from '@/components/animal/AiAvatar.vue';
+import { getPlatform } from '@/platform/index.js';
 import { useUserStore } from '@/stores/user.js';
 import { useSettingStore } from '@/stores/setting.js';
 import { pendingFeature } from '@/utils/pending.js';
-import { isWindowsTauri } from '@/utils/platform.js';
 import { requestNotifyPermission } from '@/utils/notify.js';
 import { uploadFile } from '@/api/file.js';
 import { updateAvatar } from '@/api/user.js';
-import { setUserInfo } from '@/utils/storage.js';
+import { getToken, setUserInfo } from '@/utils/storage.js';
 import {
     createUploadPolicy,
     notifyInvalidFile,
-    pickFile,
     toAccept,
     validateFile,
 } from '@/utils/upload.js';
@@ -31,16 +30,27 @@ const emit = defineEmits(['update:open']);
 
 const userStore = useUserStore();
 const settingStore = useSettingStore();
-const showTraySetting = isWindowsTauri();
+const platform = getPlatform();
 
 // 头像上传进行中
 const avatarUploading = ref(false);
+const lifetime = new AbortController();
+onBeforeUnmount(() => lifetime.abort());
 
 // 更换头像：选图 → 上传（bizType=avatar）→ 后端按 fileId 落库 → 本地同步
 async function changeAvatar() {
     if (avatarUploading.value || !userStore.userInfo) return;
-    const file = await pickFile(toAccept(upload.imageExtensions));
-    if (!file) return;
+    const { token, userId } = userStore;
+    const isCurrent = () => !lifetime.signal.aborted && !!token && token === getToken()
+        && token === userStore.token && userId === userStore.userId;
+    let file;
+    try {
+        file = await platform.files.pick(toAccept(upload.imageExtensions), lifetime.signal);
+    } catch {
+        if (isCurrent()) Notification.error({ message: '无法选择头像文件', position: 'topRight' });
+        return;
+    }
+    if (!file || !isCurrent() || avatarUploading.value) return;
     const error = validateFile(file, upload.imageExtensions, upload.maxAvatarMB);
     if (error) {
         notifyInvalidFile(error);
@@ -49,7 +59,9 @@ async function changeAvatar() {
     avatarUploading.value = true;
     try {
         const uploaded = await uploadFile(file, 'avatar');
+        if (!isCurrent()) return;
         const result = await updateAvatar(uploaded.fileId);
+        if (!isCurrent()) return;
         userStore.userInfo = { ...userStore.userInfo, avatarUrl: result.avatarUrl };
         setUserInfo(userStore.userInfo);
         Notification.success({
@@ -163,7 +175,7 @@ function close() {
                         @update:model-value="toggleBrowserNotify"
                     />
                 </div>
-                <div v-if="showTraySetting" class="setting__row">
+                <div v-if="platform.capabilities.tray" class="setting__row">
                     <span>关闭到托盘</span>
                     <Switch
                         :model-value="settingStore.closeToTray"

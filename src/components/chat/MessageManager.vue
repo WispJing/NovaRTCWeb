@@ -1,28 +1,21 @@
 <script setup>
-// 当前会话消息管理：检索无已读副作用的历史快照，展示图片并跳转到原消息。
+// 页内面板与独立窗口共用的快照视图；由宿主提供分页、撤回和定位，不加载登录态或聊天 Store。
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { Button, Checkbox, Image, Input, Notification, Select } from 'animal-island-vue';
 import AiAvatar from '@/components/animal/AiAvatar.vue';
 import { useVirtualMessages } from './useVirtualMessages.js';
-import { getHistorySnapshot } from '@/api/chat.js';
-import { normalizeHistory } from '@/im/messageCodec.js';
-import { useChatStore } from '@/stores/chat.js';
-import { useUserStore } from '@/stores/user.js';
 import { pendingFeature } from '@/utils/pending.js';
 import { downloadBlob } from '@/utils/download.js';
 
 const props = defineProps({
     open: { type: Boolean, default: false },
     chatId: { type: String, default: '' },
-    // 独立窗口使用主窗口代理返回的已规范化记录，不读取本地登录态。
-    loadSnapshot: { type: Function, default: null },
+    standalone: { type: Boolean, default: false },
+    loadSnapshot: { type: Function, required: true },
     locateMessage: { type: Function, default: null },
     recalledIds: { type: Array, default: () => [] },
 });
 const emit = defineEmits(['close']);
-const desktop = !!props.loadSnapshot;
-const chatStore = desktop ? null : useChatStore();
-const userStore = desktop ? null : useUserStore();
 const records = ref([]);
 const selected = ref([]);
 const keyword = ref('');
@@ -46,7 +39,6 @@ const types = [
 const labels = Object.fromEntries(types.map((item) => [item.key, item.label]));
 // 撤回通知可能晚于快照返回；展示和导出都使用最新的已知撤回状态。
 const safeRecords = computed(() => {
-    if (!desktop) return records.value.map((message) => chatStore.applyKnownRecall(message));
     const recalled = new Set(props.recalledIds);
     return records.value.map((message) => recalled.has(message.messageId)
         ? { ...message, type: 'recall', text: '', imageUrl: '', imageDescription: '', fileName: '' }
@@ -96,46 +88,39 @@ function reset() {
     error.value = '';
 }
 function canLoad() {
-    return props.open && (desktop || (props.chatId && userStore.userId && userStore.token));
+    return props.open && (props.standalone || !!props.chatId);
 }
 
 async function loadMore() {
     if (loading.value || !canLoad()) return;
     const requestGeneration = generation;
-    const chatId = props.chatId;
+    const isCurrent = () => requestGeneration === generation;
     const before = cursor.value;
     loading.value = true;
     error.value = '';
     try {
-        const page = await (desktop ? props.loadSnapshot(before) : getHistorySnapshot(chatId, before, 50));
-        if (requestGeneration !== generation) return;
+        const page = await props.loadSnapshot(before, isCurrent);
+        if (!isCurrent() || !page) return;
         if (page.hasMore && (page.nextBeforeChatSeq == null || String(page.nextBeforeChatSeq) === String(before))) {
             throw new Error('历史分页游标无效');
         }
         const seen = new Set(records.value.map((item) => item.messageId).filter(Boolean));
-        const incoming = (page.records || []).map((record) => desktop ? record : ({
-            ...normalizeHistory(record),
-            // 原页被聊天窗口淘汰后可按同一上界直接重取，无需从最新页逐页回溯。
-            pageBefore: before,
-            // 缺失服务端时间时不以当前时间冒充消息时间。
-            timestamp: record.serverTime ? new Date(record.serverTime).getTime() : NaN,
-        })).filter((item) => {
-            if (!desktop && item.chatId !== chatId) return false;
+        const incoming = (page.records || []).filter((item) => {
             if (item.messageId && seen.has(item.messageId)) return false;
             if (item.messageId) seen.add(item.messageId);
             return true;
         });
         records.value = [...records.value, ...incoming];
-        if (desktop) chatTitle.value = page.chatTitle || '';
+        chatTitle.value = page.chatTitle || '';
         cursor.value = page.nextBeforeChatSeq;
         hasMore.value = !!page.hasMore;
     } catch {
-        if (requestGeneration === generation) error.value = '历史消息加载失败，请重试。';
+        if (isCurrent()) error.value = '历史消息加载失败，请重试。';
     } finally {
-        if (requestGeneration === generation) loading.value = false;
+        if (isCurrent()) loading.value = false;
     }
 }
-watch(() => [props.open, props.chatId, userStore?.userId, userStore?.token], () => {
+watch(() => [props.open, props.chatId], () => {
     reset();
     if (canLoad()) loadMore();
 }, { immediate: true, flush: 'sync' });
@@ -155,7 +140,7 @@ async function locate({ messageId, pageBefore }) {
         const found = await props.locateMessage(messageId, isCurrent, pageBefore);
         if (!isCurrent()) return;
         if (!found) throw new Error('未找到原消息');
-        if (!desktop) emit('close');
+        if (!props.standalone) emit('close');
     } catch {
         if (isCurrent()) Notification.warning({ message: '未能定位原消息', description: '消息可能已不可用，请重试。', position: 'topRight' });
     } finally {
@@ -185,12 +170,12 @@ function showImage(message) {
 </script>
 
 <template>
-    <Teleport to="body" :disabled="desktop">
-        <section v-if="open" class="message-manager" :class="{ 'message-manager--desktop': desktop }" role="dialog" aria-labelledby="message-manager-title" @keydown.esc.stop="!$event.defaultPrevented && emit('close')">
+    <Teleport to="body" :disabled="standalone">
+        <section v-if="open" class="message-manager" :class="{ 'message-manager--standalone': standalone }" role="dialog" aria-labelledby="message-manager-title" @keydown.esc.stop="!$event.defaultPrevented && emit('close')">
             <header class="message-manager__header">
                 <div class="message-manager__heading">
                     <h2 id="message-manager-title" :title="chatTitle || undefined">消息管理<span v-if="chatTitle"> · {{ chatTitle }}</span></h2>
-                    <button v-if="!desktop" type="button" class="message-manager__close" aria-label="关闭消息管理器" @click="emit('close')">×</button>
+                    <button v-if="!standalone" type="button" class="message-manager__close" aria-label="关闭消息管理器" @click="emit('close')">×</button>
                 </div>
                 <div class="message-manager__filters">
                     <Input v-model="keyword" class="message-manager__search" size="small" placeholder="搜索已加载消息" allow-clear aria-label="搜索已加载消息" />
@@ -249,7 +234,7 @@ function showImage(message) {
                         >{{ locatingId === message.messageId ? '定位中…' : '定位' }}</button>
                     </div>
                 </div>
-                <p v-if="!visible.length && !loading" class="message-manager__empty" role="status">{{ error || (desktop || chatId ? '已加载范围内没有匹配消息。' : '请选择会话。') }}</p>
+                <p v-if="!visible.length && !loading" class="message-manager__empty" role="status">{{ error || (standalone || chatId ? '已加载范围内没有匹配消息。' : '请选择会话。') }}</p>
             </section>
             <footer class="message-manager__footer">
                 <div class="message-manager__pagination">
@@ -291,7 +276,7 @@ function showImage(message) {
     color: var(--text-body);
     font-size: 14px;
 
-    &--desktop {
+    &--standalone {
         position: static;
         transform: none;
         width: 100%;

@@ -1,4 +1,4 @@
-// 文件上传通用工具：选择、校验、大小格式化
+// 文件上传通用工具：类型白名单、校验、大小格式化
 // 扩展名白名单与后端 minio.allowed-extensions 保持一致（wav 为桌面录音产物）
 
 import { Notification } from 'animal-island-vue';
@@ -50,36 +50,6 @@ export function notifyInvalidFile(errorMessage) {
         description: errorMessage,
         position: 'topRight',
         duration: 2.5,
-    });
-}
-
-// 打开系统文件选择框，返回选中的 File；取消返回 null
-export function pickFile(accept) {
-    return new Promise((resolve) => {
-        const input = document.createElement('input');
-        input.type = 'file';
-        input.accept = accept || '';
-        input.style.display = 'none';
-        input.onchange = () => {
-            const file = input.files && input.files[0] ? input.files[0] : null;
-            input.remove();
-            resolve(file);
-        };
-        // 部分浏览器取消选择不会触发 change，用 focus 回归兜底
-        window.addEventListener(
-            'focus',
-            () => {
-                setTimeout(() => {
-                    if (input.parentNode) {
-                        input.remove();
-                        resolve(null);
-                    }
-                }, 500);
-            },
-            { once: true }
-        );
-        document.body.appendChild(input);
-        input.click();
     });
 }
 

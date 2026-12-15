@@ -1,5 +1,4 @@
-// 双向历史分页与 Tauri 主窗的 SQLite 缓存。只持久化服务端确认的记录，不缓存凭据、待发帧或附件字节。
-import { invoke } from '@tauri-apps/api/core';
+// 双向历史分页与增量同步。只持久化服务端确认的记录，不缓存凭据、待发帧或附件字节。
 import { getHistorySnapshot, syncHistory } from '@/api/chat.js';
 
 // 服务端决定完整页的成员及顺序；不能把本地最大序号当成已经连续同步的水位。
@@ -46,60 +45,66 @@ export async function syncHistoryPage(chatId, { before, after, limit, silent }, 
 }
 
 export class MessageCache {
-    constructor(userId, hasChat) {
-        this.owner = JSON.stringify([import.meta.env.VITE_API_BASE || window.location.origin, userId]);
+    constructor(storage, hasChat) {
+        this.storage = storage;
         this.hasChat = hasChat;
-        this.queue = Promise.resolve();
         this.pending = new Set();
         this.inFlight = new Map();
         this.revisions = new Map();
-        this.enabled = true;
+        this.closed = false;
     }
 
-    // IPC 顺序与主窗事件顺序一致；磁盘不可用时本次登录退回无副作用快照。
-    run(chat, operation) {
-        const task = this.queue.then(() => {
-            if (!this.enabled) return null;
-            return invoke('message_cache', { owner: this.owner, chat, operation });
-        }).catch(() => {
-            this.enabled = false;
-            console.warn('[IM] 本地消息缓存不可用，改用在线历史快照');
+    // 仅存储故障降级；服务端拒绝、同步校验失败仍由上层处理。
+    async access(operation) {
+        if (!this.storage) return null;
+        try {
+            return await operation(this.storage);
+        } catch {
+            if (this.storage) {
+                this.disableStorage();
+                console.warn('[IM] 本地消息缓存不可用，改用在线历史快照');
+            }
             return null;
-        });
-        this.queue = task;
-        return task;
+        }
+    }
+
+    disableStorage() {
+        this.storage?.close();
+        this.storage = null;
+        clearTimeout(this.timer);
+        this.pending.clear();
     }
 
     close() {
         this.closed = true;
-        clearTimeout(this.timer);
-        this.pending.clear();
+        this.disableStorage();
     }
 
     remove(chatId) {
         this.revisions.set(chatId, (this.revisions.get(chatId) || 0) + 1);
         this.pending.delete(chatId);
         this.inFlight.delete(chatId);
-        this.run(chatId, { op: 'remove' });
+        this.access((storage) => storage.remove(chatId));
     }
 
     markRead(chatId, ids) {
-        if (ids.size && this.hasChat(chatId)) this.run(chatId, { op: 'read', ids: [...ids] });
+        if (ids.size && this.hasChat(chatId)) this.access((storage) => storage.markRead(chatId, ids));
     }
 
     recall(chatId, id) {
-        if (this.hasChat(chatId)) this.run(chatId, { op: 'recall', id });
+        if (this.hasChat(chatId)) this.access((storage) => storage.recall(chatId, id));
     }
 
     async page(chatId, options) {
         const { before, after, limit, preview, silent } = options;
         const revision = this.revisions.get(chatId);
         const current = () => !this.closed && revision === this.revisions.get(chatId) && this.hasChat(chatId);
-        const local = await this.run(chatId, {
-            op: 'page', before: before ? String(before) : null, after: after ? String(after) : null, limit,
-        });
+        const local = await this.access((storage) => storage.page(chatId, { before, after, limit }));
         if (!current()) return null;
-        if (!local) return after ? syncHistoryPage(chatId, options) : getHistorySnapshot(chatId, before, limit, silent);
+        if (!local) {
+            const page = after ? await syncHistoryPage(chatId, options) : await getHistorySnapshot(chatId, before, limit, silent);
+            return current() ? page : null;
+        }
         const cached = local.records;
         if (cached.length) preview?.(cached);
         try {
@@ -107,13 +112,14 @@ export class MessageCache {
             if (!current()) return null;
             // 命中的不可变正文不重复写盘；初始化仍须将首屏和起始水位放在同一事务。
             const records = local.head === '0' ? page.records : page.records.filter((item) => !cached.includes(item));
-            if (records.length) await this.run(chatId, { op: 'save', records, latest: !before && !after, after: null });
+            if (records.length) await this.access((storage) => storage.save(chatId, records, { latest: !before && !after }));
             return current() ? page : null;
         } catch (error) {
             if (!current()) return null;
             if (!after && (error.response?.status === 404 || error.response?.status === 405)) {
-                this.enabled = false;
-                return getHistorySnapshot(chatId, before, limit, silent);
+                this.disableStorage();
+                const page = await getHistorySnapshot(chatId, before, limit, silent);
+                return current() ? page : null;
             }
             // 只在传输失败时保留本地历史。业务拒绝、权限变化和无效响应不能伪装为同步成功。
             if (!silent && error.isAxiosError && !error.response && cached.length) {
@@ -125,7 +131,7 @@ export class MessageCache {
     }
 
     async reconcile(chats) {
-        const heads = await this.run('', { op: 'heads', chats: chats.map((chat) => chat.chatId) });
+        const heads = await this.access((storage) => storage.heads(chats.map((chat) => chat.chatId)));
         if (!heads || this.closed) return;
         for (const { chatId, lastChatSeq } of chats) {
             if (lastChatSeq && lastChatSeq !== heads[chatId]) this.schedule(chatId);
@@ -134,7 +140,7 @@ export class MessageCache {
 
     // WS 帧没有 chatSeq。合并一小段时间内的收发确认，以服务端序号落库，绝不以客户端时间推进。
     schedule(chatId) {
-        if (!this.enabled || this.closed || !this.hasChat(chatId)) return;
+        if (!this.storage || !this.hasChat(chatId)) return;
         this.pending.add(chatId);
         if (!this.timer && !this.running) this.timer = setTimeout(() => this.drain(), 200);
     }
@@ -142,7 +148,7 @@ export class MessageCache {
     async drain() {
         this.timer = null;
         this.running = true;
-        while (this.pending.size && this.enabled && !this.closed) {
+        while (this.pending.size && this.storage) {
             await this.flush(this.pending.values().next().value);
         }
         this.running = false;
@@ -163,8 +169,8 @@ export class MessageCache {
 
     async advance(chatId) {
         const revision = this.revisions.get(chatId);
-        const current = () => this.enabled && !this.closed && this.hasChat(chatId) && this.revisions.get(chatId) === revision;
-        const local = await this.run(chatId, { op: 'page', before: null, limit: 1 });
+        const current = () => this.storage && this.hasChat(chatId) && this.revisions.get(chatId) === revision;
+        const local = await this.access((storage) => storage.page(chatId, { limit: 1 }));
         if (!current() || !local) return;
         if (local.head === '0') {
             // 新账号只初始化最近一页，不遍历整个会话历史。
@@ -181,7 +187,7 @@ export class MessageCache {
                 await this.page(chatId, { limit: 20, silent: true });
                 return;
             }
-            await this.run(chatId, { op: 'save', records: page.records, latest: false, after });
+            await this.access((storage) => storage.save(chatId, page.records, { after }));
             if (!page.hasMore) return;
             after = page.records.at(-1).chatSeq;
         }

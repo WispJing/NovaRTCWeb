@@ -1,12 +1,14 @@
 <script setup>
-// 独立截图窗口：冻结图只读，选区及标注使用原始物理像素；仅用户确认时通过 Tauri raw body 输出 PNG。
+// 独立截图窗口：冻结图只读，选区及标注使用原始物理像素；仅用户确认时提交 PNG。
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
 import { Button, Input } from 'animal-island-vue';
-import { invoke } from '@tauri-apps/api/core';
-import { screenshotBytes } from '@/utils/screenshotBytes.js';
+import { getPlatform } from '@/platform/index.js';
 import 'animal-island-vue/style';
 import '@/styles/animal-tokens.less';
 
+const { screenshotOverlay } = getPlatform();
+const lifetime = new AbortController();
+const { signal } = lifetime;
 const MAX_OUTPUT_BYTES = 20 * 1024 * 1024;
 const stage = ref(null);
 const screenshotCanvas = ref(null);
@@ -59,7 +61,6 @@ let pendingImage = null;
 let annotations = [];
 let history = [];
 let gesture = null;
-let disposed = false;
 let resizeObserver = null;
 let previousBodyOverflow = '';
 
@@ -220,7 +221,7 @@ function handles(rect) {
 }
 
 function renderOverlay() {
-    if (!loaded.value || disposed || !overlayCanvas.value) return;
+    if (!loaded.value || signal.aborted || !overlayCanvas.value) return;
     const context = canvasContext(overlayCanvas.value);
     context.clearRect(0, 0, imageWidth, imageHeight);
     const rect = selection.value;
@@ -309,7 +310,7 @@ function onPointerDown(event) {
 }
 
 function confirmText(event) {
-    if (event?.isComposing || !textDraft.value || busy.value || disposed || !textValue.value.trim()) return;
+    if (event?.isComposing || !textDraft.value || busy.value || signal.aborted || !textValue.value.trim()) return;
     const { mark, before } = textDraft.value;
     mark.text = textValue.value.slice(0, 2000);
     saveHistory(before);
@@ -455,24 +456,23 @@ function preventContextMenu(event) {
 }
 
 async function cancelScreenshot(reason = null) {
-    if (busy.value || disposed) return;
+    if (busy.value || signal.aborted) return;
     busy.value = true;
     abortGesture();
     let accepted = false;
     try {
-        const failureReason = typeof reason === 'string' ? reason : null;
-        await invoke('cancel_screenshot', { reason: failureReason });
+        await screenshotOverlay.cancel(typeof reason === 'string' ? reason : null);
         accepted = true;
     } catch (cause) {
-        if (!disposed) error.value = `取消失败：${describeError(cause)}，请重试取消。`;
+        if (!signal.aborted) error.value = `取消失败：${describeError(cause)}，请重试取消。`;
     } finally {
         // 原生侧接收后等待窗口销毁，防止重复确认或取消。
-        if (!disposed) busy.value = accepted;
+        if (!signal.aborted) busy.value = accepted;
     }
 }
 
 async function completeScreenshot() {
-    if (!loaded.value || !selection.value || busy.value || gesture || textDraft.value || disposed) return;
+    if (!loaded.value || !selection.value || busy.value || gesture || textDraft.value || signal.aborted) return;
     busy.value = true;
     error.value = '';
     let output = null;
@@ -492,22 +492,18 @@ async function completeScreenshot() {
         const blob = await new Promise((resolve, reject) => {
             output.toBlob(value => value ? resolve(value) : reject(new Error('PNG 编码失败')), 'image/png');
         });
-        if (disposed) return;
+        if (signal.aborted) return;
         if (blob.size > MAX_OUTPUT_BYTES) throw new Error('截图 PNG 超过 20MB，请缩小选区后重试');
-        const buffer = await blob.arrayBuffer();
-        if (disposed) return;
-        if (!buffer.byteLength || buffer.byteLength > MAX_OUTPUT_BYTES) throw new Error('截图大小无效或超过 20MB');
-        // ArrayBuffer 必须作为第二参数直接传入，而非 JSON 对象或数字数组。
-        await invoke('complete_screenshot', buffer);
+        await screenshotOverlay.complete(blob, signal);
         accepted = true;
     } catch (cause) {
-        if (!disposed) error.value = `完成失败：${describeError(cause)}`;
+        if (!signal.aborted) error.value = `完成失败：${describeError(cause)}`;
     } finally {
         if (output) {
             output.width = 0;
             output.height = 0;
         }
-        if (!disposed) busy.value = accepted;
+        if (!signal.aborted) busy.value = accepted;
     }
 }
 
@@ -519,7 +515,7 @@ async function decodeImage(blob) {
             // 部分 WebView 不支持 PNG ImageBitmap，降级为 Blob URL，不生成 base64。
         }
     }
-    if (disposed) throw new Error('截图窗口已关闭');
+    if (signal.aborted) throw new Error('截图窗口已关闭');
     imageUrl = URL.createObjectURL(blob);
     return new Promise((resolve, reject) => {
         const image = new Image();
@@ -552,19 +548,17 @@ onMounted(async () => {
         resizeObserver.observe(stage.value);
     }
     try {
-        const info = await invoke('screenshot_info');
-        if (disposed) return;
+        const info = await screenshotOverlay.getInfo();
+        if (signal.aborted) return;
         imageWidth = Number(info.width);
         imageHeight = Number(info.height);
         if (!Number.isSafeInteger(imageWidth) || !Number.isSafeInteger(imageHeight) || imageWidth < 1 || imageHeight < 1) {
             throw new Error('截图物理尺寸无效');
         }
-        const response = await invoke('screenshot_image');
-        if (disposed) return;
-        const buffer = screenshotBytes(response);
-        if (!buffer.byteLength) throw new Error('截图未返回有效的原始二进制数据');
-        const image = await decodeImage(new Blob([buffer], { type: 'image/png' }));
-        if (disposed) {
+        const blob = await screenshotOverlay.getImage();
+        if (signal.aborted) return;
+        const image = await decodeImage(blob);
+        if (signal.aborted) {
             image.close?.();
             return;
         }
@@ -581,9 +575,9 @@ onMounted(async () => {
         renderOverlay();
         await nextTick();
         // 隐藏 WebView 可能暂停 rAF；同步绘制成功并提交 Vue 更新后立即通知原生侧显示。
-        if (!disposed) await invoke('screenshot_ready');
+        if (!signal.aborted) await screenshotOverlay.ready();
     } catch (cause) {
-        if (!disposed) {
+        if (!signal.aborted) {
             error.value = `截图加载失败：${describeError(cause)}`;
             // 初始化失败时窗口可能仍隐藏，主动取消并通知主窗口，不依赖用户看到错误面板。
             await cancelScreenshot(describeError(cause));
@@ -597,7 +591,7 @@ onMounted(async () => {
 });
 
 onBeforeUnmount(() => {
-    disposed = true;
+    lifetime.abort();
     abortGesture();
     window.removeEventListener('keydown', onKeyDown);
     window.removeEventListener('resize', onResize);

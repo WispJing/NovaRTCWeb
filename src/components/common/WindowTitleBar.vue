@@ -1,58 +1,43 @@
 <script setup>
-// 自定义标题栏（仅 Tauri 桌面端渲染）：拖拽区 + 最小化/最大化/关闭
-import { onBeforeUnmount, onMounted, ref } from 'vue';
-import { getCurrentWindow } from '@tauri-apps/api/window';
+// 自定义标题栏：仅负责交互，主窗和消息管理子窗分别提供自己的关闭操作。
+import { Notification } from 'animal-island-vue';
+import { useWindowState } from '@/composables/useWindowState.js';
+import { getPlatform } from '@/platform/index.js';
 
 const props = defineProps({
     title: { type: String, default: 'NovaRTC' },
-    closeAction: { type: Function, default: null },
+    closeAction: { type: Function, required: true },
 });
 
-const win = getCurrentWindow();
-const maximized = ref(false);
-let unlistenResized = null;
+const controls = getPlatform().window;
+const maximized = useWindowState();
 
-async function refreshMaximized() {
-    maximized.value = await win.isMaximized();
-}
-
-onMounted(async () => {
-    await refreshMaximized();
-    unlistenResized = await win.onResized(refreshMaximized);
-});
-
-onBeforeUnmount(() => {
-    if (unlistenResized) unlistenResized();
-});
-
-function handleMinimize() {
-    win.minimize();
-}
-function handleToggleMaximize() {
-    win.toggleMaximize();
-}
-function handleClose() {
-    if (props.closeAction) props.closeAction();
-    else win.close();
+async function run(action) {
+    try {
+        await action();
+    } catch (error) {
+        console.warn('[Window] 窗口操作失败', error);
+        Notification.error({ message: '窗口操作失败', position: 'topRight' });
+    }
 }
 </script>
 
 <template>
-    <div class="win-titlebar" data-tauri-drag-region>
-        <div class="win-titlebar__title" data-tauri-drag-region>
+    <div class="win-titlebar" v-bind="controls.dragRegion">
+        <div class="win-titlebar__title" v-bind="controls.dragRegion">
             <span class="win-titlebar__logo" />
             {{ title }}
         </div>
         <div class="win-titlebar__actions">
-            <button class="win-titlebar__btn" title="最小化" @click="handleMinimize">─</button>
+            <button class="win-titlebar__btn" title="最小化" @click="run(controls.minimize)">─</button>
             <button
                 class="win-titlebar__btn"
                 :title="maximized ? '窗口化' : '最大化'"
-                @click="handleToggleMaximize"
+                @click="run(controls.toggleMaximize)"
             >
                 {{ maximized ? '🗔' : '🗖' }}
             </button>
-            <button class="win-titlebar__btn win-titlebar__btn--close" title="关闭" @click="handleClose">
+            <button class="win-titlebar__btn win-titlebar__btn--close" title="关闭" @click="run(props.closeAction)">
                 ✕
             </button>
         </div>

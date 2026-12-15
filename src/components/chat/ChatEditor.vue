@@ -7,7 +7,7 @@
 // - 截图：仅桌面端，xcap 冻结截图 → 独立覆盖层框选/标注 → 加入输入区
 // - 输入区支持选择/拖拽/粘贴图片，与文字组成一条消息
 
-import { onMounted, onUnmounted, ref, useId, watch } from 'vue';
+import { onBeforeUnmount, onMounted, onUnmounted, ref, useId, watch } from 'vue';
 import { Button, Notification, Tooltip } from 'animal-island-vue';
 import EmojiPicker from './EmojiPicker.vue';
 import MessageManager from './MessageManager.vue';
@@ -15,16 +15,15 @@ import { useGroupMentions } from './useGroupMentions.js';
 import { usePaneResize } from './usePaneResize.js';
 import AiAvatar from '@/components/animal/AiAvatar.vue';
 import AiAttachmentPreview from '@/components/animal/AiAttachmentPreview.vue';
-import { pendingFeature } from '@/utils/pending.js';
-import { isTauri } from '@/utils/platform.js';
-import { syncScreenshotAccess } from '@/utils/screenshot.js';
-import { screenshotBytes } from '@/utils/screenshotBytes.js';
+import { useScreenshot } from '@/composables/useScreenshot.js';
+import { useVoiceMessage } from '@/composables/useVoiceMessage.js';
+import { getPlatform } from '@/platform/index.js';
+import { loadManagerPage } from '@/utils/messageManagerWindow.js';
 import { uploadFile } from '@/api/file.js';
 import {
     createUploadPolicy,
     getFileExtension,
     notifyInvalidFile,
-    pickFile,
     toAccept,
     validateFile,
 } from '@/utils/upload.js';
@@ -42,6 +41,8 @@ const props = defineProps({
 
 const emit = defineEmits(['send', 'send-image', 'send-text-image', 'send-attachment', 'cancel-reply', 'open-message-manager']);
 
+const platform = getPlatform();
+const { capabilities } = platform;
 const upload = createUploadPolicy();
 const settingStore = useSettingStore();
 const editorPane = ref(null);
@@ -73,16 +74,32 @@ onUnmounted(() => paneObserver?.disconnect());
 
 const chatStore = useChatStore();
 const userStore = useUserStore();
+let disposed = false;
 let authRevision = 0;
-watch(() => userStore.token, () => { authRevision += 1; }, { flush: 'sync' });
+let draftRevision = 0;
+watch([() => userStore.token, () => userStore.userId], () => { authRevision += 1; }, { flush: 'sync' });
 
 function captureAuth() {
     return { token: getToken(), revision: authRevision };
 }
 
 function isCurrentAuth(auth) {
-    return !screenshotDisposed && !!auth.token && auth.token === getToken()
+    return !disposed && !!userStore.userId && !!auth.token && auth.token === getToken()
         && auth.token === userStore.token && auth.revision === authRevision;
+}
+
+// 切换会话后 Store 可能先于组件属性变化；即使切回原会话，旧草稿仍然失效。
+function captureChatGuard() {
+    const auth = captureAuth();
+    const revision = draftRevision;
+    const chatId = props.chatId;
+    return () => !!chatId && chatId === props.chatId && chatId === chatStore.currentChatId
+        && revision === draftRevision && isCurrentAuth(auth);
+}
+
+function captureDraftGuard() {
+    const valid = captureChatGuard();
+    return () => !props.disabled && valid();
 }
 
 const text = ref('');
@@ -90,7 +107,6 @@ const emojiOpen = ref(false);
 const moreRef = ref(null);
 const moreTrigger = ref(null);
 const messageManagerOpen = ref(false);
-const desktop = isTauri();
 const messagePlaceholder = '输入消息，或选择、拖入、粘贴一张图片';
 
 function closeMore(restoreFocus = false) {
@@ -123,9 +139,17 @@ onMounted(() => document.addEventListener('pointerdown', onOutsidePointer, true)
 onUnmounted(() => document.removeEventListener('pointerdown', onOutsidePointer, true));
 
 function openMessageManager() {
-    if (desktop) emit('open-message-manager', props.chatId);
+    if (capabilities.standaloneMessageWindow) emit('open-message-manager', props.chatId);
     else messageManagerOpen.value = true;
 }
+
+function loadManagerSnapshot(before, isCurrent) {
+    // 禁言或断线不影响查看历史；过期请求不能把撤回结果写回新会话。
+    const valid = captureChatGuard();
+    const canApply = () => messageManagerOpen.value && isCurrent() && valid();
+    return canApply() ? loadManagerPage(chatStore, props.chatId, before, canApply) : null;
+}
+
 const editorRef = ref(null);
 
 // 上传进行中（禁用工具按钮防重复）
@@ -138,26 +162,9 @@ const {
     pasteText, onClipboard, onPickerKeydown, onEditorKeydown, getMentions,
 } = useGroupMentions({ props, text, editorRef, busy, chatStore, userStore });
 
-// ---- 桌面录音状态 ----
-const recording = ref(false);
-const recordSeconds = ref(0);
-let recorderModule = null;
-let recordTimer = null;
-let recordRevision = 0;
-let recordStarting = false;
-
-// ---- 发送前预览（截图/录音）----
-const previewOpen = ref(false);
-const previewKind = ref('image');
-const previewUrl = ref('');
-const previewDuration = ref(0);
-const previewSending = ref(false);
-let previewFile = null;
-
 // 当前协议的图文消息只包含一张图片，图片在发送时才上传。
 const draftImageUrl = ref('');
 let draftImage = null;
-let draftRevision = 0;
 
 function clearDraftImage() {
     if (draftImageUrl.value) URL.revokeObjectURL(draftImageUrl.value);
@@ -241,32 +248,23 @@ function mentionHermes() {
 
 // ---- 选择文件上传发送 ----
 
-async function sendImagePick() {
-    if (props.disabled || busy.value) return;
-    const chatId = props.chatId;
-    const revision = draftRevision;
-    const auth = captureAuth();
-    const file = await pickFile(toAccept(upload.imageExtensions));
-    if (!file || !isCurrentAuth(auth) || busy.value || props.disabled || revision !== draftRevision || chatId !== props.chatId) return;
-    addDraftImage(file);
-}
+let picker = null;
 
-async function sendVideoPick() {
-    await pickValidateUpload(['mp4'], 'video');
-}
-
-async function sendFilePick() {
-    await pickValidateUpload(upload.allowedExtensions, 'file');
-}
-
-// 选择 → 前端校验 → 上传 → 按业务类型发送对应消息
-async function pickValidateUpload(extensions, bizType) {
-    if (props.disabled || busy.value) return;
-    const chatId = props.chatId;
-    const revision = draftRevision;
-    const auth = captureAuth();
-    const file = await pickFile(toAccept(extensions));
-    if (!file || !isCurrentAuth(auth) || busy.value || revision !== draftRevision || chatId !== props.chatId || props.disabled) return;
+async function pickForDraft(extensions, bizType) {
+    const valid = captureDraftGuard();
+    if (!valid() || busy.value || picker) return;
+    picker = new AbortController();
+    let file;
+    try {
+        file = await platform.files.pick(toAccept(extensions), picker.signal);
+    } catch {
+        if (valid()) Notification.error({ message: '选择文件失败', description: '请重试', position: 'topRight' });
+        return;
+    } finally {
+        picker = null;
+    }
+    if (!file || !valid() || busy.value) return;
+    if (bizType === 'image') return addDraftImage(file);
     const error = validateFile(file, extensions, upload.maxFileMB);
     if (error) {
         notifyInvalidFile(error);
@@ -275,29 +273,32 @@ async function pickValidateUpload(extensions, bizType) {
     await uploadAndSend(file, bizType);
 }
 
+const sendImagePick = () => pickForDraft(upload.imageExtensions, 'image');
+const sendVideoPick = () => pickForDraft(['mp4'], 'video');
+const sendFilePick = () => pickForDraft(upload.allowedExtensions, 'file');
+
 async function uploadAndSend(file, bizType, duration = 0) {
     if (busy.value || props.disabled) return;
     const chatId = props.chatId;
+    const revision = draftRevision;
     const replyMessageId = props.replyTo?.messageId || '';
     const auth = captureAuth();
     busy.value = true;
     try {
         const result = await uploadFile(file, bizType);
         if (!isCurrentAuth(auth)) return;
-        if (bizType === 'image') {
-            chatStore.sendImage(result.url, chatId, replyMessageId);
-        } else {
-            chatStore.sendAttachment({
-                type: bizType,
-                url: result.url,
-                name: file.name,
-                size: file.size,
-                contentType: file.type || '',
-                duration,
-                replyMessageId,
-            }, chatId);
+        chatStore.sendAttachment({
+            type: bizType,
+            url: result.url,
+            name: file.name,
+            size: file.size,
+            contentType: file.type || '',
+            duration,
+            replyMessageId,
+        }, chatId);
+        if (revision === draftRevision && chatId === props.chatId && props.replyTo?.messageId === replyMessageId) {
+            emit('cancel-reply');
         }
-        if (chatId === props.chatId && props.replyTo?.messageId === replyMessageId) emit('cancel-reply');
     } catch {
         // 上传错误提示由 request.js 统一弹出
     } finally {
@@ -305,298 +306,36 @@ async function uploadAndSend(file, bizType, duration = 0) {
     }
 }
 
-// ---- 语音消息 ----
+const {
+    recording, recordSeconds, maxDuration, preview, previewOpen,
+    voiceTool, stopRecordingFlow, cancelVoice, sendPreview,
+} = useVoiceMessage({ busy, captureDraftGuard, uploadAndSend });
+const { screenshotTool } = useScreenshot({ props, userStore, busy, recording, previewOpen, addDraftImage });
 
-async function voiceTool() {
-    if (props.disabled || busy.value || recording.value || recordStarting) return;
-    if (isTauri()) {
-        recordStarting = true;
-        try {
-            await startRecordingFlow();
-        } finally {
-            recordStarting = false;
-        }
-        return;
-    }
-    // Web 端无录音插件：选择 mp3 作为语音消息发送
-    const chatId = props.chatId;
-    const revision = draftRevision;
-    const auth = captureAuth();
-    const file = await pickFile('.mp3');
-    if (!file || !isCurrentAuth(auth) || busy.value || revision !== draftRevision || chatId !== props.chatId || props.disabled) return;
-    const error = validateFile(file, ['mp3'], upload.maxFileMB);
-    if (error) {
-        notifyInvalidFile(error);
-        return;
-    }
-    const duration = await probeAudioDuration(file);
-    if (!isCurrentAuth(auth) || busy.value || revision !== draftRevision || chatId !== props.chatId || props.disabled) return;
-    await uploadAndSend(file, 'audio', duration);
+function cancelPendingMedia() {
+    picker?.abort();
+    cancelVoice();
 }
 
-// 通过临时 Audio 元素探测时长（秒），失败返回 0
-function probeAudioDuration(file) {
-    return new Promise((resolve) => {
-        const url = URL.createObjectURL(file);
-        const audio = new Audio(url);
-        const cleanup = () => URL.revokeObjectURL(url);
-        audio.onloadedmetadata = () => {
-            const seconds = Math.round(audio.duration || 0);
-            cleanup();
-            resolve(Number.isFinite(seconds) ? seconds : 0);
-        };
-        audio.onerror = () => {
-            cleanup();
-            resolve(0);
-        };
-    });
-}
-
-// 桌面端开始录音（输出 WAV，最长 60 秒由插件控制）
-async function startRecordingFlow() {
-    const revision = draftRevision;
-    try {
-        recorderModule = await import('tauri-plugin-audio-recorder-api');
-    } catch {
-        pendingFeature('语音消息（录音插件未安装）');
-        return;
-    }
-    try {
-        const { tempDir, join } = await import('@tauri-apps/api/path');
-        const outputPath = await join(await tempDir(), 'novartc-voice');
-        if (screenshotDisposed || revision !== draftRevision || props.disabled) return;
-        await recorderModule.startRecording({
-            outputPath,
-            quality: 'medium',
-            maxDuration: 60,
-        });
-    } catch {
-        Notification.error({
-            message: '录音失败',
-            description: '无法访问麦克风，请检查系统权限',
-            position: 'topRight',
-        });
-        return;
-    }
-    if (screenshotDisposed || revision !== draftRevision || props.disabled) {
-        await recorderModule.stopRecording().catch(() => {});
-        return;
-    }
-    recordRevision = revision;
-    recording.value = true;
-    recordSeconds.value = 0;
-    recordTimer = setInterval(() => {
-        recordSeconds.value += 1;
-    }, 1000);
-}
-
-// 停止录音 → 读取 WAV → 试听预览
-async function stopRecordingFlow() {
-    if (!recording.value) return;
-    if (recordTimer) {
-        clearInterval(recordTimer);
-        recordTimer = null;
-    }
-    recording.value = false;
-    let result;
-    try {
-        result = await recorderModule.stopRecording();
-    } catch {
-        Notification.error({ message: '录音失败', description: '停止录音时出错', position: 'topRight' });
-        return;
-    }
-    if (!result || !result.filePath) return;
-    try {
-        const { readFile } = await import('@tauri-apps/plugin-fs');
-        const bytes = await readFile(result.filePath);
-        if (screenshotDisposed || recordRevision !== draftRevision || props.disabled) return;
-        const blob = new Blob([bytes], { type: 'audio/wav' });
-        previewFile = new File([blob], 'voice-message.wav', { type: 'audio/wav' });
-        previewDuration.value = Math.round((result.durationMs || recordSeconds.value * 1000) / 1000);
-        previewKind.value = 'audio';
-        previewUrl.value = URL.createObjectURL(blob);
-        previewOpen.value = true;
-    } catch {
-        Notification.error({ message: '录音读取失败', description: '请重试', position: 'topRight' });
-    }
-}
-
-onUnmounted(() => {
-    if (recordTimer) {
-        clearInterval(recordTimer);
-        recordTimer = null;
-    }
-    if (recording.value && recorderModule) {
-        recording.value = false;
-        recorderModule.stopRecording().catch(() => {});
-    }
-});
-
-// ---- 截图（仅桌面端）----
-// 事件只通知完成，图片本体通过原始字节 IPC 一次性取走，不经 JSON/base64。
-const screenshotOwner = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-let screenshotContext = null;
-let screenshotInvoke = null;
-let screenshotStarting = false;
-let screenshotDisposed = false;
-let screenshotRevision = 0;
-let screenshotSync = Promise.resolve();
-let stopScreenshotWatch = null;
-const screenshotUnlisteners = [];
-
-function showScreenshotError(error) {
-    if (screenshotDisposed) return;
-    Notification.error({
-        message: '截图失败',
-        description: String(error || '请重试'),
-        position: 'topRight',
-    });
-}
-
-onMounted(async () => {
-    if (!isTauri()) return;
-    try {
-        const [{ invoke }, { listen }] = await Promise.all([
-            import('@tauri-apps/api/core'),
-            import('@tauri-apps/api/event'),
-        ]);
-        if (screenshotDisposed) return;
-        screenshotInvoke = invoke;
-        const completed = await listen('screenshot-completed', async (event) => {
-            const context = event.payload?.context;
-            if (!context || context !== screenshotContext || screenshotDisposed) return;
-            const revision = screenshotRevision;
-            try {
-                const bytes = await invoke('take_screenshot', { context });
-                // 等待 IPC 期间会话可能已切换，禁止把旧截图放入新会话。
-                if (screenshotDisposed || revision !== screenshotRevision || props.disabled) return;
-                const file = new File([screenshotBytes(bytes)], `screenshot-${Date.now()}.png`, { type: 'image/png' });
-                addDraftImage(file);
-            } catch (error) {
-                if (revision === screenshotRevision) showScreenshotError(error);
-            }
-        });
-        if (screenshotDisposed) {
-            completed();
-            return;
-        }
-        screenshotUnlisteners.push(completed);
-        const failed = await listen('screenshot-error', (event) => showScreenshotError(event.payload));
-        if (screenshotDisposed) {
-            failed();
-            return;
-        }
-        screenshotUnlisteners.push(failed);
-        const shortcutError = await invoke('take_screenshot_shortcut_error');
-        if (screenshotDisposed) return;
-        if (shortcutError) showScreenshotError(shortcutError);
-        stopScreenshotWatch = watch(
-            [() => props.chatId, () => props.disabled, () => userStore.token, busy, recording, previewOpen],
-            () => {
-                screenshotRevision += 1;
-                const enabled = !!props.chatId && !props.disabled && !busy.value
-                    && !recording.value && !previewOpen.value;
-                screenshotContext = enabled ? `${screenshotOwner}:${screenshotRevision}` : null;
-                screenshotSync = syncScreenshotAccess(screenshotOwner, screenshotContext).catch(showScreenshotError);
-            },
-            { immediate: true, flush: 'sync' }
-        );
-    } catch (error) {
-        screenshotUnlisteners.splice(0).forEach((unlisten) => unlisten());
-        showScreenshotError(error);
-    }
-});
-
-watch([() => props.chatId, () => userStore.token], () => {
+watch([() => chatStore.currentChatId, () => userStore.token, () => userStore.userId], () => {
     messageManagerOpen.value = false;
     closeMore();
     draftRevision += 1;
     text.value = '';
     clearDraftImage();
-    closePreview();
+    cancelPendingMedia();
 }, { flush: 'sync' });
 
-onUnmounted(() => {
-    screenshotDisposed = true;
-    screenshotRevision += 1;
+watch(() => props.disabled, (disabled) => {
+    if (disabled) cancelPendingMedia();
+}, { flush: 'sync' });
+
+onBeforeUnmount(() => {
+    disposed = true;
     draftRevision += 1;
     clearDraftImage();
-    stopScreenshotWatch?.();
-    screenshotUnlisteners.splice(0).forEach((unlisten) => unlisten());
-    screenshotContext = null;
-    if (screenshotInvoke) syncScreenshotAccess(screenshotOwner).catch(() => {});
-    closePreview();
+    cancelPendingMedia();
 });
-
-async function screenshotTool() {
-    if (props.disabled || busy.value) return;
-    if (!isTauri()) {
-        pendingFeature('截图（仅桌面端支持）');
-        return;
-    }
-    if (!screenshotInvoke || screenshotStarting || previewOpen.value || recording.value) return;
-    screenshotStarting = true;
-    const context = screenshotContext;
-    try {
-        // 等待会话授权同步，原生侧会拒绝重入并只创建一个临时覆盖层。
-        await screenshotSync;
-        if (!context || screenshotDisposed || context !== screenshotContext || props.disabled) return;
-        await screenshotInvoke('start_screenshot');
-    } catch (error) {
-        showScreenshotError(error);
-    } finally {
-        screenshotStarting = false;
-    }
-}
-
-// ---- 预览确认发送 ----
-
-async function sendPreview() {
-    const file = previewFile;
-    const chatId = props.chatId;
-    const revision = draftRevision;
-    const duration = previewDuration.value;
-    const replyMessageId = props.replyTo?.messageId || '';
-    const auth = captureAuth();
-    if (!file || previewSending.value || busy.value || props.disabled) return;
-    previewSending.value = true;
-    busy.value = true;
-    try {
-        if (previewKind.value === 'audio') {
-            const result = await uploadFile(file, 'audio');
-            if (!isCurrentAuth(auth)) return;
-            chatStore.sendAttachment({
-                type: 'audio',
-                url: result.url,
-                name: file.name,
-                size: file.size,
-                contentType: file.type,
-                duration,
-                replyMessageId,
-            }, chatId);
-            if (chatId === props.chatId && props.replyTo?.messageId === replyMessageId) emit('cancel-reply');
-        } else {
-            // 截图加入草稿，与输入文字一起发送，不在预览确认时立即上传。
-            if (!addDraftImage(file)) return;
-        }
-        if (revision === draftRevision && previewFile === file) closePreview();
-    } catch {
-        // 上传错误提示由 request.js 统一弹出
-        if (revision === draftRevision && previewFile === file) closePreview();
-    } finally {
-        previewSending.value = false;
-        busy.value = false;
-    }
-}
-
-function closePreview() {
-    previewOpen.value = false;
-    if (previewUrl.value) {
-        URL.revokeObjectURL(previewUrl.value);
-        previewUrl.value = '';
-    }
-    previewFile = null;
-}
 
 // ---- 拖拽 / 粘贴图片 ----
 
@@ -634,6 +373,7 @@ function handlePaste(event) {
 }
 
 function addDraftImage(file) {
+    if (disposed || props.chatId !== chatStore.currentChatId) return false;
     const error = validateFile(file, upload.imageExtensions, upload.maxFileMB);
     if (error) {
         notifyInvalidFile(error);
@@ -712,7 +452,7 @@ function addDraftImage(file) {
                         type="button"
                         class="chat-editor__tool-btn"
                         aria-label="截图"
-                        :class="{ 'ai-pending-btn': !desktop }"
+                        :class="{ 'ai-pending-btn': !capabilities.screenshot }"
                         :disabled="disabled || busy"
                         @click="screenshotTool"
                     >
@@ -776,8 +516,9 @@ function addDraftImage(file) {
         <!-- 录音中状态条：点击停止进入试听预览 -->
         <div v-if="recording" class="chat-editor__recording">
             <span class="chat-editor__recording-dot" />
-            录音中 {{ recordSeconds }}s（最长 60s）
+            录音中 {{ recordSeconds }}s（最长 {{ maxDuration }}s）
             <Button size="small" type="primary" @click="stopRecordingFlow">停止</Button>
+            <Button size="small" @click="cancelVoice">取消</Button>
         </div>
 
         <div v-if="replyTo" class="chat-editor__reply">
@@ -860,21 +601,25 @@ function addDraftImage(file) {
         </div>
 
         <MessageManager
-            v-if="!desktop"
-            :open="messageManagerOpen"
+            v-if="!capabilities.standaloneMessageWindow"
+            :open="messageManagerOpen && !!userStore.userId && !!userStore.token"
             :chat-id="chatId"
             :locate-message="locateMessage"
+            :load-snapshot="loadManagerSnapshot"
+            :recalled-ids="chatStore.recalledMessageIdsByChat[chatId]"
             @close="messageManagerOpen = false"
         />
 
-        <!-- 截图/录音发送前预览 -->
+        <!-- 仅录音需要试听；截图直接进入图片草稿。 -->
         <AiAttachmentPreview
-            v-model:open="previewOpen"
-            :kind="previewKind"
-            :preview-url="previewUrl"
-            :duration="previewDuration"
-            :sending="previewSending"
-            :title="previewKind === 'audio' ? '试听语音' : '截图预览'"
+            v-if="preview"
+            :open="previewOpen"
+            kind="audio"
+            :preview-url="preview.url"
+            :duration="preview.duration"
+            :sending="busy"
+            title="试听语音"
+            @update:open="cancelVoice"
             @send="sendPreview"
         />
     </div>

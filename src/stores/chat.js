@@ -1,6 +1,6 @@
 // 会话 / 消息 / WebSocket 连接（应用核心状态）
 // - 会话列表：/api/chat/list
-// - 历史消息：无标读副作用的快照；Tauri 使用 SQLite 缓存与 chatSeq 增量同步
+// - 历史消息：无标读副作用的快照；有本地存储时按 chatSeq 增量同步
 // - 实时收发：wsClient（Protobuf），发送组帧规则见 im/messageCodec.js
 //
 // 已读判定策略（对齐 QQ/微信，核心是「新消息真正被看到才算已读」）：
@@ -24,22 +24,12 @@ import {
 } from './messageWindow.js';
 import { buildChatFrame, normalizeHistory } from '@/im/messageCodec.js';
 import { uuid } from '@/utils/id.js';
-import { isTauri } from '@/utils/platform.js';
+import { getPlatform } from '@/platform/index.js';
 import { normalizeAssetUrl } from '@/utils/assetUrl.js';
 import { playNotifySound, showBrowserNotification } from '@/utils/notify.js';
 import { useUserStore } from './user.js';
 import { useContactStore } from './contact.js';
 import { useSettingStore } from './setting.js';
-
-function resolveWsUrl() {
-    const localDefault = 'ws://localhost:9688/ws';
-    const configured = import.meta.env.VITE_WS_URL || localDefault;
-    if (configured !== localDefault || import.meta.env.DEV || isTauri()) return configured;
-
-    // 生产网页经同源 /ws 反代，不依赖访客电脑或对外暴露 IM 端口。
-    const { protocol, host } = window.location;
-    return `${protocol === 'https:' ? 'wss' : 'ws'}://${host}/ws`;
-}
 
 // ws 实例不进响应式 state，避免 Proxy 包装 WebSocket 对象
 let wsClient = null;
@@ -1347,13 +1337,17 @@ export const useChatStore = defineStore('chat', {
                 return;
             }
             this.disconnectWs();
-            messageCache = isTauri() ? new MessageCache(userStore.userId, (id) => !!this.findChat(id)) : null;
+            const platform = getPlatform();
+            if (platform.capabilities.localMessageCache && userStore.userId) {
+                const storage = platform.messageCache.open(userStore.userId);
+                messageCache = new MessageCache(storage, (id) => !!this.findChat(id));
+            }
 
             const contactStore = useContactStore();
             contactStore.setMyUserId(userStore.userInfo.userId);
 
             wsClient = new ImWebSocket({
-                url: resolveWsUrl(),
+                url: platform.wsUrl,
                 userId: userStore.userInfo.userId,
                 token: userStore.token,
             });

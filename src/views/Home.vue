@@ -15,17 +15,16 @@ import GroupPanel from '@/components/chat/GroupManagement.vue';
 import SettingDrawer from '@/components/chat/SettingDrawer.vue';
 import AiEmpty from '@/components/animal/AiEmpty.vue';
 import AiFriendStatusCard from '@/components/animal/AiFriendStatusCard.vue';
+import { useWindowState } from '@/composables/useWindowState.js';
+import { getPlatform } from '@/platform/index.js';
 import { useChatStore } from '@/stores/chat.js';
 import { useContactStore } from '@/stores/contact.js';
 import { useUserStore } from '@/stores/user.js';
 import { useSettingStore } from '@/stores/setting.js';
 import { useConversationPreferencesStore } from '@/stores/conversationPreferences.js';
 import { useMessageManagerWindow } from '@/utils/messageManagerWindow.js';
-import { getCurrentWindow } from '@tauri-apps/api/window';
 
-// 桌面端由自绘标题栏控制窗口，Web 端保留布局切换。
-const isTauri = typeof window !== 'undefined' && !!window.__TAURI_INTERNALS__;
-
+const { capabilities } = getPlatform();
 const router = useRouter();
 const chatStore = useChatStore();
 const contactStore = useContactStore();
@@ -33,7 +32,9 @@ const userStore = useUserStore();
 const settingStore = useSettingStore();
 const conversationPreferences = useConversationPreferencesStore();
 watch(() => userStore.userId, (userId) => conversationPreferences.loadForAccount(userId), { immediate: true, flush: 'sync' });
-const messageManagerWindow = isTauri ? useMessageManagerWindow(chatStore, userStore, locateChatMessage) : null;
+const messageManagerWindow = capabilities.standaloneMessageWindow
+    ? useMessageManagerWindow(chatStore, userStore, locateChatMessage)
+    : null;
 
 async function openMessageManager(chatId) {
     try {
@@ -43,10 +44,12 @@ async function openMessageManager(chatId) {
     }
 }
 
+// 桌面端通过标题栏的同一状态同步设置，Web 端只切换页面布局。
+if (capabilities.nativeWindow) useWindowState(settingStore);
 const fullscreen = computed(() => settingStore.fullscreen !== false);
 
 function toggleFullscreen() {
-    settingStore.update({ fullscreen: !fullscreen.value });
+    if (!capabilities.nativeWindow) settingStore.update({ fullscreen: !fullscreen.value });
 }
 
 // 左侧菜单当前页签：message / contact / file
@@ -117,7 +120,6 @@ function confirmForward() {
     chatStore.forwardMessage(source, forwardTarget.value);
     forwardSource.value = null;
 }
-let resizeUnlisten = null;
 let homeDisposed = false;
 let muteExpiryTimer = null;
 const muteClock = ref(Date.now());
@@ -151,30 +153,12 @@ watch(() => chatStore.conversations, (next, previous) => {
 onMounted(() => {
     chatStore.connectWs();
     window.addEventListener('storage', conversationPreferences.syncPinned);
-    // 桌面端：「全屏/窗口化」状态与 OS 窗口最大化状态双向同步
-    if (isTauri) {
-        const win = getCurrentWindow();
-        const syncMaximized = async () => {
-            try {
-                settingStore.update({ fullscreen: await win.isMaximized() });
-            } catch {
-                // 窗口销毁或切换期间忽略状态同步错误。
-            }
-        };
-        syncMaximized();
-        win.onResized(syncMaximized).then((unlisten) => {
-            if (homeDisposed) unlisten();
-            else resizeUnlisten = unlisten;
-        }).catch(() => {});
-    }
 });
 
 onBeforeUnmount(() => {
     homeDisposed = true;
     clearTimeout(muteExpiryTimer);
     window.removeEventListener('storage', conversationPreferences.syncPinned);
-    resizeUnlisten?.();
-    resizeUnlisten = null;
 });
 
 watch(
@@ -262,7 +246,7 @@ async function confirmLogout() {
 </script>
 
 <template>
-    <div class="im-page" :class="{ 'im-page--window': !isTauri && !fullscreen }">
+    <div class="im-page" :class="{ 'im-page--window': !capabilities.nativeWindow && !fullscreen }">
     <div class="im-layout">
         <!-- 左侧主菜单 -->
         <SideMenu
@@ -271,7 +255,7 @@ async function confirmLogout() {
             :unread-dot="chatStore.unreadBadgeTotal === 0 && chatStore.unreadTotal > 0"
             :pending-count="contactStore.pendingCount"
             :fullscreen="fullscreen"
-            :show-layout-toggle="!isTauri"
+            :show-layout-toggle="!capabilities.nativeWindow"
             @select="handleMenu"
         />
 

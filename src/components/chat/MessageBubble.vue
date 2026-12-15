@@ -9,6 +9,7 @@ import AiAvatar from '@/components/animal/AiAvatar.vue';
 import { pendingFeature } from '@/utils/pending.js';
 import { formatBytes } from '@/utils/upload.js';
 import { downloadBlob } from '@/utils/download.js';
+import { getPlatform } from '@/platform/index.js';
 import { useChatStore } from '@/stores/chat.js';
 
 // 撤回时限：与后端一致（2 分钟）
@@ -98,11 +99,18 @@ const statusText = computed(() => {
 
 const recallConfirmOpen = ref(false);
 
-function copyText() {
+async function copyText() {
     const text = props.message.text || '';
     if (!text) return;
-    if (navigator.clipboard) {
-        navigator.clipboard.writeText(text).catch(() => {});
+    const platform = getPlatform();
+    if (!platform.capabilities.clipboardWrite) {
+        Notification.warning({ message: '当前环境不支持自动复制，请手动复制', position: 'topRight' });
+        return;
+    }
+    try {
+        await platform.clipboard.writeText(text);
+    } catch {
+        Notification.error({ message: '复制失败，请检查剪贴板权限', position: 'topRight' });
     }
 }
 

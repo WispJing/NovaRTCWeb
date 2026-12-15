@@ -1,26 +1,23 @@
 // 截图覆盖层和消息管理窗口使用独立 Vue 根节点，不初始化主路由、登录态或聊天连接。
 import { createApp, nextTick } from 'vue';
 import { createPinia } from 'pinia';
+import { initPlatform } from '@/platform/index.js';
 
 // animal-island-vue 官方要求：入口统一引入一次样式（含字体）
 import 'animal-island-vue/style';
 import './styles/main.less';
 
 async function bootstrap() {
-    const params = new URLSearchParams(window.location.search);
-    const sessionId = params.get('messageManager');
-    if ('__TAURI_INTERNALS__' in window && sessionId && /^[a-f0-9]{32}$/.test(sessionId)) {
-        const [{ default: MessageManagerWindow }, { invoke }] = await Promise.all([
-            import('./views/MessageManagerWindow.vue'),
-            import('@tauri-apps/api/core'),
-        ]);
-        createApp(MessageManagerWindow, { sessionId }).mount('#app');
+    const platform = await initPlatform();
+    if (platform.role === 'message-manager') {
+        const { default: MessageManagerWindow } = await import('./views/MessageManagerWindow.vue');
+        createApp(MessageManagerWindow).mount('#app');
         // 隐藏的 WebView 可能不会执行 requestAnimationFrame；等待 Vue 提交首屏即可显示。
         await nextTick();
-        await invoke('show_message_manager', { sessionId });
+        await platform.messageWindow.show();
         return;
     }
-    if (params.get('screenshot') === '1') {
+    if (platform.role === 'screenshot') {
         const { default: ScreenshotOverlay } = await import('./views/ScreenshotOverlay.vue');
         createApp(ScreenshotOverlay).mount('#app');
         return;
@@ -35,4 +32,8 @@ async function bootstrap() {
     app.mount('#app');
 }
 
-bootstrap();
+bootstrap().catch((error) => {
+    // 桌面适配器失效时不能降级为缺少窗口控制的普通网页。
+    console.error('[启动] 应用初始化失败', error?.code || error?.name);
+    document.getElementById('app').textContent = 'NovaRTC 启动失败，请重新打开应用或检查客户端版本。';
+});

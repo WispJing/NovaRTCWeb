@@ -1,0 +1,29 @@
+// 每个 WebView 只组装其窗口所需的接口。实际授权仍由原生命令及 capability 校验。
+import { getCurrentWindow } from '@tauri-apps/api/window';
+import { resolveDesktopWindow } from '../runtime.js';
+import { createAudio } from './audio.js';
+import { createMessageCache } from './messageCache.js';
+import { createMessageWindow, createMessageWindowClient } from './messageWindow.js';
+import { createScreenshot, createScreenshotOverlay } from './screenshot.js';
+import { createTaskbar } from './taskbar.js';
+import { createTray } from './tray.js';
+import { createWindowControls } from './window.js';
+
+export function createAdapter(runtime) {
+    const win = getCurrentWindow();
+    const { role, sessionId } = resolveDesktopWindow(win.label);
+    if (role === 'screenshot') return { role, screenshotOverlay: createScreenshotOverlay() };
+    const controls = createWindowControls(win, { allowClose: role === 'main' });
+    if (role === 'message-manager') {
+        return { role, window: controls, messageWindow: createMessageWindowClient(sessionId) };
+    }
+    return {
+        role,
+        window: controls,
+        ...(runtime.os === 'windows' ? { tray: createTray(), taskbar: createTaskbar() } : {}),
+        audio: createAudio(),
+        screenshot: createScreenshot(),
+        messageWindow: createMessageWindow(),
+        messageCache: createMessageCache(),
+    };
+}

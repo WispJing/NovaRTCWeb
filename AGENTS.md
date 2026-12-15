@@ -49,6 +49,8 @@ src/
 │   ├── messageCodec.js   # MsgBody 组帧 / 解码 / 规范化（收发共用前端消息模型）
 │   └── wsClient.js       # ImWebSocket：首帧 AUTH、心跳、断线重连、事件分发
 ├── stores/         # Pinia：user / chat（核心，含 WS 生命周期）/ contact / setting
+├── platform/       # 每个 WebView 一个适配器：runtime / shared / web / desktop
+├── composables/    # 窗口最大化共享状态、语音计时与试听、截图草稿和授权生命周期
 ├── components/
 │   ├── animal/     # 自研动森风格基础组件：AiAvatar / AiBadge / AiEmpty / AiContextMenu / AiAttachmentPreview
 │   ├── chat/       # 聊天域组件：ConversationList / MessageList / MessageBubble / ChatEditor /
@@ -58,13 +60,20 @@ src/
 ├── views/          # Login / Register / Home（三栏主聊天）/ Manage（占位）/ NotFound
 ├── router/         # hash 模式 + beforeEach 登录守卫
 ├── styles/         # animal-tokens.less（设计 token）/ main.less / mixins.less
-└── utils/          # storage(session/localStorage) / time / notify / pending / emoji / id(uuid) / upload(选择/校验/白名单) / platform(是否 Tauri)
+└── utils/          # storage(session/localStorage) / time / notify / pending / emoji / id(uuid) / upload(校验/白名单) / download
 src-tauri/          # Tauri 2 桌面壳：截图生命周期与 xcap 内存截图命令在 Rust 侧实现，配置见 tauri.conf.json
 scripts/            # setup-windows-tauri-env.ps1（Windows Rust 环境一键安装）
 docs/               # 移动端 app 页面开发计划（状态：待开发，目标目录 src/views/app/ 尚未创建）
 ```
 
 ## 运行时架构要点
+
+### 平台能力边界（`src/platform/`）
+
+- `src/main.js` 先 `await initPlatform()`，再按 `role` 挂载根组件。只有主窗口初始化 Pinia、路由与 IM；截图覆盖层和消息管理窗口不读取登录凭据，不建立第二条聊天连接。
+- 组件、composable 和 Store 从 `@/platform/index.js` 同步调用 `getPlatform()`，按 `capabilities` 选择交互。宿主探测仅在 `runtime.js`；Tauri API、插件、原生命令和事件只在 `desktop/`。不在业务层导入某一平台的实现，也不开放通用 IPC 或窗口句柄。
+- 平台层不依赖 Vue、Pinia、路由或业务 API。文件选择和剪贴板共用 `shared/`，上传策略和发送留在业务层。`messageCache.open(userId)` 只负责分区存储，历史校验、增量同步和离线降级由 `src/im/messageCache.js` 管理。
+- 取消选取返回 `null`；操作失败保留平台错误类别和原始原因，由调用方提示。订阅返回 `Promise<unsubscribe>`，卸载和部分注册失败都要释放，异步结果落地前复核场景是否仍有效。新增原生能力必须核对支持窗口与权限，不能靠前端标记替代原生校验。
 
 ### REST（`src/api/`）
 
@@ -103,7 +112,7 @@ docs/               # 移动端 app 页面开发计划（状态：待开发，�
 
 ## Tauri 桌面端
 
-- 无边框窗口（`decorations: false`）+ 前端自绘标题栏 `components/common/WindowTitleBar.vue`；窗口操作与截图命令权限分别在 `src-tauri/capabilities/default.json`、`src-tauri/capabilities/screenshot.json` 最小化配置。
+- 无边框窗口（`decorations: false`）+ 前端自绘标题栏 `components/common/WindowTitleBar.vue`；主窗、截图覆盖层与消息管理窗口分别由 `src-tauri/capabilities/` 下的 `default.json`、`screenshot.json`、`message-manager.json` 等按窗口授权。
 - 桌面端走 `.env.tauri` 的绝对后端地址（无 dev 代理）；`tauri.conf.json` 的 **CSP 白名单放行 7000（后端与文件代理，含 `localhost`/`127.0.0.1`/`192.168.24.177`）/9688（WS）/3000（dev），并保留 9000/9002（MinIO 直链）作为遗留兼容**——改后端或存储地址必须同步改 CSP。
 - Rust 侧（`src-tauri/src/lib.rs`）注册 xcap 内存截图管线与 `Ctrl+Alt+A` 全局快捷键，以及 `tauri-plugin-audio-recorder`、`tauri-plugin-fs`；截图采用按需创建的独立 Tauri WebView 和 raw IPC，不落盘/不自动上传。截图命令权限由 `src-tauri/permissions/screenshot.toml` 定义，并通过 main/overlay capability 分离；录音仍由社区插件实现，桌面输出 WAV，临时文件读取仅限 `$TEMP/**` 与 `$APPLOCALDATA/**`。
 - 打包目标仅 NSIS（Windows）；release profile 按体积优化（`opt-level="s"` + lto + strip）。
@@ -140,6 +149,6 @@ docs/               # 移动端 app 页面开发计划（状态：待开发，�
 ## 遗留与规划（避免误判为 bug）
 
 - `views/Manage.vue` 为占位页（后台管理是后端独立 /admin 体系，未对接）。
-- 已对接：文件上传（图片/视频/语音/文件消息）、拖拽/粘贴图片、发送失败重试、消息撤回（自己 2 分钟内，含删文件）、修改头像、桌面端 xcap 截图与录音（截图管线见 Tauri 桌面端说明）。
-- 功能待补（入口保留、点击提示）：消息转发/引用/删除/@、消息管理器、群组管理（建群/成员/公告/禁言/群头像）、会话置顶与免打扰服务端同步、修改昵称等资料与密码、音视频通话、后台管理。
+- 已对接：文件上传（图片/视频/语音/文件消息）、拖拽/粘贴图片、发送失败重试、消息撤回（自己 2 分钟内，含删文件）、修改头像、消息管理器（Web 页内面板 / Desktop 独立子窗）、桌面端 xcap 截图与录音（截图管线见 Tauri 桌面端说明）。
+- 功能待补（入口保留、点击提示）：消息转发/引用/删除/@、消息管理器批量删除、群组管理（建群/成员/公告/禁言/群头像）、会话置顶与免打扰服务端同步、修改昵称等资料与密码、音视频通话、后台管理。
 - 移动端 IM 界面：`docs/移动端app页面开发计划.md`（状态：待开发），规划目录 `src/views/app/` 尚未创建；实施时复用现有 store / api / `Ai*` 组件，遵循该文档决策。

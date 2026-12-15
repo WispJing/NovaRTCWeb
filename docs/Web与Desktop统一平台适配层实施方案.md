@@ -1,21 +1,23 @@
 # Web 与 Desktop 统一平台适配层实施方案
 
-> **状态：待实施** · **范围：NovaRTCWeb（Vue 3 + JavaScript + Tauri 2）**
+> **状态：已完成** · **范围：NovaRTCWeb（Vue 3 + JavaScript + Tauri 2）**
 >
-> 目标：让业务代码描述“要完成什么”，由平台适配器决定“如何完成”。保留现有双端交互、后端协议和原生权限边界，不拆分前端项目。
+> 六个阶段的前端改造均已完成。业务代码按能力选择交互，适配器负责平台差异；后端协议、Rust 命令和原生权限未改动。
+>
+> **构建与验收**：`yarn build` 和 `yarn build:tauri` 前端生产构建均通过。未编写或运行测试，未执行手工联调；[手工验收清单](#六手工验收清单)保留未勾选状态。
 
 ## 一、为什么要改
 
-Web 与 Desktop 已共用 Vue 页面、Pinia、REST 和 IM 协议。重复维护的主要来源是平台判断、原生调用和异步资源清理散落在业务代码里。例如，给语音消息增加一种获取方式，当前需要在聊天编辑器里同时处理插件、文件路径、录音状态和发送流程。
+Web 与 Desktop 共用 Vue 页面、Pinia、REST 和 IM 协议。改造前，平台判断、原生调用和异步资源清理散落在业务代码里。例如，聊天编辑器同时处理录音插件、文件路径、录音状态和发送流程。改造后的职责边界如下：
 
-| 现有位置 | 需要移入平台层的职责 | 仍留在业务层的职责 |
+| 相关入口 | 已移入平台层的职责 | 仍留在业务层的职责 |
 | --- | --- | --- |
-| [运行环境判断](../src/utils/platform.js)、[应用入口](../src/main.js) | 识别宿主、选择适配器、识别窗口角色 | 根据角色挂载 Vue 根组件 |
+| [运行环境判断](../src/platform/runtime.js)、[应用入口](../src/main.js) | 识别宿主、选择适配器、识别窗口角色 | 根据角色挂载 Vue 根组件 |
 | [应用根组件](../src/App.vue)、[设置抽屉](../src/components/chat/SettingDrawer.vue) | 托盘隐藏与恢复、任务栏角标、原生事件 | 关闭偏好、未读数计算、闪烁条件、错误提示 |
 | [聊天主页](../src/views/Home.vue)、[窗口标题栏](../src/components/common/WindowTitleBar.vue) | 窗口最小化、最大化、关闭和状态订阅 | 标题栏渲染、Web 布局切换、设置同步 |
-| [聊天编辑器](../src/components/chat/ChatEditor.vue)、[截图授权协调器](../src/utils/screenshot.js) | 录音插件、临时文件读取、截图命令与事件、原始字节转换 | 录音计时、试听、草稿、会话有效性、上传和发送 |
-| [消息管理窗口桥接](../src/utils/messageManagerWindow.js) | 创建及关闭子窗、跨窗通信 | 固定会话、查询历史、校验定位请求、处理撤回 |
-| [聊天 Store](../src/stores/chat.js)、[消息缓存](../src/im/messageCache.js) | 解析连接地址、访问 SQLite | WS 生命周期、历史分页、同步水位、已读与撤回合并 |
+| [聊天编辑器](../src/components/chat/ChatEditor.vue)、[语音交互](../src/composables/useVoiceMessage.js)、[截图交互](../src/composables/useScreenshot.js) | 录音插件、临时文件读取、[截图授权与原始字节转换](../src/platform/desktop/screenshot.js) | 录音计时、试听、草稿、会话有效性、上传和发送 |
+| [消息管理主窗逻辑](../src/utils/messageManagerWindow.js)、[子窗入口](../src/views/MessageManagerWindow.vue) | 创建及关闭子窗、[跨窗通信](../src/platform/desktop/messageWindow.js) | 固定会话、查询历史、校验定位请求、处理撤回 |
+| [聊天 Store](../src/stores/chat.js)、[消息同步](../src/im/messageCache.js) | 解析连接地址、[访问 SQLite](../src/platform/desktop/messageCache.js) | WS 生命周期、历史分页、同步水位、已读与撤回合并 |
 
 **本期不做**：新增 Web 录音或截图、引入 IndexedDB、开发移动端、重写 Rust 命令、调整消息协议。两端已经共用的代码只保留一份，例如 [Blob 下载](../src/utils/download.js)，不为目录对称复制实现。
 
@@ -34,7 +36,7 @@ Pinia / IM（业务规则）───┴──→ platform（统一能力接口�
 - **平台层**不依赖 Vue 组件、Pinia、路由或业务 API。不弹通知，不持有登录令牌，不向上层暴露通用 `invoke(command, args)`、窗口句柄或录音临时路径。
 - **原生层**继续负责命令授权、文件访问范围与窗口隔离。前端能力标记只用于选择交互，不能替代 Tauri 权限校验。
 
-建议目录（按迁移阶段创建，不预建空模块）：
+实现目录：
 
 ```text
 src/
@@ -42,16 +44,18 @@ src/
 │   ├── index.js                  # 初始化与获取当前 WebView 的适配器
 │   ├── runtime.js                # 宿主、系统、窗口角色、连接地址
 │   ├── errors.js                 # 统一错误类别与原始原因
-│   ├── shared/                   # 共用的剪贴板、文件能力
+│   ├── shared/                   # clipboard.js、files.js：共用剪贴板和文件选择
 │   ├── web/
 │   │   ├── index.js              # 组合 Web 能力
 │   │   └── audio.js              # 选择 MP3、读取时长
 │   └── desktop/
 │       ├── index.js              # 按系统及窗口角色组合能力
+│       ├── ipc.js                # 内部命令调用、事件订阅及部分失败清理
 │       ├── window.js             # 窗口控制、状态订阅
 │       ├── tray.js / taskbar.js  # 托盘、任务栏
 │       ├── audio.js              # 录音、读取 WAV
 │       ├── screenshot.js         # 截图授权、事件和原始字节 IPC
+│       ├── screenshotBytes.js    # 规范化并校验 PNG 字节
 │       ├── messageWindow.js      # 消息管理窗口通信
 │       └── messageCache.js       # SQLite 读写
 └── composables/
@@ -64,33 +68,13 @@ src/
 
 ### 1. 每个 WebView 初始化一次
 
-在 `bootstrap()` 中先完成平台初始化，再加载对应页面。采用显式初始化和同步取用的方式，组件与 Pinia action 共用同一实例，不要求在 Vue 组件外调用 `inject()`。
+在 [bootstrap()](../src/main.js) 中先完成[平台初始化](../src/platform/index.js)，再加载对应页面。并发初始化复用同一个 Promise；组件与 Pinia action 通过 `getPlatform()` 同步取用同一实例，不要求在 Vue 组件外调用 `inject()`。
 
 ```javascript
-// src/platform/index.js（接口示意，尚未实现）
-import { detectRuntime } from './runtime.js';
-
-let instance;
-let initializing;
-
-async function loadPlatform() {
-    const runtime = detectRuntime();
-    const adapter = runtime.host === 'tauri-desktop'
-        ? await import('./desktop/index.js')
-        : await import('./web/index.js');
-    instance = await adapter.createAdapter(runtime);
-    return instance;
-}
-
-export function initPlatform() {
-    initializing ??= loadPlatform();
-    return initializing;
-}
-
-export function getPlatform() {
-    if (!instance) throw new Error('平台尚未初始化');
-    return instance;
-}
+// 入口：根据 role 挂载 main、screenshot 或 message-manager，子窗分支不进入主应用。
+const platform = await initPlatform();
+// 主窗口的 Store 在初始化后读取连接目标，不再判断运行环境。
+const url = getPlatform().wsUrl;
 ```
 
 - `runtime.js` 是唯一读取 `__TAURI_INTERNALS__` 的位置。宿主、操作系统与页面布局分开判断；Tauri Android 也有原生桥，不能将“存在原生桥”永久等同于“支持桌面窗口”。本期只启用 Web 与已支持的桌面目标。
@@ -100,30 +84,32 @@ export function getPlatform() {
 
 ### 2. 按能力而非平台名称选择交互
 
-下表描述**主窗口**的目标接口。能力由实际可用的适配器模块生成，不在多个页面分别维护布尔值。能力存在不等于用户已授权，执行时仍需处理权限拒绝或设备故障。
+下表描述**主窗口**的接口。能力由实际可用的适配器模块生成，不在多个页面分别维护布尔值。能力存在不等于用户已授权，执行时仍需处理权限拒绝或设备故障。
 
 | 能力标记 | Web | Desktop | 统一接口示例 |
 | --- | --- | --- | --- |
 | `nativeWindow` | 页面布局切换 | 自绘标题栏 | `window.minimize()`、`toggleMaximize()`、`close()`、`onMaximizedChange(fn)` |
 | `tray` | 不显示相关设置 | Windows 托盘 | `tray.hideMain()`、`onRestore(fn)`、`setUnread({ hasUnread, flash })` |
 | `taskbar` | 不调用 | Windows 任务栏 | `taskbar.setUnread(hasUnread)` |
-| `screenshot` | 保留入口，提示仅桌面支持 | xcap 截图及全局快捷键 | `screenshot.setContext(owner, context)`、`start()`、`onResult(fn)` |
+| `screenshot` | 保留入口，提示仅桌面支持 | xcap 截图及全局快捷键 | `screenshot.setContext(owner, context)`、`start(context)`、`onResult(owner, receive, report)` |
 | `recording` | 选择 MP3 | 原生录制 WAV | `audio.pick()` 或 `audio.start()`、`stop()`、`cancel()` |
-| `standaloneMessageWindow` | 页内弹窗 | 独立窗口 | `messageWindow.open(sessionId)`、`publish()`、`close()` |
-| `localMessageCache` | 在线历史 | 主窗口 SQLite | `messageCache.open(owner)` 返回按账号隔离的存储实例 |
+| `standaloneMessageWindow` | 页内弹窗 | 独立窗口 | `messageWindow.open(sessionId)`、`publish(sessionId, message)`、`close(sessionId)` |
+| `localMessageCache` | 在线历史 | 主窗口 SQLite | `messageCache.open(userId)` 返回按服务地址与账号隔离的存储实例 |
 | `clipboardWrite` | 浏览器允许时可用 | 优先复用浏览器接口 | `clipboard.writeText(text)` |
+
+两个主窗口实现共用 `files.pick(accept, signal)`。截图覆盖层仅提供 `screenshotOverlay`；消息管理子窗只提供绑定本次窗口会话的 `messageWindow` 和标题栏所需的窗口能力，不能调用主窗的普通关闭或发布接口。
 
 示例：编辑器只决定是否提示和何时截图，不知道 Rust 命令名。下例省略忙碌、授权同步和过期检查，完整约束见下一节。
 
 ```javascript
 const platform = getPlatform();
 
-async function screenshotTool() {
+async function screenshotTool(context) {
     if (!platform.capabilities.screenshot) {
         pendingFeature('截图（仅桌面端支持）');
         return;
     }
-    await platform.screenshot.start();
+    await platform.screenshot.start(context);
 }
 ```
 
@@ -151,24 +137,24 @@ async function screenshotTool() {
 ### 消息管理与缓存
 
 1. Web 保留页内消息管理器。Desktop 子窗通过受限接口请求分页和定位，由主窗固定会话、校验登录状态与已下发的消息范围。子窗不接收令牌，不允许自行指定任意会话。定位旧消息不等于整段会话已读。
-2. 从 `MessageCache.run()` 开始抽离 `message_cache` IPC。存储实例提供 `page`、`save`、`heads`、`markRead`、`recall`、`remove`、`close` 等方法，保留按后端地址和用户 ID 隔离的缓存键，不改变已有数据格式。
+2. `message_cache` IPC 和读写队列已移入桌面适配器。存储实例提供 `page`、`save`、`heads`、`markRead`、`recall`、`remove`、`close` 等方法，保留按后端地址和用户 ID 隔离的缓存键，不改变已有数据格式。
 3. 历史分页、顺序校验、增量补齐、撤回合并、同步水位和失效检查继续在 IM 层实现。只缓存服务端确认的数据，不持久化令牌、待发消息或附件字节。
 4. Web 未启用本地缓存时沿用在线查询。Desktop 存储异常时本次登录降级在线查询；仅在符合现有离线条件的传输失败时显示本地历史。权限拒绝、业务失败和无效响应不能视为离线成功。
 
-## 五、分阶段实施
+## 五、分阶段实施记录
 
-每阶段单独提交，迁移一个能力后再移除其旧调用。旧入口若需暂时保留，只转发到新实现，禁止并行注册两套原生监听或双写缓存。
+以下状态记录代码迁移进度，不代表已完成双端运行时验收。
 
-| 阶段 | 改动范围 | 完成标准 | 风险 |
-| --- | --- | --- | --- |
-| 1. 平台入口 | 运行环境、初始化、能力组合、窗口角色、WS 地址 | 三种窗口各自启动；Web 不加载桌面插件；连接目标不变 | 低 |
-| 2. 窗口集成 | 标题栏、主页、系统托盘、任务栏、设置 | 组件不再直接访问窗口 API；关闭、恢复和未读提示正常 | 低 |
-| 3. 编辑器能力 | 剪贴板、语音、截图、共用文件操作 | 编辑器不依赖原生插件；切换会话不串图、不串音频 | 中 |
-| 4. 消息管理 | 主子窗口通信、会话关闭与监听清理 | Web 弹窗和桌面独立窗口均可分页、定位；登出后旧请求失效 | 中 |
-| 5. 本地缓存 | SQLite 存储接口与 IM 同步逻辑分离 | 旧缓存可读；缓存故障可降级；不同账号数据隔离 | 高 |
-| 6. 收尾 | 移除旧环境判断及无用转发，更新开发约定 | 平台依赖只出现在约定目录，无重复实现或空适配器 | 低 |
+| 阶段 | 状态 | 实施内容 |
+| --- | --- | --- |
+| 1. 平台入口 | 已完成 | 按宿主动态加载适配器，校验窗口角色，集中解析 WS 地址。 |
+| 2. 窗口集成 | 已完成 | 标题栏、主页共享最大化状态；封装托盘恢复、关闭与未读角标。 |
+| 3. 编辑器能力 | 已完成 | 复用文件选择和剪贴板，分离 Web 选音频、桌面录音及截图授权，清理过期草稿资源。 |
+| 4. 消息管理 | 已完成 | 页内面板与子窗共用快照视图，主窗限制会话和定位范围，子窗按会话订阅和释放。 |
+| 5. 本地缓存 | 已完成 | 封装 SQLite 读写队列，沿用原缓存分区和数据格式，IM 层处理同步与在线降级。 |
+| 6. 收尾 | 已完成 | 移除旧平台判断和截图工具入口，核对原生依赖边界，更新[前端开发约定](../AGENTS.md)。 |
 
-**首批建议只做阶段 1 和 2。** 先验证初始化、能力选择与事件释放是否适用于主窗和子窗，再迁移涉及草稿或持久化状态的能力。若某阶段出现回归，回退该阶段的调用入口与实现，不清空用户缓存、不扩大原生权限。
+如需回退某项能力，应同步回退调用入口和对应实现，不并行注册两套监听或双写缓存，不清空用户缓存、不扩大原生权限。
 
 ## 六、手工验收清单
 

@@ -1,7 +1,7 @@
 // 浏览器存储：登录身份按标签页隔离，偏好设置与记住账号跨标签页共享
 // key：authToken / UserInfo / ImSetting / LoginAccount
 
-import { isWindowsTauri } from './platform.js';
+import { getPlatform } from '@/platform/index.js';
 
 // 延迟访问浏览器存储，避免导入模块时触发存储权限异常。
 function storageEntry(getStorage, key) {
@@ -70,7 +70,7 @@ export function getSetting() {
         sendKey: 'enter', // enter：回车发送；ctrlEnter：Ctrl+Enter 发送
         sound: true,
         browserNotify: false,
-        closeToTray: isWindowsTauri(), // Windows 默认隐藏到托盘，已保存设置优先
+        closeToTray: getPlatform().capabilities.tray, // 有托盘能力的主窗默认隐藏到托盘，已保存设置优先
         theme: 'default',
         fullscreen: false,
         conversationListWidth: 220,

@@ -72,7 +72,8 @@ export function useMessageManagerWindow(chatStore, userStore, onLocate) {
         const publication = publish(session, message).then(() => {
             if (message.kind !== 'page' || !isCurrent(session)) return;
             for (const { messageId } of message.page.records) {
-                if (typeof messageId === 'string' && messageId) session.deliveredIds.add(messageId);
+                // 仅信任主窗实际发出的分页上界，不接受子窗传入任意会话或定位游标。
+                if (typeof messageId === 'string' && messageId) session.deliveredPages.set(messageId, beforeChatSeq);
             }
         }).catch(() => {});
         session.publications.add(publication);
@@ -90,9 +91,9 @@ export function useMessageManagerWindow(chatStore, userStore, onLocate) {
         try {
             if (canLocate() && typeof messageId === 'string' && typeof onLocate === 'function') {
                 // 子窗可能先收到分页事件，再由主窗收到原生发布成功的回执。
-                if (!session.deliveredIds.has(messageId)) await Promise.all(session.publications);
-                if (canLocate() && session.deliveredIds.has(messageId)) {
-                    located = await onLocate(session.chatId, messageId, canLocate) === true;
+                if (!session.deliveredPages.has(messageId)) await Promise.all(session.publications);
+                if (canLocate() && session.deliveredPages.has(messageId)) {
+                    located = await onLocate(session.chatId, messageId, canLocate, session.deliveredPages.get(messageId)) === true;
                 }
             }
         } catch {
@@ -115,7 +116,7 @@ export function useMessageManagerWindow(chatStore, userStore, onLocate) {
             chatTitle: chatStore.findChat(chatId)?.title || '',
             token: userStore.token,
             loading: false,
-            deliveredIds: new Set(),
+            deliveredPages: new Map(),
             publications: new Set(),
         };
         active = session;

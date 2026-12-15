@@ -12,7 +12,7 @@ pub struct MessageStore(Mutex<Option<Connection>>);
 #[serde(tag = "op", rename_all = "camelCase")]
 pub enum Operation {
     Heads { chats: Vec<String> },
-    Page { before: Option<String>, limit: u32 },
+    Page { before: Option<String>, after: Option<String>, limit: u32 },
     Save { records: Vec<Value>, latest: bool, after: Option<String> },
     Read { ids: Vec<String> },
     Recall { id: String },
@@ -126,14 +126,20 @@ fn execute(conn: &mut Connection, owner: &str, chat: &str, operation: Operation)
             }
             result = Value::Object(heads);
         }
-        Operation::Page { before, limit } => {
+        Operation::Page { before, after, limit } => {
             if !(1..=100).contains(&limit) { return Err("Invalid page size".into()); }
-            let before = before.as_deref().map(sequence).transpose()?;
-            let mut query = tx.prepare(
-                "SELECT body,seen,recalled FROM messages WHERE owner=?1 AND chat=?2
-                 AND seq<=?3 ORDER BY seq DESC LIMIT ?4"
-            )?;
-            let mut rows = query.query(params![owner, chat, before.map_or(i64::MAX, |seq| seq - 1), limit])?;
+            // 两个方向都使用 messages_page 索引；只读翻页不改变 chat_sync.head。
+            let (sql, boundary) = if let Some(after) = after {
+                if before.is_some() { return Err("Conflicting page cursors".into()); }
+                ("SELECT body,seen,recalled FROM messages WHERE owner=?1 AND chat=?2
+                  AND seq>?3 ORDER BY seq ASC LIMIT ?4", sequence(&after)?)
+            } else {
+                let before = before.as_deref().map(sequence).transpose()?;
+                ("SELECT body,seen,recalled FROM messages WHERE owner=?1 AND chat=?2
+                  AND seq<=?3 ORDER BY seq DESC LIMIT ?4", before.map_or(i64::MAX, |seq| seq - 1))
+            };
+            let mut query = tx.prepare(sql)?;
+            let mut rows = query.query(params![owner, chat, boundary, limit])?;
             let mut records = Vec::new();
             while let Some(row) = rows.next()? {
                 let mut record: Value = serde_json::from_str(&row.get::<_, String>(0)?)?;

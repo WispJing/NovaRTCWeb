@@ -54,8 +54,7 @@ const imageOnly = computed(() => props.message.type === 'image' && props.message
 const attachmentUrl = computed(() => props.message.imageUrl || props.message.fileUrl || '');
 const canReference = computed(() => props.message.status === 'sent' && !!props.message.messageId
     && ['text', 'image', 'textAndImage', 'video', 'audio', 'file'].includes(props.message.type));
-const replyTarget = computed(() => (chatStore.messagesByChat[props.message.chatId] || [])
-    .find((item) => item.messageId === props.message.replyMessageId));
+const replyTarget = computed(() => chatStore.findMessage(props.message.chatId, props.message.replyMessageId));
 const replySummary = computed(() => {
     const target = replyTarget.value;
     const summary = props.message.replySummary;

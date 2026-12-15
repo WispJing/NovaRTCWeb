@@ -115,6 +115,8 @@ async function loadMore() {
         const seen = new Set(records.value.map((item) => item.messageId).filter(Boolean));
         const incoming = (page.records || []).map((record) => desktop ? record : ({
             ...normalizeHistory(record),
+            // 原页被聊天窗口淘汰后可按同一上界直接重取，无需从最新页逐页回溯。
+            pageBefore: before,
             // 缺失服务端时间时不以当前时间冒充消息时间。
             timestamp: record.serverTime ? new Date(record.serverTime).getTime() : NaN,
         })).filter((item) => {
@@ -144,13 +146,13 @@ function toggleVisible() {
         ? selected.value.filter((id) => !ids.has(id))
         : [...new Set([...selected.value, ...visibleIds.value])];
 }
-async function locate(messageId) {
+async function locate({ messageId, pageBefore }) {
     if (!props.locateMessage || !messageId || locatingId.value) return;
     const requestGeneration = generation;
     const isCurrent = () => requestGeneration === generation;
     locatingId.value = messageId;
     try {
-        const found = await props.locateMessage(messageId, isCurrent);
+        const found = await props.locateMessage(messageId, isCurrent, pageBefore);
         if (!isCurrent()) return;
         if (!found) throw new Error('未找到原消息');
         if (!desktop) emit('close');
@@ -212,7 +214,7 @@ function showImage(message) {
                         :aria-setsize="visible.length"
                         class="message-manager__item"
                         :class="{ 'message-manager__item--locatable': locateMessage && message.messageId }"
-                        @click="locate(message.messageId)"
+                        @click="locate(message)"
                     >
                         <div v-if="message.messageId" @click.stop>
                             <Checkbox v-model="selected" :options="[{ label: '选择', value: message.messageId }]" size="small" />
@@ -243,7 +245,7 @@ function showImage(message) {
                             type="button"
                             class="message-manager__locate"
                             :disabled="!!locatingId"
-                            @click.stop="locate(message.messageId)"
+                            @click.stop="locate(message)"
                         >{{ locatingId === message.messageId ? '定位中…' : '定位' }}</button>
                     </div>
                 </div>

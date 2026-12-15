@@ -18,7 +18,10 @@ import { Notification } from 'animal-island-vue';
 import * as chatApi from '@/api/chat.js';
 import * as contactApi from '@/api/contact.js';
 import { ImWebSocket } from '@/im/wsClient.js';
-import { MessageCache } from '@/im/messageCache.js';
+import { MessageCache, syncHistoryPage } from '@/im/messageCache.js';
+import {
+    evictedUnread, historySequence, messageWindowActions, pageCursor, removeEvictedUnread, validHistoryPage,
+} from './messageWindow.js';
 import { buildChatFrame, normalizeHistory } from '@/im/messageCodec.js';
 import { uuid } from '@/utils/id.js';
 import { isTauri } from '@/utils/platform.js';
@@ -60,15 +63,6 @@ let appliedChatListSequence = 0;
 const sendAckTimers = new Map();
 // 仅内存保存首次编码的不可变帧，退出登录时销毁；不跨账号、刷新或进程恢复。
 const pendingSends = new Map();
-
-function historySequence(value) {
-    if (typeof value === 'number' && Number.isSafeInteger(value) && value > 0) return BigInt(value);
-    if (typeof value === 'string' && /^\d+$/.test(value)) {
-        const sequence = BigInt(value);
-        if (sequence > 0n) return sequence;
-    }
-    return null;
-}
 
 function clearSendAckTimer(localId) {
     const timer = sendAckTimers.get(localId);
@@ -134,6 +128,12 @@ export const useChatStore = defineStore('chat', {
         sendPolicy: { ackTimeoutMs: 15000, maxAttempts: 3, retryWindowMs: 60000 }, // 含首次发送
         historyPageSize: 20,
         locatePageSize: 100,
+        memoryPolicy: { activePages: 10, idlePages: 1, idleChats: 8, recentIds: 10000 },
+        historyWindow: null,
+        idleChatIds: [],
+        readBoundaries: {},
+        readingHistory: false,
+        latestRevision: 0,
         conversations: [],
         groupRevisions: {},
         mentionRevisions: {},
@@ -156,7 +156,10 @@ export const useChatStore = defineStore('chat', {
     getters: {
         currentChat: (state) =>
             state.conversations.find((item) => item.chatId === state.currentChatId) || null,
+        historyLimit: (state) => state.memoryPolicy.activePages * state.historyPageSize,
+        browsingHistory: (state) => !!state.historyWindow && state.historyWindow.chatId === state.currentChatId,
         currentMessages: (state) => {
+            if (state.historyWindow && state.historyWindow.chatId === state.currentChatId) return state.historyWindow.messages;
             const live = state.messagesByChat[state.currentChatId] || [];
             const preview = state.historyPreviews[state.currentChatId];
             if (!preview) return live;
@@ -172,6 +175,7 @@ export const useChatStore = defineStore('chat', {
     },
 
     actions: {
+        ...messageWindowActions,
         // ---- 会话列表 ----
 
         async fetchChats(generation = null, refreshAfterConcurrentUnread = true, silent = false) {
@@ -221,7 +225,7 @@ export const useChatStore = defineStore('chat', {
             // 请求期间新建的会话要保留，已有会话则以服务端列表为准。
             current.forEach((chat, chatId) => {
                 if (!before.has(chatId)) merged.push(chat);
-                else if (messageCache && Array.isArray(list)) this.clearChatHistory(chatId);
+                else if (Array.isArray(list)) this.clearChatHistory(chatId);
             });
             this.conversations = merged.map((chat) => {
                 const recalled = this.recalledMessageIdsByChat[chat.chatId] || [];
@@ -291,7 +295,7 @@ export const useChatStore = defineStore('chat', {
 
         async openChat(chatId) {
             const epoch = chatSessionEpoch;
-            this.currentChatId = chatId;
+            this.selectChat(chatId);
             // 实时消息可能已创建数组，但并不代表历史已经加载。
             if (!this.cursors[chatId] || this.cursors[chatId].offline) {
                 await this.loadHistory(chatId);
@@ -320,24 +324,33 @@ export const useChatStore = defineStore('chat', {
 
         // ---- 历史消息 ----
 
-        clearChatHistory(chatId) {
-            messageCache?.remove(chatId);
+        cancelHistoryRequest(chatId) {
             historyPageRequests.delete(chatId);
             delete this.historyLoadingByChat[chatId];
             delete this.historyPreviews[chatId];
+        },
+
+        clearChatHistory(chatId) {
+            messageCache?.remove(chatId);
+            this.cancelHistoryRequest(chatId);
+            removeEvictedUnread(chatId);
+            if (this.windowFor(chatId)) this.historyWindow = null;
+            this.idleChatIds = this.idleChatIds.filter((id) => id !== chatId);
+            delete this.readBoundaries[chatId];
             delete this.messagesByChat[chatId];
             delete this.cursors[chatId];
         },
 
         historySnapshot(chatId, before, limit, preview, silent = false) {
             return messageCache
-                ? messageCache.page(chatId, before, limit, preview, silent)
-                : chatApi.getHistorySnapshot(chatId, before, limit);
+                ? messageCache.page(chatId, { before, limit, preview, silent })
+                : chatApi.getHistorySnapshot(chatId, before, limit, silent);
         },
 
         async loadHistory(chatId) {
             const epoch = chatSessionEpoch;
-            while (epoch === chatSessionEpoch && (!this.cursors[chatId] || this.cursors[chatId].offline)) {
+            while (epoch === chatSessionEpoch && this.currentChatId === chatId
+                && (!this.cursors[chatId] || this.cursors[chatId].offline)) {
                 const pending = historyPageRequests.get(chatId);
                 if (!pending) return this.requestHistoryPage(chatId, null);
                 // 定位请求可能因为用户切换而丢弃响应；普通首屏此时仍需加载。
@@ -345,52 +358,95 @@ export const useChatStore = defineStore('chat', {
             }
         },
 
-        // 上拉加载更早消息
-        async loadOlder(chatId) {
-            const cursor = this.cursors[chatId];
-            if (!cursor?.hasMore || historyPageRequests.has(chatId)) return;
-            return this.requestHistoryPage(chatId, cursor);
+        // 同一会话的双向翻页和定位互斥；切会话、回到最新、退出登录都会让旧响应失效。
+        runHistoryRequest(chatId, operation, isCurrent = () => true) {
+            if (historyPageRequests.has(chatId)) return Promise.resolve(false);
+            const epoch = chatSessionEpoch;
+            const canApply = () => epoch === chatSessionEpoch && isCurrent() && historyPageRequests.get(chatId) === request;
+            const request = Promise.resolve().then(() => canApply() && operation(canApply)).finally(() => {
+                if (historyPageRequests.get(chatId) === request) this.cancelHistoryRequest(chatId);
+            });
+            historyPageRequests.set(chatId, request);
+            this.historyLoadingByChat[chatId] = true;
+            return request;
         },
 
-        // 调用方通过 isCurrent 判定定位是否仍有效；目标不必是当前会话。
-        // 只补普通列表的连续历史，不切会话，也不发起任何标读请求。
-        async ensureHistoryMessage(chatId, messageId, isCurrent) {
+        // 跨页定位只保留当前查找页。即使目标已被淘汰，也不必把途经的所有消息重新放进 Pinia。
+        async findHistoryPage(chatId, messageId, canApply, pageBefore = null) {
+            let before = pageBefore;
+            while (canApply()) {
+                const page = await this.historySnapshot(chatId, before, this.locatePageSize);
+                if (!canApply() || !validHistoryPage(page, chatId, before, this.locatePageSize)) return null;
+                const record = page.records.find((item) => item.messageId === messageId);
+                if (record) return { page, record, before };
+                if (!page.hasMore || pageBefore) break;
+                before = page.nextBeforeChatSeq;
+            }
+            return null;
+        },
+
+        async ensureHistoryMessage(chatId, messageId, isCurrent, pageBefore) {
             if (!chatId || !messageId || typeof isCurrent !== 'function') return false;
             const epoch = chatSessionEpoch;
-            const canApply = () => epoch === chatSessionEpoch && isCurrent();
-            const hasTarget = () => (this.messagesByChat[chatId] || [])
-                .some((message) => message.messageId === messageId);
+            const valid = () => epoch === chatSessionEpoch && isCurrent() && !!this.findChat(chatId);
             try {
-                while (canApply()) {
-                    if (hasTarget()) return true;
-                    const pending = historyPageRequests.get(chatId);
-                    if (pending) {
-                        await pending;
-                        continue;
-                    }
-                    const cursor = this.cursors[chatId];
-                    if (cursor && !cursor.hasMore) return false;
-                    const loaded = await this.requestHistoryPage(chatId, cursor, this.locatePageSize, canApply);
-                    if (!loaded) break;
+                while (valid() && historyPageRequests.has(chatId)) await historyPageRequests.get(chatId);
+                if (!valid()) return false;
+                if (this.windowFor(chatId)?.messages.some((item) => item.messageId === messageId)) return true;
+                if (this.messagesByChat[chatId]?.some((item) => item.messageId === messageId)) {
+                    if (this.windowFor(chatId)) this.historyWindow = null;
+                    return true;
                 }
-                return canApply() && hasTarget();
+                return await this.runHistoryRequest(chatId, async (canApply) => {
+                    const found = await this.findHistoryPage(chatId, messageId, canApply, pageBefore);
+                    if (!found || !canApply()) return false;
+                    const { page, before } = found;
+                    const live = this.messagesByChat[chatId] || [];
+                    if (before || live.length + page.records.length > this.historyLimit) {
+                        const messages = page.records.map((item) => this.applyKnownRecall(this.normalizeRecord(item))).reverse();
+                        this.reconcileHistoryPending(chatId, messages);
+                        this.historyWindow = { chatId, messages, ...pageCursor(page) };
+                        this.retainTail(chatId, this.memoryPolicy.idlePages * this.historyPageSize);
+                    } else {
+                        if (this.windowFor(chatId)) this.historyWindow = null;
+                        this.mergeHistoryPage(chatId, page.records, true);
+                        this.cursors[chatId] = pageCursor(page);
+                    }
+                    return true;
+                }, valid);
             } catch {
-                // 请求失败时不回退到有标读副作用的历史接口。
                 return false;
             }
         },
 
-        requestHistoryPage(chatId, cursor, limit = this.historyPageSize, isCurrent = () => true) {
-            const epoch = chatSessionEpoch;
-            const canApply = () => epoch === chatSessionEpoch && isCurrent() && historyPageRequests.get(chatId) === request;
-            // 先登记请求，再开始取页；等待者总是在请求清理后才读取新游标。
-            const request = Promise.resolve().then(async () => {
-                if (!canApply()) return false;
-                const before = cursor ? cursor.next : null;
-                const previous = historySequence(before);
-                if (cursor && previous === null) return false;
+        async pageBoundary(chatId, item, canApply) {
+            if (!item?.messageId) return null;
+            if (historySequence(item.chatSeq)) return item.chatSeq;
+            const found = await this.findHistoryPage(chatId, item.messageId, canApply);
+            if (!found || !canApply()) return null;
+            item.chatSeq = found.record.chatSeq;
+            return item.chatSeq;
+        },
+
+        loadOlder(chatId) {
+            const cursor = this.windowFor(chatId) || this.cursors[chatId];
+            if (!cursor?.hasMore || chatId !== this.currentChatId) return;
+            this.readingHistory = true;
+            // 滚轮触发的请求失败时保留原页和游标，网络错误由请求层提示，下次滚动可重试。
+            return this.requestHistoryPage(chatId, cursor).catch(() => false);
+        },
+
+        requestHistoryPage(chatId, cursor) {
+            return this.runHistoryRequest(chatId, async (canApply) => {
+                const limit = this.historyPageSize;
+                let before = cursor?.next || null;
+                if (cursor && !before) {
+                    const first = this.currentMessages.find((item) => item.messageId);
+                    before = await this.pageBoundary(chatId, first, canApply);
+                    if (!canApply() || !before) return false;
+                }
                 const page = await this.historySnapshot(chatId, before, limit, (cached) => {
-                    if (!canApply() || cursor || !this.chatsLoaded || this.currentChatId !== chatId) return;
+                    if (!canApply() || cursor || !this.chatsLoaded || this.currentChatId !== chatId || this.windowFor(chatId)) return;
                     const chat = this.findChat(chatId);
                     if (chat?.lastMessageType === 'RECALL' && chat.lastChatSeq === cached[0].chatSeq) {
                         // 离线期间末条已撤回，不能在首屏校对之前短暂露出原文。
@@ -399,26 +455,68 @@ export const useChatStore = defineStore('chat', {
                     this.historyPreviews[chatId] = [...cached].reverse().map((record) =>
                         this.applyKnownRecall(this.normalizeRecord(record)));
                 });
-                if (!canApply() || !page || (page.chatId && page.chatId !== chatId)) return false;
-                const records = page.records ?? [];
-                if (!Array.isArray(records) || records.some((record) => record?.chatId !== chatId)) return false;
-                if (page.hasMore) {
-                    const next = historySequence(page.nextBeforeChatSeq);
-                    // 服务端用最老记录的 chatSeq 作为下一页上界，必须严格递减。
-                    if (!records.length || next === null || (previous !== null && next >= previous)) return false;
+                if (!canApply() || !validHistoryPage(page, chatId, before, limit)) return false;
+                const view = this.windowFor(chatId);
+                if (cursor && view) {
+                    this.extendHistoryWindow(view, page, false);
+                } else {
+                    if (cursor && cursor !== this.cursors[chatId]) return false;
+                    this.mergeHistoryPage(chatId, page.records, !cursor);
+                    this.cursors[chatId] = pageCursor(page);
+                    this.limitMessages(chatId, !!cursor && this.readingHistory);
                 }
-                this.mergeHistoryPage(chatId, records, !cursor);
-                this.cursors[chatId] = { next: page.nextBeforeChatSeq, hasMore: !!page.hasMore, offline: !!page.offline };
                 return true;
-            }).finally(() => {
-                if (historyPageRequests.get(chatId) !== request) return;
-                historyPageRequests.delete(chatId);
-                delete this.historyPreviews[chatId];
-                delete this.historyLoadingByChat[chatId];
             });
-            historyPageRequests.set(chatId, request);
-            this.historyLoadingByChat[chatId] = true;
-            return request;
+        },
+
+        loadNewer(chatId) {
+            const view = this.windowFor(chatId);
+            if (!view || this.currentChatId !== chatId) return;
+            return this.runHistoryRequest(chatId, async (canApply) => {
+                const after = await this.pageBoundary(chatId, view.messages.at(-1), canApply);
+                if (!after || !canApply()) return false;
+                const options = { after, limit: this.historyPageSize };
+                const page = messageCache ? await messageCache.page(chatId, options) : await syncHistoryPage(chatId, options);
+                if (!canApply() || !page || this.historyWindow !== view) return false;
+                this.extendHistoryWindow(view, page, true);
+                return true;
+            }).catch(() => false);
+        },
+
+        extendHistoryWindow(view, page, newer) {
+            const { chatId } = view;
+            const ids = new Set(view.messages.map((item) => item.messageId));
+            const added = page.records.filter((item) => !ids.has(item.messageId))
+                .map((item) => this.applyKnownRecall(this.normalizeRecord(item)));
+            this.reconcileHistoryPending(chatId, added);
+            if (!newer) {
+                const messages = [...added.reverse(), ...view.messages].slice(0, this.historyLimit);
+                this.historyWindow = { chatId, messages, ...pageCursor(page) };
+                return;
+            }
+            const combined = [...view.messages, ...added];
+            const messages = combined.slice(-this.historyLimit);
+            const cursor = {
+                next: messages[0]?.chatSeq,
+                hasMore: view.hasMore || combined.length > messages.length,
+                offline: !!page.offline,
+            };
+            if (page.hasMore || page.offline) {
+                this.historyWindow = { chatId, messages, ...cursor };
+                return;
+            }
+            // 补到真实末尾后合并请求期间新到的 WS 帧和本地待发项，不能重复展示已入快照的消息。
+            const live = this.messagesByChat[chatId] || [];
+            const loaded = new Map(messages.map((item) => [item.messageId, item]));
+            for (const item of live) {
+                const match = loaded.get(item.messageId);
+                if (match && item.read) match.read = true;
+                if (match && item.localId) match.localId = item.localId;
+            }
+            this.messagesByChat[chatId] = [...messages, ...live.filter((item) => !item.chatSeq && !loaded.has(item.messageId))];
+            this.cursors[chatId] = cursor;
+            this.historyWindow = null;
+            this.limitMessages(chatId);
         },
 
         mergeHistoryPage(chatId, records, firstPage, reconnecting = false) {
@@ -537,12 +635,19 @@ export const useChatStore = defineStore('chat', {
 
         // ---- 已读 ----
 
+        // 同一消息可能同时位于阅读窗口和实时尾页，回执和撤回都要更新两处。
+        storedMessages(chatId) {
+            const live = this.messagesByChat[chatId] || [];
+            const view = this.windowFor(chatId);
+            return view ? [...live, ...view.messages] : live;
+        },
+
         async markReadThroughLastReceived(chatId) {
             const userId = useUserStore().userInfo?.userId;
             if (!userId || !this.findChat(chatId)) return;
             const messages = this.messagesByChat[chatId] || [];
             // 立即捕获边界与本地消息；请求期间的新消息不参与本地状态更新。
-            const boundary = [...messages].reverse().find((message) => message.messageId);
+            const boundary = [...messages].reverse().find((message) => message.messageId)?.messageId || this.readBoundaries[chatId];
             if (!boundary) {
                 Notification.warning({
                     message: '无法标记已读',
@@ -551,19 +656,21 @@ export const useChatStore = defineStore('chat', {
                 });
                 return;
             }
-            const captured = new Set(messages
+            const captured = new Set(this.storedMessages(chatId)
                 .filter((message) => message.messageId && message.sender?.userId
                     && message.sender.userId !== userId)
                 .map((message) => message.messageId));
+            for (const id of evictedUnread(chatId)) captured.add(id);
             const epoch = chatSessionEpoch;
             try {
-                const unreadIds = await chatApi.markReadThrough(chatId, boundary.messageId);
+                const unreadIds = await chatApi.markReadThrough(chatId, boundary);
                 if (epoch !== chatSessionEpoch || !this.findChat(chatId) || !Array.isArray(unreadIds)) return;
                 const unread = new Set(unreadIds);
                 const confirmed = new Set([...captured].filter((id) => !unread.has(id)));
+                removeEvictedUnread(chatId, confirmed);
                 messageCache?.markRead(chatId, confirmed);
                 this.clearUnreadMentions(chatId, confirmed);
-                for (const message of this.messagesByChat[chatId] || []) {
+                for (const message of this.storedMessages(chatId)) {
                     if (captured.has(message.messageId) && !unread.has(message.messageId)
                         && message.sender?.userId !== userId) message.read = true;
                 }
@@ -577,11 +684,13 @@ export const useChatStore = defineStore('chat', {
             const chat = this.findChat(chatId);
             const userId = useUserStore().userInfo?.userId;
             if (!chat || !userId || this.cursors[chatId]?.offline) return;
+            if (!capturedIds && this.windowFor(chatId)) return;
             // 在触发时捕获 ID；排队或等待网络期间到达的消息绝不能自动加入本次操作。
             const ids = capturedIds || (this.messagesByChat[chatId] || [])
                 .filter((message) => message.messageId && message.sender?.userId
                     && message.sender.userId !== userId && message.read !== true)
                 .map((message) => message.messageId);
+            if (!capturedIds) ids.push(...evictedUnread(chatId));
             if (!ids.length) return;
             const active = readRequests.get(chatId);
             if (active) {
@@ -604,9 +713,10 @@ export const useChatStore = defineStore('chat', {
                     if (!Array.isArray(acknowledged)) throw new Error('已读确认格式无效');
                     const batchIds = new Set(batch);
                     const confirmed = new Set(acknowledged.filter((id) => batchIds.has(id)));
+                    removeEvictedUnread(chatId, confirmed);
                     messageCache?.markRead(chatId, confirmed);
                     this.clearUnreadMentions(chatId, confirmed);
-                    for (const message of this.messagesByChat[chatId] || []) {
+                    for (const message of this.storedMessages(chatId)) {
                         if (confirmed.has(message.messageId) && message.sender?.userId !== userId) message.read = true;
                     }
                     // 仅清除已确认的重复排队项；部分确认时其余 ID 走有界补偿。
@@ -846,8 +956,9 @@ export const useChatStore = defineStore('chat', {
             if (this.historyPreviews[chatId]) {
                 this.historyPreviews[chatId] = this.historyPreviews[chatId].map((item) => this.applyKnownRecall(item));
             }
-            const list = this.messagesByChat[chatId];
-            if (list) {
+            const live = this.messagesByChat[chatId];
+            for (const list of [live, this.windowFor(chatId)?.messages]) {
+                if (!list) continue;
                 list.forEach((item) => {
                     if (item.replyMessageId === recallMessageId) {
                         item.replySummary = { messageId: recallMessageId, recalled: true };
@@ -865,8 +976,8 @@ export const useChatStore = defineStore('chat', {
             }
             this.clearUnreadMentions(chatId, new Set([recallMessageId]));
             const chat = this.findChat(chatId);
-            const last = list && list.length ? list[list.length - 1] : null;
-            if (chat && last && last.messageId === recallMessageId) {
+            const lastId = live?.at(-1)?.messageId ?? this.readBoundaries[chatId];
+            if (chat && lastId === recallMessageId) {
                 chat.lastMessage = '[消息已撤回]';
             }
         },
@@ -877,11 +988,16 @@ export const useChatStore = defineStore('chat', {
             if (message.messageId && recalledIds.includes(message.messageId)) {
                 return false;
             }
-            if (message.messageId && list.some((item) => item.messageId === message.messageId)) {
+            if (message.messageId && (this.wasEvicted(chatId, message.messageId) || this.findMessage(chatId, message.messageId))) {
                 return false;
+            }
+            if (message.localId && chatId === this.currentChatId) {
+                this.readingHistory = false;
+                this.returnToLatest(chatId, true);
             }
             list.push(message);
             this.messagesByChat[chatId] = list;
+            this.limitMessages(chatId, this.readingHistory);
             return true;
         },
 
@@ -909,6 +1025,7 @@ export const useChatStore = defineStore('chat', {
                         pending.messageId = message.recallMessageId;
                     }
                     this.applyRecallToList(message.chatId, message.recallMessageId, message.operatorId);
+                    if (pending) this.limitMessages(message.chatId, this.readingHistory);
                 }
                 return;
             }
@@ -975,8 +1092,9 @@ export const useChatStore = defineStore('chat', {
                         localId: list[pendingIndex].localId,
                         status: 'sent',
                     });
+                    this.limitMessages(chatId, this.readingHistory);
                 } else {
-                    this.pushMessage(chatId, { ...message, status: 'sent' });
+                    if (!this.pushMessage(chatId, { ...message, status: 'sent' })) return;
                 }
                 this.touchConversation(chatId, summaryOf(message), message.timestamp);
                 return;
@@ -1106,10 +1224,11 @@ export const useChatStore = defineStore('chat', {
                 ids.add(id);
             }
             messageCache?.markRead(chatId, ids);
-            for (const message of this.messagesByChat[chatId] || []) {
+            for (const message of this.storedMessages(chatId)) {
                 if (ids.has(message.messageId)) message.read = true;
             }
             if (type === 'selfRead' && chat) {
+                removeEvictedUnread(chatId, ids);
                 this.clearUnreadMentions(chatId, ids);
                 chat.unreadCount = Math.max(0, chat.unreadCount - ids.size);
             }
@@ -1135,7 +1254,8 @@ export const useChatStore = defineStore('chat', {
                 await this.fetchChats(generation);
                 if (generation !== syncGeneration) return;
                 this.reconnectRevision++;
-                const chatIds = Object.keys(this.cursors).filter((id) => this.findChat(id));
+                const chatIds = new Set(Object.keys(this.cursors));
+                if (this.historyWindow) chatIds.add(this.historyWindow.chatId);
                 for (const chatId of chatIds) {
                     try {
                         await this.syncChatSnapshot(chatId, generation);
@@ -1160,31 +1280,65 @@ export const useChatStore = defineStore('chat', {
 
         async syncChatSnapshot(chatId, generation) {
             if (messageCache) await messageCache.flush(chatId);
-            if (generation !== syncGeneration || !this.findChat(chatId)) return;
+            const cursor = this.cursors[chatId];
+            const view = this.windowFor(chatId);
+            const current = () => generation === syncGeneration && this.findChat(chatId)
+                && this.cursors[chatId] === cursor && this.windowFor(chatId) === view && !historyPageRequests.has(chatId);
+            if ((!cursor && !view) || !current()) return;
             const existing = this.messagesByChat[chatId] || [];
-            // 往回覆盖已加载范围，既补新消息也能发现断线期间发生的撤回。
-            const anchor = existing.find((item) => item.messageId && item.chatSeq != null)?.messageId;
+            const initialIds = new Set(existing.map((item) => item.messageId).filter(Boolean));
+            const anchor = existing.find((item) => item.messageId)?.messageId;
+            // 长时间断线后不能把缺口全部拼在内存里。最多核对一个窗口，之后沿快照游标按需补页。
+            const budget = this.currentChatId === chatId && !view ? this.historyLimit
+                : this.memoryPolicy.idlePages * this.historyPageSize;
             const pages = [];
             let before = null;
-            const limit = messageCache ? Math.min(100, Math.max(this.historyPageSize, existing.length)) : 100;
-            for (;;) {
+            let page;
+            while (pages.length < budget) {
+                const limit = Math.min(100, budget - pages.length, Math.max(this.historyPageSize, existing.length));
+                page = await this.historySnapshot(chatId, before, limit, null, true);
+                if (!current()) return;
+                if (!validHistoryPage(page, chatId, before, limit)) throw new Error('历史快照游标无效');
+                pages.push(...page.records);
+                if (!anchor || page.records.some((item) => item.messageId === anchor) || !page.hasMore) break;
+                before = page.nextBeforeChatSeq;
+            }
+            const latestIds = new Set(pages.map((item) => item.messageId));
+            if (!view && this.readingHistory && this.currentChatId === chatId && anchor && !latestIds.has(anchor)) {
+                this.historyWindow = { chatId, ...cursor, messages: existing.filter((item) => item.messageId).slice(0, this.historyLimit) };
+            }
+            // 旧窗口与最新快照可能完全不相交。仅保留匹配项、待发项及请求期间收到的消息。
+            this.messagesByChat[chatId] = (this.messagesByChat[chatId] || []).filter((item) =>
+                !initialIds.has(item.messageId) || latestIds.has(item.messageId) || (!item.chatSeq && !page.hasMore));
+            this.mergeHistoryPage(chatId, pages, true, true);
+            this.cursors[chatId] = pageCursor(page);
+            this.limitMessages(chatId);
+            const reading = this.windowFor(chatId);
+            if (reading) await this.refreshHistoryWindow(reading, generation);
+        },
+
+        // 跳过阅读窗口与最新页之间的缺口，直接复核旧窗口内的撤回与已读状态。
+        async refreshHistoryWindow(view, generation) {
+            const { chatId, messages } = view;
+            const last = historySequence(messages.at(-1)?.chatSeq);
+            if (!last) return;
+            let before = String(last + 1n);
+            const refreshed = [];
+            while (refreshed.length < messages.length) {
+                const limit = Math.min(100, messages.length - refreshed.length);
                 const page = await this.historySnapshot(chatId, before, limit, null, true);
-                if (generation !== syncGeneration || !page || !this.findChat(chatId)) return;
-                const records = page.records || [];
-                pages.push(...records);
-                if ((messageCache && !anchor) || records.some((item) => item.messageId === anchor) || !page.hasMore) {
-                    // 离线浏览的末页不是服务端边界，恢复连接后改用实际快照的下一页。
-                    if (messageCache && (!anchor || this.cursors[chatId]?.offline)) {
-                        this.cursors[chatId] = { next: page.nextBeforeChatSeq, hasMore: !!page.hasMore };
+                if (generation !== syncGeneration || this.historyWindow !== view || historyPageRequests.has(chatId)) return;
+                if (!validHistoryPage(page, chatId, before, limit)) throw new Error('历史窗口校对失败');
+                refreshed.push(...page.records);
+                if (!page.hasMore || refreshed.length >= messages.length) {
+                    if (refreshed.length) {
+                        const rows = refreshed.map((item) => this.applyKnownRecall(this.normalizeRecord(item))).reverse();
+                        this.historyWindow = { chatId, messages: rows, ...pageCursor(page) };
                     }
                     break;
                 }
-                if (page.nextBeforeChatSeq == null || page.nextBeforeChatSeq === before) {
-                    throw new Error('历史快照游标无效');
-                }
                 before = page.nextBeforeChatSeq;
             }
-            this.mergeHistoryPage(chatId, pages, true, true);
         },
 
         connectWs() {
@@ -1301,6 +1455,7 @@ export const useChatStore = defineStore('chat', {
             this.conversations = [];
             this.currentChatId = null;
             this.messagesByChat = {};
+            this.resetMessageWindows();
             this.historyPreviews = {};
             this.recalledMessageIdsByChat = {};
             this.cursors = {};

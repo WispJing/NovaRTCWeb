@@ -1,4 +1,4 @@
-// Tauri 主窗的 SQLite 缓存。只持久化服务端确认的历史记录，不缓存凭据、待发帧或附件字节。
+// 双向历史分页与 Tauri 主窗的 SQLite 缓存。只持久化服务端确认的记录，不缓存凭据、待发帧或附件字节。
 import { invoke } from '@tauri-apps/api/core';
 import { getHistorySnapshot, syncHistory } from '@/api/chat.js';
 
@@ -34,6 +34,15 @@ function unpack(page, chatId, cached, before, after, limit) {
         return record;
     });
     return { chatId, records, hasMore: page.hasMore, nextBeforeChatSeq: records.at(-1)?.chatSeq };
+}
+
+// 双向翻页与后台同步共用同一套顺序校验。浏览较新页不等于已连续同步，不能据此推进水位。
+export async function syncHistoryPage(chatId, { before, after, limit, silent }, cached = []) {
+    const page = await syncHistory({
+        chatId, beforeChatSeq: before, afterChatSeq: after, limit,
+        knownMessageIds: cached.map((item) => item.messageId),
+    }, silent);
+    return unpack(page, chatId, cached, before, after, limit);
 }
 
 export class MessageCache {
@@ -82,27 +91,27 @@ export class MessageCache {
         if (this.hasChat(chatId)) this.run(chatId, { op: 'recall', id });
     }
 
-    async page(chatId, before, limit, preview, silent = false) {
+    async page(chatId, options) {
+        const { before, after, limit, preview, silent } = options;
         const revision = this.revisions.get(chatId);
         const current = () => !this.closed && revision === this.revisions.get(chatId) && this.hasChat(chatId);
-        const local = await this.run(chatId, { op: 'page', before: before ? String(before) : null, limit });
+        const local = await this.run(chatId, {
+            op: 'page', before: before ? String(before) : null, after: after ? String(after) : null, limit,
+        });
         if (!current()) return null;
-        if (!local) return getHistorySnapshot(chatId, before, limit, silent);
+        if (!local) return after ? syncHistoryPage(chatId, options) : getHistorySnapshot(chatId, before, limit, silent);
         const cached = local.records;
         if (cached.length) preview?.(cached);
         try {
-            const response = await syncHistory({
-                chatId, beforeChatSeq: before, limit, knownMessageIds: cached.map((item) => item.messageId),
-            }, silent);
+            const page = await syncHistoryPage(chatId, options, cached);
             if (!current()) return null;
-            const page = unpack(response, chatId, cached, before, null, limit);
             // 命中的不可变正文不重复写盘；初始化仍须将首屏和起始水位放在同一事务。
             const records = local.head === '0' ? page.records : page.records.filter((item) => !cached.includes(item));
-            if (records.length) await this.run(chatId, { op: 'save', records, latest: !before, after: null });
+            if (records.length) await this.run(chatId, { op: 'save', records, latest: !before && !after, after: null });
             return current() ? page : null;
         } catch (error) {
             if (!current()) return null;
-            if (error.response?.status === 404 || error.response?.status === 405) {
+            if (!after && (error.response?.status === 404 || error.response?.status === 405)) {
                 this.enabled = false;
                 return getHistorySnapshot(chatId, before, limit, silent);
             }
@@ -159,7 +168,7 @@ export class MessageCache {
         if (!current() || !local) return;
         if (local.head === '0') {
             // 新账号只初始化最近一页，不遍历整个会话历史。
-            await this.page(chatId, null, 20, null, true);
+            await this.page(chatId, { limit: 20, silent: true });
             return;
         }
         let after = local.head;
@@ -169,7 +178,7 @@ export class MessageCache {
             const page = unpack(response, chatId, [], null, after, 100);
             if (!page.records.length) {
                 // Redis 分配序号与 Mongo 落库并非同一事务。较小序号可能晚到，回看最近页补漏。
-                await this.page(chatId, null, 20, null, true);
+                await this.page(chatId, { limit: 20, silent: true });
                 return;
             }
             await this.run(chatId, { op: 'save', records: page.records, latest: false, after });

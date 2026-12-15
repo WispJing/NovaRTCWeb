@@ -1,5 +1,5 @@
 <script setup>
-// 消息列表：按完整历史下标分组和预览，只渲染可视窗口，可见且到底时标记已读。
+// 消息列表：按当前内存页分组和预览，只渲染可视区域；到达真正的最新页后才允许标读。
 
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import MessageBubble from './MessageBubble.vue';
@@ -20,16 +20,22 @@ const props = defineProps({
     locating: { type: Boolean, default: false },
 });
 
-const emit = defineEmits(['loadOlder', 'forward', 'quote']);
+const emit = defineEmits(['loadOlder', 'loadNewer', 'latest', 'forward', 'quote']);
 
 const {
     scrollRef, listRef, rows, padding, vMeasure, onScroll, atBottom, centerMessage, stopFollowing,
 } = useVirtualMessages(() => props.messages, {
-    resetKey: () => props.chat?.chatId,
+    // 会话列表刷新会替换 chat 对象；只有会话 ID 或显式回到底部的指令变化才重置窗口。
+    resetKey: () => `${props.chat?.chatId}:${chatStore.latestRevision}`,
+    detached: () => chatStore.browsingHistory,
     // 自己发送始终跟随；对方消息仅在原本就靠近底部时跟随。前插历史不触发此策略。
     followTail: (last, nearBottom) => !props.locating && (nearBottom || !!last.localId || last.sender?.userId === props.myId),
     onTop: loadOlder,
-    onBottom: tryMarkRead,
+    onPosition: (nearBottom) => { chatStore.readingHistory = chatStore.browsingHistory || !nearBottom; },
+    onBottom: () => {
+        if (chatStore.browsingHistory) loadNewer();
+        else tryMarkRead();
+    },
 });
 const imageViewer = ref(null);
 const highlightedId = ref('');
@@ -42,9 +48,17 @@ function loadOlder() {
     emit('loadOlder');
 }
 
+function loadNewer() {
+    if (!chatStore.browsingHistory || props.loading || props.locating) return;
+    stopFollowing();
+    emit('loadNewer');
+}
+
 function onWheel(event) {
-    // 正常上滚由 onTop 处理；已经到顶或内容不足一屏时不会再产生 scroll 事件。
-    if (!event.ctrlKey && event.deltaY < 0 && scrollRef.value?.scrollTop <= 1) loadOlder();
+    // 已经到顶、到底或内容不足一屏时不会再产生 scroll 事件。
+    if (event.ctrlKey) return;
+    if (event.deltaY < 0 && scrollRef.value?.scrollTop <= 1) loadOlder();
+    if (event.deltaY > 0 && atBottom()) loadNewer();
 }
 
 async function focusMessage(messageId, isCurrent = () => true) {
@@ -79,7 +93,7 @@ function showTimeDivider(index) {
 // 已读判定（对齐 QQ/微信）：新消息真正被看到才算已读，即窗口可见且视图停留在底部
 function tryMarkRead() {
     const chat = props.chat;
-    if (props.locating || !chat || !chat.unreadCount) return;
+    if (props.locating || chatStore.browsingHistory || !chat || !chat.unreadCount) return;
     if (chatStore.mainHiddenToTray || document.visibilityState !== 'visible') return;
     if (!atBottom()) return;
     chatStore.markRead(chat.chatId);
@@ -163,6 +177,16 @@ watch(() => props.chat?.chatId, () => {
                 </div>
             </div>
         </div>
+        <template v-if="chatStore.browsingHistory">
+            <div class="msg-list__more">
+                <button class="msg-list__more-btn" :disabled="loading || locating" @click="loadNewer">
+                    {{ loading ? '加载中…' : '加载较新的消息' }}
+                </button>
+            </div>
+            <button class="msg-list__latest" :disabled="locating" @click="emit('latest')">
+                ↓ 回到最新{{ chat?.unreadCount ? `（${chat.unreadCount}）` : '' }}
+            </button>
+        </template>
         <ChatImageViewer ref="imageViewer" />
     </div>
 </template>
@@ -193,6 +217,20 @@ watch(() => props.chat?.chatId, () => {
         &--end {
             opacity: 0.7;
         }
+    }
+
+    &__latest {
+        display: block;
+        position: sticky;
+        bottom: 0;
+        z-index: 2;
+        margin-left: auto;
+        padding: 6px 12px;
+        border: 1px solid var(--primary);
+        border-radius: var(--r-base);
+        color: var(--accent-ink);
+        background: var(--primary-bg);
+        cursor: pointer;
     }
 
     &__more-btn {

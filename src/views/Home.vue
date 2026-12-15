@@ -65,21 +65,21 @@ const locatingChatId = ref('');
 let conversationRevision = 0;
 watch(() => [chatStore.currentChatId, userStore.token], () => { conversationRevision += 1; }, { flush: 'sync' });
 
-async function locateChatMessage(chatId, messageId, isRequestCurrent) {
+async function locateChatMessage(chatId, messageId, isRequestCurrent, pageBefore) {
     if (!chatId || !messageId || !chatStore.findChat(chatId) || locatingChatId.value) return false;
     const revision = conversationRevision;
     const isCurrent = () => !homeDisposed && revision === conversationRevision && isRequestCurrent();
     // 只暂停目标会话的自动跟随，等待历史请求期间切去其他会话仍应显示末条。
     locatingChatId.value = chatId;
     try {
-        const found = await chatStore.ensureHistoryMessage(chatId, messageId, isCurrent);
+        const found = await chatStore.ensureHistoryMessage(chatId, messageId, isCurrent, pageBefore);
         if (!found || !isCurrent() || !chatStore.findChat(chatId)) return false;
         activeMenu.value = 'message';
         friendOpen.value = false;
         friendProfileOpen.value = false;
         groupPanelOpen.value = false;
         // 定位不调用 openChat，避免查看一条旧消息时将整个会话标为已读。
-        chatStore.currentChatId = chatId;
+        chatStore.selectChat(chatId, true);
         const locatedRevision = conversationRevision;
         const canFocus = () => !homeDisposed && locatedRevision === conversationRevision && isRequestCurrent();
         await nextTick();
@@ -91,8 +91,8 @@ async function locateChatMessage(chatId, messageId, isRequestCurrent) {
     }
 }
 
-function locateCurrentChatMessage(messageId, isCurrent) {
-    return locateChatMessage(chatStore.currentChatId, messageId, isCurrent);
+function locateCurrentChatMessage(messageId, isCurrent, pageBefore) {
+    return locateChatMessage(chatStore.currentChatId, messageId, isCurrent, pageBefore);
 }
 watch(() => [chatStore.currentChatId, userStore.token], () => {
     replyTo.value = null;
@@ -100,9 +100,9 @@ watch(() => [chatStore.currentChatId, userStore.token], () => {
     forwardTarget.value = '';
 });
 
-watch(() => replyTo.value && (chatStore.messagesByChat[replyTo.value.chatId] || [])
-    .find((message) => message.messageId === replyTo.value.messageId)?.type, (type) => {
-    if (replyTo.value && (!type || type === 'recall')) replyTo.value = null;
+// 引用和转发只保留用户已选择的一条消息，翻页回收正文不等于撤回。
+watch(() => replyTo.value && chatStore.applyKnownRecall(replyTo.value).type, (type) => {
+    if (type === 'recall') replyTo.value = null;
 });
 
 function beginForward(message) {
@@ -112,8 +112,7 @@ function beginForward(message) {
 
 function confirmForward() {
     const message = forwardSource.value;
-    const source = message && (chatStore.messagesByChat[message.chatId] || [])
-        .find((item) => item.messageId === message.messageId);
+    const source = message && chatStore.applyKnownRecall(message);
     if (!source || source.type === 'recall' || !chatStore.findChat(forwardTarget.value) || !chatStore.wsStatus) return;
     chatStore.forwardMessage(source, forwardTarget.value);
     forwardSource.value = null;
@@ -144,7 +143,7 @@ watch(() => chatStore.conversations, (next, previous) => {
     const id = chatStore.currentChatId;
     if (!id || !previous?.some((chat) => chat.chatId === id && chat.chatType === 'group')
         || next.some((chat) => chat.chatId === id)) return;
-    chatStore.currentChatId = '';
+    chatStore.selectChat('');
     groupPanelOpen.value = false;
     Notification.warning({ message: '群聊已不可用', description: '你可能已退出群聊或群聊已解散', position: 'topRight' });
 });
@@ -187,8 +186,8 @@ watch(
 
 const currentChat = computed(() => chatStore.currentChat);
 const hasMore = computed(() => {
-    const cursor = chatStore.cursors[chatStore.currentChatId];
-    return cursor ? cursor.hasMore : false;
+    const cursor = chatStore.browsingHistory ? chatStore.historyWindow : chatStore.cursors[chatStore.currentChatId];
+    return !!cursor?.hasMore;
 });
 
 function handleMenu(key) {
@@ -249,7 +248,7 @@ async function groupCreated(chatId) {
 }
 
 function groupLeft(chatId) {
-    if (chatStore.currentChatId === chatId) chatStore.currentChatId = '';
+    if (chatStore.currentChatId === chatId) chatStore.selectChat('');
     chatStore.clearChatHistory(chatId);
     chatStore.conversations = chatStore.conversations.filter((chat) => chat.chatId !== chatId);
     groupPanelOpen.value = false;
@@ -323,6 +322,8 @@ async function confirmLogout() {
                     :has-more="hasMore"
                     :loading="chatStore.historyLoading"
                     @load-older="chatStore.loadOlder(currentChat.chatId)"
+                    @load-newer="chatStore.loadNewer(currentChat.chatId)"
+                    @latest="chatStore.returnToLatest(currentChat.chatId)"
                     @forward="beginForward"
                     @quote="replyTo = $event"
                 />

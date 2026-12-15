@@ -45,7 +45,7 @@ class MessageLayout {
     }
 }
 
-export function useVirtualMessages(messages, { resetKey, followTail, onTop, onBottom }) {
+export function useVirtualMessages(messages, { resetKey, followTail, onTop, onBottom, onPosition, detached = () => false }) {
     const scrollRef = ref(null);
     const listRef = ref(null);
     const range = shallowRef({ start: 0, end: 0, before: 0, after: 0 });
@@ -126,10 +126,11 @@ export function useVirtualMessages(messages, { resetKey, followTail, onTop, onBo
         const movingUp = el.scrollTop < lastTop;
         lastTop = el.scrollTop;
         centeredKey = null;
-        pinned = !!followTail && el.scrollHeight - el.scrollTop - el.clientHeight <= 1;
+        pinned = !!followTail && !detached() && el.scrollHeight - el.scrollTop - el.clientHeight <= 1;
         renderWindow();
+        onPosition?.(atBottom());
         if (movingUp && lastTop <= 80) onTop?.();
-        if (!onBottom || !atBottom()) return;
+        if (!onBottom || !atBottom() || (movingUp && detached())) return;
         // 拖动滚动条直接到底时，新挂载的末屏可能比占位更高，等 DOM 就绪再确认已读。
         const current = revision;
         nextTick(() => {
@@ -210,13 +211,17 @@ export function useVirtualMessages(messages, { resetKey, followTail, onTop, onBo
     }, { flush: 'post' });
 
     // 只有换会话、换筛选集和分页重排才重建索引；普通 push 仅索引新增项。
-    async function updateMessages([items, count, context], [oldItems, oldCount, oldContext]) {
+    async function updateMessages([items, count, context, history], [oldItems, oldCount, oldContext, wasHistory]) {
         const current = ++revision;
         const reset = context !== oldContext || !oldCount;
         const source = toRaw(items);
         const last = source[count - 1];
         const newTail = last && (reset || !layout.indexes.has(keyOf(last)));
-        if (reset || newTail || !count) {
+        // 移动历史窗口会同时改变首尾两端。即使补入的是自己的消息，也应保持阅读锚点。
+        if (history || (wasHistory && !reset)) {
+            pinned = false;
+            if (reset) centeredKey = null;
+        } else if (reset || newTail || !count) {
             pinned = !!(last && followTail?.(last, reset || pinned || atBottom()));
             if (reset || pinned || !count) centeredKey = null;
         }
@@ -250,6 +255,7 @@ export function useVirtualMessages(messages, { resetKey, followTail, onTop, onBo
             await nextTick();
             if (revision !== current || !pinned || !scrollRef.value) return;
             setTop(scrollRef.value.scrollHeight);
+            onPosition?.(true);
             if (newTail && atBottom()) onBottom?.();
             return;
         }
@@ -257,8 +263,12 @@ export function useVirtualMessages(messages, { resetKey, followTail, onTop, onBo
         if (reset) setTop(0);
         else if (target) align(target, offset);
         renderWindow();
+        if (wasHistory && !history) {
+            onPosition?.(atBottom());
+            if (atBottom()) onBottom?.();
+        }
     }
-    watch([messages, () => messages().length, computed(resetKey)], updateMessages, { immediate: true });
+    watch([messages, () => messages().length, computed(resetKey), detached], updateMessages, { immediate: true });
 
     async function centerMessage(messageId, isCurrent) {
         // 本地发送的气泡在确认后仍以 localId 作键，只有这类目标需要按正式 ID 回查。

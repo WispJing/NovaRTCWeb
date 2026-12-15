@@ -3,6 +3,7 @@
 mod download;
 #[cfg(desktop)]
 mod message_manager;
+mod message_store;
 #[cfg(desktop)]
 mod screenshot;
 #[cfg(desktop)]
@@ -13,8 +14,12 @@ mod tray;
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let builder = tauri::Builder::default()
+        .manage(message_store::MessageStore::default())
         .plugin(tauri_plugin_audio_recorder::init())
         .plugin(tauri_plugin_fs::init());
+
+    #[cfg(mobile)]
+    let builder = builder.invoke_handler(tauri::generate_handler![message_store::message_cache]);
 
     #[cfg(desktop)]
     let builder = {
@@ -62,6 +67,7 @@ pub fn run() {
                 }
             })
             .invoke_handler(tauri::generate_handler![
+                message_store::message_cache,
                 message_manager::open_message_manager,
                 message_manager::show_message_manager,
                 message_manager::close_message_manager,

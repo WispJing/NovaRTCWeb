@@ -22,10 +22,17 @@ export function getHistory(chatId, beforeChatSeq, limit = 20) {
 }
 
 // 无已读副作用的历史快照，仅用于后台消息补偿；旧服务端不支持时不可回退到 history。
-export function getHistorySnapshot(chatId, beforeChatSeq, limit = 100) {
+export function getHistorySnapshot(chatId, beforeChatSeq, limit = 100, silent = false) {
     const data = { chatId, limit };
     if (beforeChatSeq) data.beforeChatSeq = beforeChatSeq;
-    return request.post('/chat/history/snapshot', data);
+    return request.post('/chat/history/snapshot', data, { silent });
+}
+
+// 无标读副作用。after 正序补新，before 倒序核对本地页，已知 ID 仅返回序号和状态。
+export function syncHistory({ chatId, beforeChatSeq, afterChatSeq, limit, knownMessageIds }, silent = false) {
+    return request.post('/chat/history/sync', {
+        chatId, beforeChatSeq, afterChatSeq, limit, knownMessageIds,
+    }, { silent });
 }
 
 // 按服务端消息边界标记，返回操作后的未读消息 ID。

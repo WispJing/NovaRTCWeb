@@ -247,6 +247,7 @@ async function groupCreated(chatId) {
 
 function groupLeft(chatId) {
     if (chatStore.currentChatId === chatId) chatStore.currentChatId = '';
+    chatStore.clearChatHistory(chatId);
     chatStore.conversations = chatStore.conversations.filter((chat) => chat.chatId !== chatId);
     groupPanelOpen.value = false;
 }

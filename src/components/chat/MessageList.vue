@@ -120,6 +120,11 @@ watch(() => chatStore.mainHiddenToTray, (hidden) => {
     if (!hidden) onVisibilityChange();
 }, { flush: 'post' });
 
+// 离线页校对后条数可能没变，仍须按窗口可见性与滚动位置判断是否补标。
+watch(() => chatStore.cursors[props.chat?.chatId]?.offline, (offline, wasOffline) => {
+    if (wasOffline && !offline) tryMarkRead();
+}, { flush: 'post' });
+
 onMounted(() => {
     document.addEventListener('visibilitychange', onVisibilityChange);
 });

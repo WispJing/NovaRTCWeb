@@ -3,7 +3,6 @@ import { onBeforeUnmount, watch } from 'vue';
 import { Notification } from 'animal-island-vue';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import { getHistorySnapshot } from '@/api/chat.js';
 import { normalizeHistory } from '@/im/messageCodec.js';
 import { getToken } from '@/utils/storage.js';
 
@@ -37,8 +36,9 @@ export function useMessageManagerWindow(chatStore, userStore, onLocate) {
         session.loading = true;
         let message;
         try {
-            const page = await getHistorySnapshot(session.chatId, beforeChatSeq, 50);
+            const page = await chatStore.historySnapshot(session.chatId, beforeChatSeq, 50);
             if (!isCurrent(session)) return;
+            if (!page || !chatStore.findChat(session.chatId)) throw new Error('会话已失效');
             const records = (page.records || []).filter((record) => record.chatId === session.chatId).map((record) => {
                 const item = chatStore.applyKnownRecall(normalizeHistory(record));
                 const recalled = item.type === 'recall';

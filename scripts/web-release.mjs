@@ -8,7 +8,8 @@ import { webVersion } from './web-assets.mjs';
 import { updateEnv } from './web-update-env.mjs';
 import { createWebZip, maxZipSize } from './web-zip.mjs';
 import { publishRelease } from './web-upload.mjs';
-import { deployRelease } from './web-deploy.mjs';
+import { deployRelease, withDeployLock } from './web-deploy.mjs';
+import { planRelease, releaseOptions } from './web-auto-release.mjs';
 
 function publicKey(encoded) {
     const raw = Buffer.from(encoded, 'base64');
@@ -64,7 +65,7 @@ function readManifest(bytes, config, local = false) {
     return { ...data, url: config.base + relative };
 }
 
-async function packageRelease(config) {
+async function packageRelease(config, description = process.env.NOVARTC_WEB_DESCRIPTION ?? '') {
     const minShellVersion = process.env.NOVARTC_WEB_MIN_SHELL_VERSION ?? '0.1.0';
     const maxShellVersionExclusive = process.env.NOVARTC_WEB_MAX_SHELL_VERSION_EXCLUSIVE ?? '0.2.0';
     checkRange(minShellVersion, maxShellVersionExclusive);
@@ -85,7 +86,7 @@ async function packageRelease(config) {
         size: zip.length,
         sha256: createHash('sha256').update(zip).digest('hex'),
         publishedAt: new Date().toISOString(),
-        description: process.env.NOVARTC_WEB_DESCRIPTION ?? '',
+        description,
     }));
     const key = await signingKey(config.key);
     const manifest = Buffer.from(JSON.stringify({
@@ -110,26 +111,55 @@ async function loadArtifact(file, maxSize) {
     return bytes;
 }
 
+async function publishArtifact(config, publish) {
+    const manifest = await loadArtifact(path.join(config.dir, 'latest.json'), config.maxManifestSize);
+    const data = readManifest(manifest, config, true);
+    const zip = await loadArtifact(path.join(config.dir, 'web.zip'), maxZipSize);
+    if (data.releaseId !== config.id || data.size !== zip.length || data.sha256 !== createHash('sha256').update(zip).digest('hex')) {
+        throw new Error('本地发布序号、ZIP 大小或摘要不匹配');
+    }
+    await publish(config, data, zip, manifest, (bytes) => readManifest(bytes, config));
+}
+
+async function autoRelease(config) {
+    const { bump, description } = await releaseOptions(process.argv.slice(3));
+    await withDeployLock(async ({ channelDir, currentRelease, deploy }) => {
+        const current = await currentRelease(config, (bytes) => readManifest(bytes, config));
+        const plan = await planRelease(config, channelDir, current, bump);
+        const target = { ...config, id: plan.id, dir: path.join('web-releases', String(plan.id)) };
+        process.env.NOVARTC_WEB_RELEASE_ID = String(plan.id);
+        process.env.NOVARTC_WEB_BUILD_VERSION = plan.version;
+        console.log(`准备发布前端 ${plan.version} · #${plan.id}\n${description}`);
+        await packageRelease(target, description);
+        try {
+            await publishArtifact(target, deploy);
+        } catch (error) {
+            console.error(`已保留 #${plan.id}。先核对线上清单；若未切换，可执行 $env:NOVARTC_WEB_RELEASE_ID='${plan.id}'; yarn web:deploy`);
+            throw error;
+        }
+        try {
+            await plan.save();
+        } catch (error) {
+            throw new Error(`已发布，请勿重复发布。请手动同步 package.json：version=${plan.version}，webReleaseId=${plan.id}。${error.message}`);
+        }
+    });
+}
+
 async function main() {
-    const env = updateEnv(process.cwd(), true);
+    const command = process.argv[2];
+    const env = updateEnv(process.cwd(), true, command === 'release');
     const base = env.NOVARTC_WEB_UPDATE_BASE_URL;
     const id = Number(env.NOVARTC_WEB_RELEASE_ID);
     const config = {
         id, base, dir: path.join('web-releases', String(id)), key: publicKey(env.NOVARTC_WEB_UPDATE_PUBLIC_KEY),
         keyId: 'web-release-01', appId: 'io.github.xiaotang.novartc.web', maxManifestSize: 64 * 1024,
     };
-    if (process.argv[2] === 'package') return packageRelease(config);
-    const deploy = process.argv[2] === 'deploy';
-    if (!deploy && process.argv[2] !== 'publish') throw new Error('请选择 package、deploy 或 publish');
-    if (!deploy && !base.startsWith('https:')) throw new Error('局域网静态目录请使用 yarn web:deploy');
-    const manifest = await loadArtifact(path.join(config.dir, 'latest.json'), config.maxManifestSize);
-    const data = readManifest(manifest, config, true);
-    const zip = await loadArtifact(path.join(config.dir, 'web.zip'), maxZipSize);
-    if (data.releaseId !== id || data.size !== zip.length || data.sha256 !== createHash('sha256').update(zip).digest('hex')) {
-        throw new Error('本地发布序号、ZIP 大小或摘要不匹配');
-    }
-    const publish = deploy ? deployRelease : publishRelease;
-    await publish(config, data, zip, manifest, (bytes) => readManifest(bytes, config));
+    if (command === 'release') return autoRelease(config);
+    if (command === 'package') return packageRelease(config);
+    if (command === 'deploy') return publishArtifact(config, deployRelease);
+    if (command !== 'publish') throw new Error('请选择 release、package、deploy 或 publish');
+    if (!base.startsWith('https:')) throw new Error('局域网静态目录请使用 yarn web:deploy');
+    return publishArtifact(config, publishRelease);
 }
 
 main().catch((error) => {

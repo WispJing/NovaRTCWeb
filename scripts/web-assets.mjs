@@ -10,7 +10,8 @@ export function releaseId(required, value = required ? '' : '0') {
 }
 
 export async function webVersion() {
-    const { version } = JSON.parse(await readFile('package.json', 'utf8'));
+    // 一键发布在进程内注入候选版本；构建和签名使用同一值，部署成功前不改源码。
+    const version = process.env.NOVARTC_WEB_BUILD_VERSION ?? JSON.parse(await readFile('package.json', 'utf8')).version;
     const semver = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([\w.-]+))?(?:\+([\w.-]+))?$/;
     const match = typeof version === 'string' && semver.exec(version);
     if (!match || version.includes('_') || match.slice(1, 4).some((n) => !Number.isSafeInteger(Number(n)))

@@ -36,7 +36,7 @@ function isPending(item) {
 const evictedIds = new Map();
 const unreadIds = new Map();
 
-function rememberEvicted(chatId, items, limit) {
+export function rememberEvicted(chatId, items, limit) {
     const myId = useUserStore().userId;
     for (const item of items) {
         const id = item.messageId;

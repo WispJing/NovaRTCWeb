@@ -21,7 +21,7 @@ import { ImWebSocket } from '@/im/wsClient.js';
 import { MessageOutbox } from '@/im/messageOutbox.js';
 import { MessageCache, syncHistoryPage } from '@/im/messageCache.js';
 import {
-    evictedUnread, historySequence, messageWindowActions, pageCursor, removeEvictedUnread, validHistoryPage,
+    evictedUnread, historySequence, messageWindowActions, pageCursor, rememberEvicted, removeEvictedUnread, validHistoryPage,
 } from './messageWindow.js';
 import { buildChatFrame, normalizeHistory } from '@/im/messageCodec.js';
 import { uuid } from '@/utils/id.js';
@@ -501,6 +501,8 @@ export const useChatStore = defineStore('chat', {
                 if (match && item.read) match.read = true;
                 if (match && item.localId) match.localId = item.localId;
             }
+            // 替换尾页也会淘汰消息，保留其 ID，避免迟到的重投再次累计未读和通知。
+            rememberEvicted(chatId, live.filter((item) => item.chatSeq && !loaded.has(item.messageId)), this.memoryPolicy.recentIds);
             this.messagesByChat[chatId] = [...messages, ...live.filter((item) => !item.chatSeq && !loaded.has(item.messageId))];
             this.cursors[chatId] = cursor;
             this.historyWindow = null;
@@ -1284,8 +1286,11 @@ export const useChatStore = defineStore('chat', {
                 this.historyWindow = { chatId, ...cursor, messages: existing.filter((item) => item.messageId).slice(0, this.historyLimit) };
             }
             // 旧窗口与最新快照可能完全不相交。仅保留匹配项、待发项及请求期间收到的消息。
-            this.messagesByChat[chatId] = (this.messagesByChat[chatId] || []).filter((item) =>
-                !initialIds.has(item.messageId) || latestIds.has(item.messageId) || (!item.chatSeq && !page.hasMore));
+            const live = this.messagesByChat[chatId] || [];
+            const evicted = (item) => initialIds.has(item.messageId) && !latestIds.has(item.messageId)
+                && (item.chatSeq || page.hasMore);
+            rememberEvicted(chatId, live.filter(evicted), this.memoryPolicy.recentIds);
+            this.messagesByChat[chatId] = live.filter((item) => !evicted(item));
             this.mergeHistoryPage(chatId, pages, true, true);
             this.cursors[chatId] = pageCursor(page);
             this.limitMessages(chatId);

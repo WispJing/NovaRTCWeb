@@ -7,6 +7,11 @@ export function listChats(silent = false) {
     return request.post('/chat/list', undefined, { silent });
 }
 
+// 核对本人同一会话的 1~100 个客户端 ID → [{clientMessageId, status, messageId?, chatSeq?}]。
+export function getMessageStatuses(chatId, clientMessageIds) {
+    return request.post('/chat/message/status', { chatId, clientMessageIds }, { silent: true });
+}
+
 // 保存当前账号的会话免打扰：{chatId, muted} → 实际保存的布尔值。
 export function setChatMuted(chatId, muted) {
     return request.post('/chat/mute', { chatId, muted });

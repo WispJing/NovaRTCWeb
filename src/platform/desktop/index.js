@@ -4,6 +4,7 @@ import { resolveDesktopWindow } from '../runtime.js';
 import { createAudio } from './audio.js';
 import { createImageWindow, createImageWindowClient } from './imageWindow.js';
 import { createMessageCache } from './messageCache.js';
+import { createOutbox } from './outbox.js';
 import { createMessageWindow, createMessageWindowClient } from './messageWindow.js';
 import { createScreenshot, createScreenshotOverlay } from './screenshot.js';
 import { createTaskbar } from './taskbar.js';
@@ -32,5 +33,6 @@ export async function createAdapter(runtime) {
         imageWindow: await createImageWindow(),
         messageWindow: createMessageWindow(),
         messageCache: createMessageCache(),
+        outbox: createOutbox(),
     };
 }

@@ -28,6 +28,7 @@ async function loadPlatform() {
         standaloneMessageWindow: !!adapter.messageWindow?.open,
         standaloneImageWindow: !!adapter.imageWindow?.open,
         localMessageCache: !!adapter.messageCache,
+        outbox: !!adapter.outbox,
         clipboardWrite: !!adapter.clipboard,
     });
     instance = Object.freeze(adapter);

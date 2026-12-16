@@ -18,6 +18,7 @@ import { Notification } from 'animal-island-vue';
 import * as chatApi from '@/api/chat.js';
 import * as contactApi from '@/api/contact.js';
 import { ImWebSocket } from '@/im/wsClient.js';
+import { MessageOutbox } from '@/im/messageOutbox.js';
 import { MessageCache, syncHistoryPage } from '@/im/messageCache.js';
 import {
     evictedUnread, historySequence, messageWindowActions, pageCursor, removeEvictedUnread, validHistoryPage,
@@ -49,21 +50,8 @@ let chatSessionEpoch = 0;
 // 同一登录态中，较早发出的列表请求不能覆盖已应用的较新响应。
 let chatListRequestSequence = 0;
 let appliedChatListSequence = 0;
-// 确认超时仅表示结果未知，不能认定服务器没有保存。
-const sendAckTimers = new Map();
-// 仅内存保存首次编码的不可变帧，退出登录时销毁；不跨账号、刷新或进程恢复。
-const pendingSends = new Map();
-
-function clearSendAckTimer(localId) {
-    const timer = sendAckTimers.get(localId);
-    if (timer) clearTimeout(timer);
-    sendAckTimers.delete(localId);
-}
-
-function clearPendingSend(localId) {
-    clearSendAckTimer(localId);
-    pendingSends.delete(localId);
-}
+let outbox = null;
+let recoveryPending = false;
 
 function normalizeChat(vo) {
     return {
@@ -228,6 +216,10 @@ export const useChatStore = defineStore('chat', {
             });
             this.sortConversations();
             this.chatsLoaded = true;
+            if (recoveryPending && wsClient?.ready && Array.isArray(list)) {
+                recoveryPending = false;
+                outbox?.recover();
+            }
             if (concurrentUnread && refreshAfterConcurrentUnread) {
                 // 并发增量和服务端快照可能重叠；最多补拉一次，不形成持续轮询。
                 setTimeout(() => {
@@ -582,16 +574,17 @@ export const useChatStore = defineStore('chat', {
         reconcileHistoryPending(chatId, records) {
             const userId = useUserStore().userInfo?.userId;
             if (!userId) return;
-            const confirmed = new Set(records
+            const confirmed = new Map(records
                 .filter((record) => record.chatId === chatId && record.messageId
                     && record.clientMessageId && record.sender?.userId === userId)
-                .map((record) => record.clientMessageId));
+                .map((record) => [record.clientMessageId, record]));
             if (!confirmed.size) return;
             const list = this.messagesByChat[chatId] || [];
             this.messagesByChat[chatId] = list.filter((message) => {
                 if (message.messageId || !message.localId || message.sender?.userId !== userId
                     || !confirmed.has(message.localId)) return true;
-                clearPendingSend(message.localId);
+                const record = confirmed.get(message.localId);
+                outbox?.confirm(message.localId, record.messageId, record.type === 'recall');
                 return false;
             });
         },
@@ -776,7 +769,7 @@ export const useChatStore = defineStore('chat', {
             }, chatId);
         },
 
-        // 通用发送：本地先推消息占位，再组帧经 WS 发送（文本/图片/附件共用）
+        // 通用发送：先展示本地占位，原始消息帧提交到待发队列后才允许写 Socket。
         async sendMessage(payload, chatId = this.currentChatId) {
             const chat = this.findChat(chatId);
             const userStore = useUserStore();
@@ -841,13 +834,13 @@ export const useChatStore = defineStore('chat', {
                 message.status = 'failed';
                 return;
             }
-            if (!wsClient || !wsClient.ready) {
+            const queue = outbox;
+            if (!queue) {
                 message.status = 'failed';
                 Notification.warning({ message: '发送失败', description: 'IM 连接未就绪，请稍后重试', position: 'topRight' });
                 return;
             }
-            let entry = pendingSends.get(message.localId);
-            if (!entry) {
+            try {
                 const frame = buildChatFrame({
                     chat,
                     me: userStore.userInfo,
@@ -868,65 +861,51 @@ export const useChatStore = defineStore('chat', {
                     contentType: payload.contentType || '',
                     duration: payload.duration || 0,
                 });
-                entry = { frame, userId: userStore.userInfo.userId, token: userStore.token, chatId: message.chatId,
-                    epoch: chatSessionEpoch, attempts: 0, deadline: Date.now() + this.sendPolicy.retryWindowMs,
-                    safe: wsClient.safeMessageRetry };
-                message.retrySafe = entry.safe;
-                pendingSends.set(message.localId, entry);
+                await queue.enqueue(message, frame);
+            } catch {
+                if (queue !== outbox) return;
+                message.status = 'failed';
+                Notification.error({ message: '消息未发送', description: '无法保存待发消息，请检查本地存储后重试', position: 'topRight' });
             }
-            this.sendPendingFrame(message.localId);
         },
 
-        sendPendingFrame(localId) {
-            const entry = pendingSends.get(localId);
-            if (!entry) return;
-            const message = (this.messagesByChat[entry.chatId] || []).find((item) => item.localId === localId && !item.messageId);
-            const userId = useUserStore().userInfo?.userId;
-            if (!message || entry.epoch !== chatSessionEpoch || entry.userId !== userId
-                || entry.token !== useUserStore().token || (wsClient && entry.token !== wsClient.token)) {
-                if (message) message.status = 'unknown';
-                clearPendingSend(localId);
+        // 用本次登录的可信历史覆盖待发原帧，不让恢复操作切走用户正在浏览的历史页。
+        restorePending(message, entry, recalled = false) {
+            const { localId, chatId } = entry;
+            const list = this.messagesByChat[chatId] || [];
+            const confirmed = this.storedMessages(chatId).find((item) => item.messageId
+                && item.clientMessageId === localId && item.sender?.userId === entry.userId);
+            if (confirmed && !recalled) {
+                this.messagesByChat[chatId] = list.filter((item) => item.messageId || item.localId !== localId);
+                outbox?.confirm(localId, confirmed.messageId, confirmed.type === 'recall');
                 return;
             }
-            if (Date.now() >= entry.deadline || entry.attempts >= this.sendPolicy.maxAttempts
-                || (entry.attempts > 0 && (!entry.safe || (wsClient?.ready && !wsClient.safeMessageRetry)))) {
-                message.status = 'unknown';
-                clearPendingSend(localId);
-                return;
-            }
-            if (wsClient?.ready) {
-                entry.attempts += 1;
-                try {
-                    if (!wsClient.send(entry.frame)) throw new Error('连接已断开');
-                } catch {
-                    // send 异常也可能已入网；只对已协商能力的连接继续重试。
-                    if (!entry.safe) {
-                        message.status = 'unknown';
-                        clearPendingSend(localId);
-                        return;
-                    }
+            if (list.some((item) => item.localId === localId)) return;
+            const preview = recalled ? { chatId, sender: message.sender, timestamp: message.timestamp,
+                type: 'recall', isGroup: message.isGroup } : message;
+            list.push({ ...preview, localId, retrySafe: entry.safe, status: entry.attempts ? 'unknown' : 'sending',
+                read: message.isGroup ? null : false });
+            this.messagesByChat[chatId] = list;
+        },
+
+        // 查询结果不含正文，不能用旧原帧覆盖已同步的历史或把老消息置顶。
+        resolvePending(chatId, row) {
+            const list = this.messagesByChat[chatId] || [];
+            const index = list.findIndex((item) => !item.messageId && item.localId === row.clientMessageId);
+            if (index >= 0) {
+                const [pending] = list.splice(index, 1);
+                if (!list.some((item) => item.messageId === row.messageId)) {
+                    const confirmed = this.applyKnownRecall({ ...pending, messageId: row.messageId, chatSeq: row.chatSeq,
+                        clientMessageId: row.clientMessageId, status: 'sent',
+                        read: recentReads.has(`${chatId}:${row.messageId}`) || pending.read });
+                    const seq = historySequence(row.chatSeq);
+                    const before = seq === null ? -1 : list.findIndex((item) => historySequence(item.chatSeq) > seq);
+                    list.splice(before < 0 ? index : before, 0, confirmed);
                 }
             }
-            clearSendAckTimer(localId);
-            const delay = Math.min(this.sendPolicy.ackTimeoutMs, Math.max(0, entry.deadline - Date.now()));
-            sendAckTimers.set(localId, setTimeout(() => {
-                sendAckTimers.delete(localId);
-                this.sendPendingFrame(localId);
-            }, delay));
-        },
-
-        // 连接中断时，已写入 Socket 但未确认的消息不能安全判定为失败。
-        markPendingUnknown() {
-            Object.values(this.messagesByChat).forEach((list) => {
-                list.forEach((message) => {
-                    if (message.status !== 'sending') return;
-                    const entry = pendingSends.get(message.localId);
-                    if (!entry?.safe) {
-                        clearPendingSend(message.localId);
-                        message.status = 'unknown';
-                    }
-                });
-            });
+            if (row.status === 'RECALLED') this.applyRecallToList(chatId, row.messageId, useUserStore().userId);
+            this.limitMessages(chatId, this.readingHistory);
+            messageCache?.schedule(chatId);
         },
 
         // 撤回自己 2 分钟内的消息：后端校验时限与身份、删除关联文件，成功后本地替换为撤回占位
@@ -1017,8 +996,8 @@ export const useChatStore = defineStore('chat', {
                         ? list.find((item) => item.localId === message.clientMessageId && !item.messageId)
                         : null;
                     if (pending) {
-                        clearPendingSend(pending.localId);
                         pending.messageId = message.recallMessageId;
+                        outbox?.confirm(pending.localId, message.recallMessageId, true);
                     }
                     this.applyRecallToList(message.chatId, message.recallMessageId, message.operatorId);
                     if (pending) this.limitMessages(message.chatId, this.readingHistory);
@@ -1075,13 +1054,13 @@ export const useChatStore = defineStore('chat', {
                     : candidates.length === 1 ? list.indexOf(candidates[0]) : -1;
                 if (confirmedIndex >= 0) {
                     if (pendingIndex >= 0) {
-                        clearPendingSend(list[pendingIndex].localId);
+                        outbox?.confirm(list[pendingIndex].localId, message.messageId);
                         list.splice(pendingIndex, 1);
                     }
                     return;
                 }
                 if (pendingIndex >= 0) {
-                    clearPendingSend(list[pendingIndex].localId);
+                    outbox?.confirm(list[pendingIndex].localId, message.messageId);
                     list.splice(pendingIndex, 1, {
                         ...list[pendingIndex],
                         ...message,
@@ -1359,12 +1338,15 @@ export const useChatStore = defineStore('chat', {
                 token: userStore.token,
             });
 
+            const socket = wsClient;
+            outbox = new MessageOutbox(platform.outbox, socket, this,
+                () => wsClient === socket && socket.userId === userStore.userId && socket.token === userStore.token,
+                () => Notification.warning({ message: '待发消息存储异常', description: '请检查本地存储后重新连接', position: 'topRight' }));
             let hasConnected = false;
             wsClient
                 .on('ready', () => {
                     this.wsStatus = true;
-                    // 每次重连重新检查当前连接能力，再重发同一首帧。
-                    for (const localId of pendingSends.keys()) this.sendPendingFrame(localId);
+                    recoveryPending = true;
                     contactStore.fetchContacts().catch(() => {});
                     contactStore.fetchFriendRequests().catch(() => {});
                     if (hasConnected || this.chatsLoaded) {
@@ -1378,7 +1360,7 @@ export const useChatStore = defineStore('chat', {
                 .on('disconnected', () => {
                     syncGeneration += 1;
                     this.wsStatus = false;
-                    this.markPendingUnknown();
+                    outbox?.pause();
                 })
                 .on('reconnectFailed', () => {
                     this.wsStatus = false;
@@ -1430,6 +1412,9 @@ export const useChatStore = defineStore('chat', {
 
         disconnectWs() {
             syncGeneration += 1;
+            recoveryPending = false;
+            outbox?.close();
+            outbox = null;
             messageCache?.close();
             messageCache = null;
             if (wsClient) {
@@ -1443,9 +1428,6 @@ export const useChatStore = defineStore('chat', {
         reset() {
             chatSessionEpoch += 1;
             this.disconnectWs();
-            sendAckTimers.forEach((timer) => clearTimeout(timer));
-            sendAckTimers.clear();
-            pendingSends.clear();
             readRequests.clear();
             recentReads.clear();
             removedGroups.clear();

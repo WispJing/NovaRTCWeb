@@ -5,6 +5,9 @@ use serde_json::{json, Value};
 use std::sync::Mutex;
 use tauri::{Manager, WebviewWindow};
 
+#[cfg(desktop)]
+pub mod outbox;
+
 #[derive(Default)]
 pub struct MessageStore(Mutex<Option<Connection>>);
 
@@ -39,7 +42,12 @@ fn open(app: &tauri::AppHandle) -> StoreResult<Connection> {
              FOREIGN KEY(owner, chat) REFERENCES chat_sync(owner, chat) ON DELETE CASCADE
          );
          CREATE INDEX IF NOT EXISTS messages_page ON messages(owner, chat, seq DESC);
-         CREATE INDEX IF NOT EXISTS messages_reply ON messages(owner, chat, reply) WHERE reply IS NOT NULL;"
+         CREATE INDEX IF NOT EXISTS messages_reply ON messages(owner, chat, reply) WHERE reply IS NOT NULL;
+         CREATE TABLE IF NOT EXISTS message_outbox (
+             owner TEXT NOT NULL, local_id TEXT NOT NULL, body TEXT NOT NULL, frame BLOB,
+             lease_owner TEXT, lease_until INTEGER NOT NULL DEFAULT 0,
+             PRIMARY KEY(owner, local_id)
+         );"
     )?;
     Ok(conn)
 }
@@ -168,16 +176,23 @@ fn execute(conn: &mut Connection, owner: &str, chat: &str, operation: Operation)
     Ok(result)
 }
 
-#[tauri::command]
-pub async fn message_cache(window: WebviewWindow, owner: String, chat: String, operation: Operation)
+// 共用连接与串行锁，但待发记录独立于可清理的历史缓存，不能被会话列表刷新级联删除。
+async fn with_store(window: WebviewWindow, run: impl FnOnce(&mut Connection) -> StoreResult<Value> + Send + 'static)
     -> Result<Value, String> {
-    if window.label() != "main" || owner.is_empty() { return Err("Invalid message cache caller".into()); }
+    if window.label() != "main" { return Err("Invalid message store caller".into()); }
     let app = window.app_handle().clone();
     tauri::async_runtime::spawn_blocking(move || -> StoreResult<Value> {
         let state = app.state::<MessageStore>();
         let mut db = state.0.lock().map_err(|_| "Message store unavailable")?;
         if db.is_none() { *db = Some(open(&app)?); }
-        execute(db.as_mut().ok_or("Message store unavailable")?, &owner, &chat, operation)
-    }).await.map_err(|_| "Message cache task failed".to_string())?
-        .map_err(|_| "Message cache unavailable".to_string())
+        run(db.as_mut().ok_or("Message store unavailable")?)
+    }).await.map_err(|_| "Message store task failed".to_string())?
+        .map_err(|_| "Message store unavailable".to_string())
+}
+
+#[tauri::command]
+pub async fn message_cache(window: WebviewWindow, owner: String, chat: String, operation: Operation)
+    -> Result<Value, String> {
+    if owner.is_empty() { return Err("Invalid message cache caller".into()); }
+    with_store(window, move |db| execute(db, &owner, &chat, operation)).await
 }

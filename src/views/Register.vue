@@ -44,6 +44,8 @@ const RULES = {
 };
 
 async function handleFinish(values) {
+    // 防止按钮在 loading 渲染前被重复触发，避免同一份注册请求并发提交
+    if (loading.value) return;
     loading.value = true;
     try {
         await authApi.register({

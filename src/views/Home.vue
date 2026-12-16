@@ -10,6 +10,7 @@ import ContactPanel from '@/components/chat/ContactPanel.vue';
 import FriendRequestPanel from '@/components/chat/FriendRequestPanel.vue';
 import ChatHeader from '@/components/chat/ChatHeader.vue';
 import MessageList from '@/components/chat/MessageList.vue';
+import ChatImageViewer from '@/components/chat/ChatImageViewer.vue';
 import ChatEditor from '@/components/chat/ChatEditor.vue';
 import GroupPanel from '@/components/chat/GroupManagement.vue';
 import SettingDrawer from '@/components/chat/SettingDrawer.vue';
@@ -17,6 +18,7 @@ import AiEmpty from '@/components/animal/AiEmpty.vue';
 import AiFriendStatusCard from '@/components/animal/AiFriendStatusCard.vue';
 import AppDialog from '@/components/common/AppDialog.vue';
 import { useWindowState } from '@/composables/useWindowState.js';
+import { useImageViewerWindow } from '@/composables/useImageViewerWindow.js';
 import { getPlatform } from '@/platform/index.js';
 import { useChatStore } from '@/stores/chat.js';
 import { useContactStore } from '@/stores/contact.js';
@@ -31,6 +33,8 @@ const chatStore = useChatStore();
 const contactStore = useContactStore();
 const userStore = useUserStore();
 const settingStore = useSettingStore();
+const inlineViewer = ref(null);
+const previewImage = useImageViewerWindow(chatStore, userStore, inlineViewer);
 const conversationPreferences = useConversationPreferencesStore();
 watch(() => userStore.userId, (userId) => conversationPreferences.loadForAccount(userId), { immediate: true, flush: 'sync' });
 const messageManagerWindow = capabilities.standaloneMessageWindow
@@ -309,9 +313,11 @@ async function confirmLogout() {
                     @load-older="chatStore.loadOlder(currentChat.chatId)"
                     @load-newer="chatStore.loadNewer(currentChat.chatId)"
                     @latest="chatStore.returnToLatest(currentChat.chatId)"
+                    @preview-image="previewImage"
                     @forward="beginForward"
                     @quote="replyTo = $event"
                 />
+                <ChatImageViewer ref="inlineViewer" />
                 <div v-if="groupMuted" class="chat-main__mute-banner" role="status" @click="groupPanelOpen = false">正在禁言，暂无法发送消息</div>
                 <ChatEditor
                     @click.capture="groupPanelOpen = false"

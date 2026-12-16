@@ -3,6 +3,12 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { platformError } from '../errors.js';
 
+// 与原生窗口会话协议一致：16 字节随机数，编码为 32 位小写十六进制。
+export function createWindowSessionId() {
+    const bytes = crypto.getRandomValues(new Uint8Array(16));
+    return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
 export async function callNative(command, args, fallbackCode) {
     try {
         return await invoke(command, args);

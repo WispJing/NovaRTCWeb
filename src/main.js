@@ -1,4 +1,4 @@
-// 截图覆盖层和消息管理窗口使用独立 Vue 根节点，不初始化主路由、登录态或聊天连接。
+// 子窗口使用独立 Vue 根节点，不初始化主路由、登录态或聊天连接。
 import { createApp, nextTick } from 'vue';
 import { createPinia } from 'pinia';
 import { initPlatform } from '@/platform/index.js';
@@ -9,6 +9,11 @@ import './styles/main.less';
 
 async function bootstrap() {
     const platform = await initPlatform();
+    if (platform.role === 'image-viewer') {
+        const { default: ImageViewerWindow } = await import('./views/ImageViewerWindow.vue');
+        createApp(ImageViewerWindow).mount('#app');
+        return;
+    }
     if (platform.role === 'message-manager') {
         const { default: MessageManagerWindow } = await import('./views/MessageManagerWindow.vue');
         createApp(MessageManagerWindow).mount('#app');

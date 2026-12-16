@@ -11,6 +11,8 @@ import ImageViewerToolbar from './image-viewer/ImageViewerToolbar.vue';
 import { normalizeViewerImages } from './image-viewer/imageViewerModel.js';
 import { useImageViewerTransform } from './image-viewer/useImageViewerTransform.js';
 
+const props = defineProps({ standalone: Boolean });
+const emit = defineEmits(['close']);
 const visible = ref(false);
 /** @type {import('vue').Ref<Array<import('./image-viewer/imageViewerModel.js').ViewerImage>>} */
 const images = ref([]);
@@ -239,7 +241,7 @@ function handleKeydown(event) {
     if (!visible.value || event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
     if (isEditableTarget(event.target)) return;
     if (event.key === 'Tab') {
-        trapFocus(event);
+        if (!props.standalone) trapFocus(event);
         return;
     }
     if (event.ctrlKey || event.metaKey || event.altKey) return;
@@ -308,18 +310,24 @@ function open(source, index = 0) {
 
     const requestedIndex = Number.isInteger(index) ? index : 0;
     const matchedIndex = normalized.findIndex((image) => image.sourceIndex === requestedIndex);
+    showImages(normalized, matchedIndex < 0 ? 0 : matchedIndex);
+}
+
+function showImages(normalized, index) {
     const wasVisible = visible.value;
     images.value = normalized;
-    activeIndex.value = matchedIndex < 0 ? 0 : matchedIndex;
+    activeIndex.value = index;
     direction.value = 1;
     // 连续 open 时强制重建画布，确保重开同一张图片也会重新触发加载状态与尺寸上报。
     stageSession.value += 1;
     resetForImageChange();
 
     if (!wasVisible) {
-        previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+        if (!props.standalone) {
+            previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+            lockPageScroll();
+        }
         visible.value = true;
-        lockPageScroll();
         attachKeyListener();
         void focusOverlay();
     } else if (!rootRef.value?.contains(document.activeElement)) {
@@ -330,6 +338,7 @@ function open(source, index = 0) {
 
 function close() {
     if (!visible.value) return;
+    if (props.standalone) return emit('close');
     visible.value = false;
     images.value = [];
     activeIndex.value = 0;
@@ -354,7 +363,19 @@ function close() {
  */
 function updateImages(source) {
     if (!visible.value) return false;
-    const normalized = normalizeViewerImages(source);
+    return replaceImages(normalizeViewerImages(source));
+}
+
+// 独立窗快照已经过滤且带稳定 key，不能再次按 URL 出现顺序生成 key。
+function applySnapshot({ images, selectedKey }) {
+    if (selectedKey == null) return visible.value && replaceImages(images);
+    const index = images.findIndex((image) => image.key === selectedKey);
+    if (index < 0) return false;
+    showImages(images, index);
+    return true;
+}
+
+function replaceImages(normalized) {
     if (!normalized.length) {
         close();
         return true;
@@ -365,7 +386,12 @@ function updateImages(source) {
     let nextIndex = -1;
     if (current) {
         nextIndex = normalized.findIndex((image) => image.key === current.key);
-        if (nextIndex < 0) {
+        if (nextIndex < 0 && props.standalone) {
+            // 同批撤回多张时，原下标可能已经越过下一张仍有效的图。
+            const following = new Set(images.value.slice(previousIndex + 1).map((image) => image.key));
+            nextIndex = normalized.findIndex((image) => following.has(image.key));
+            if (nextIndex < 0) nextIndex = normalized.length - 1;
+        } else if (nextIndex < 0) {
             nextIndex = normalized.findIndex((image) => image.imageUrl === current.imageUrl);
         }
     }
@@ -376,6 +402,7 @@ function updateImages(source) {
     images.value = normalized;
     activeIndex.value = nextIndex;
     if (!sameImage) {
+        if (props.standalone) stageSession.value += 1;
         direction.value = nextIndex >= previousIndex ? 1 : -1;
         resetForImageChange();
     }
@@ -384,7 +411,7 @@ function updateImages(source) {
 }
 
 function handleBackdropClick(event) {
-    if (!visible.value) return;
+    if (!visible.value || props.standalone) return;
     const target = event.target;
     if (target instanceof Element && target.closest('[data-viewer-interactive]')) return;
     close();
@@ -399,24 +426,26 @@ onBeforeUnmount(() => {
     releaseOverlayResources();
 });
 
-defineExpose({ open, close, updateImages });
+defineExpose({ open, close, updateImages, applySnapshot });
 </script>
 
 <template>
-    <Teleport to="body">
-        <Transition name="chat-image-viewer">
+    <Teleport to="body" :disabled="standalone">
+        <Transition name="chat-image-viewer" :css="!standalone">
             <div
                 v-if="visible && activeImage"
                 ref="rootRef"
                 class="chat-image-viewer"
-                role="dialog"
-                aria-modal="true"
+                :class="{ 'chat-image-viewer--standalone': standalone }"
+                :role="standalone ? 'main' : 'dialog'"
+                :aria-modal="standalone ? undefined : 'true'"
                 aria-label="图片预览"
                 tabindex="-1"
                 @click="handleBackdropClick"
                 @wheel.prevent
             >
                 <ImageViewerTopBar
+                    :standalone="standalone"
                     :image="activeImage"
                     :active-index="activeIndex"
                     :total="images.length"
@@ -493,6 +522,12 @@ defineExpose({ open, close, updateImages });
     -webkit-tap-highlight-color: transparent;
     -webkit-backdrop-filter: blur(4px) saturate(0.9);
     backdrop-filter: blur(4px) saturate(0.9);
+
+    &--standalone {
+        background-color: var(--viewer-window-bg);
+        -webkit-backdrop-filter: none;
+        backdrop-filter: none;
+    }
 
     &__stage {
         position: relative;

@@ -1,14 +1,10 @@
 // 主窗负责创建和定向发布；子窗只持有本次窗口会话，不能指定聊天会话或定位游标。
 import { PlatformError } from '../errors.js';
-import { callNative, listenAll, listenNative } from './ipc.js';
+import { callNative, createWindowSessionId, listenAll, listenNative } from './ipc.js';
 
 export function createMessageWindow() {
     return {
-        // 与原生窗口会话协议一致：16 字节随机数，编码为 32 位小写十六进制。
-        createSessionId() {
-            const bytes = crypto.getRandomValues(new Uint8Array(16));
-            return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
-        },
+        createSessionId: createWindowSessionId,
         open: (sessionId) => callNative('open_message_manager', { sessionId }),
         close: (sessionId) => callNative('close_message_manager', { sessionId }),
         publish: (sessionId, message) => callNative('publish_message_manager', { sessionId, message }),

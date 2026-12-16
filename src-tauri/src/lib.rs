@@ -2,6 +2,8 @@
 #[cfg(target_os = "windows")]
 mod download;
 #[cfg(desktop)]
+mod image_viewer;
+#[cfg(desktop)]
 mod message_manager;
 mod message_store;
 #[cfg(desktop)]
@@ -30,6 +32,7 @@ pub fn run() {
 
         builder
             .manage(screenshot::ScreenshotState::default())
+            .manage(image_viewer::ImageViewerState::default())
             .manage(message_manager::MessageManagerState::default())
             .plugin(tauri_plugin_global_shortcut::Builder::new().build())
             .setup(|app| {
@@ -64,6 +67,7 @@ pub fn run() {
                 Ok(())
             })
             .on_window_event(|window, event| {
+                image_viewer::on_window_event(window, event);
                 message_manager::on_window_event(window, event);
                 if window.label() == "main"
                     && matches!(event, tauri::WindowEvent::CloseRequested { .. } | tauri::WindowEvent::Destroyed) {
@@ -72,6 +76,12 @@ pub fn run() {
             })
             .invoke_handler(tauri::generate_handler![
                 message_store::message_cache,
+                image_viewer::image_viewer_supported,
+                image_viewer::open_image_viewer,
+                image_viewer::image_viewer_ready,
+                image_viewer::publish_image_viewer,
+                image_viewer::image_viewer_applied,
+                image_viewer::close_image_viewer,
                 message_manager::open_message_manager,
                 message_manager::show_message_manager,
                 message_manager::close_message_manager,

@@ -1,11 +1,12 @@
 <script setup>
-// 自定义标题栏：仅负责交互，主窗和消息管理子窗分别提供自己的关闭操作。
+// 自定义标题栏：各窗口提供自己的关闭操作；预览窗已有信息栏，只嵌入窗口按钮。
 import { Notification } from 'animal-island-vue';
 import { useWindowState } from '@/composables/useWindowState.js';
 import { getPlatform } from '@/platform/index.js';
 
 const props = defineProps({
     title: { type: String, default: 'NovaRTC' },
+    actionsOnly: Boolean,
     closeAction: { type: Function, required: true },
 });
 
@@ -23,8 +24,8 @@ async function run(action) {
 </script>
 
 <template>
-    <div class="win-titlebar" v-bind="controls.dragRegion">
-        <div class="win-titlebar__title" v-bind="controls.dragRegion">
+    <div class="win-titlebar" :class="{ 'win-titlebar--actions': actionsOnly }" v-bind="actionsOnly ? {} : controls.dragRegion">
+        <div v-if="!actionsOnly" class="win-titlebar__title" v-bind="controls.dragRegion">
             <span class="win-titlebar__logo" />
             {{ title }}
         </div>
@@ -55,6 +56,15 @@ async function run(action) {
     border-bottom: 1px solid var(--border-subtle);
     user-select: none;
     flex-shrink: 0;
+
+    &--actions {
+        padding-left: 0;
+        background: transparent;
+        border-bottom: none;
+        --text-body: var(--viewer-text-secondary);
+        --text: var(--viewer-text);
+        --primary-bg: var(--viewer-surface-hover);
+    }
 }
 
 .win-titlebar__title {

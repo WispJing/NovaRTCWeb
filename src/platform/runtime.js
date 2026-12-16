@@ -16,12 +16,13 @@ export function resolveDesktopWindow(label) {
     const params = new URLSearchParams(window.location.search);
     const sessions = params.getAll('messageManager');
     const screenshots = params.getAll('screenshot');
-    if (label === 'main' && !sessions.length && !screenshots.length) return { role: 'main' };
-    if (label === 'screenshot' && !sessions.length && screenshots.length === 1 && screenshots[0] === '1') {
-        return { role: 'screenshot' };
-    }
-    if (label === 'message-manager' && !screenshots.length && sessions.length === 1 && /^[a-f0-9]{32}$/.test(sessions[0])) {
-        return { role: 'message-manager', sessionId: sessions[0] };
+    const viewers = params.getAll('imageViewer');
+    const count = sessions.length + screenshots.length + viewers.length;
+    if (label === 'main' && count === 0) return { role: 'main' };
+    if (count === 1) {
+        if (label === 'screenshot' && screenshots[0] === '1') return { role: 'screenshot' };
+        const id = label === 'message-manager' ? sessions[0] : label === 'image-viewer' ? viewers[0] : null;
+        if (id && /^[a-f0-9]{32}$/.test(id)) return { role: label, sessionId: id };
     }
     throw new PlatformError('PERMISSION_DENIED', '窗口身份与启动参数不匹配');
 }

@@ -1,0 +1,18 @@
+{
+    "$schema": "../gen/schemas/desktop-schema.json",
+    "identifier": "image-viewer",
+    "description": "图片预览子窗仅接收快照、确认展示和操作标题栏",
+    "platforms": ["windows", "macOS", "linux"],
+    "windows": ["image-viewer"],
+    "permissions": [
+        "allow-image-viewer-client",
+        "allow-image-viewer-close",
+        "core:event:allow-listen",
+        "core:event:allow-unlisten",
+        "core:window:allow-start-dragging",
+        "core:window:allow-minimize",
+        "core:window:allow-is-maximized",
+        "core:window:allow-toggle-maximize",
+        "core:window:allow-internal-toggle-maximize"
+    ]
+}

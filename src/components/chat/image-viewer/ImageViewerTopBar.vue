@@ -3,10 +3,13 @@
 
 import { computed } from 'vue';
 import ImageViewerIcon from './ImageViewerIcon.vue';
+import WindowTitleBar from '@/components/common/WindowTitleBar.vue';
+import { getPlatform } from '@/platform/index.js';
 import { formatDate, formatTime } from '@/utils/time.js';
 import { formatBytes } from '@/utils/upload.js';
 
 const props = defineProps({
+    standalone: Boolean,
     image: { type: Object, required: true },
     activeIndex: { type: Number, required: true },
     total: { type: Number, required: true },
@@ -14,6 +17,7 @@ const props = defineProps({
 });
 
 const emit = defineEmits(['close']);
+const dragRegion = props.standalone ? getPlatform().window.dragRegion : {};
 
 const title = computed(() => props.image.imageDescription || '图片预览');
 
@@ -38,7 +42,13 @@ const metadata = computed(() => {
 </script>
 
 <template>
-    <header class="image-viewer-topbar" data-viewer-interactive @click.stop>
+    <header
+        class="image-viewer-topbar"
+        :class="{ 'image-viewer-topbar--standalone': standalone }"
+        v-bind="dragRegion"
+        data-viewer-interactive
+        @click.stop
+    >
         <div class="image-viewer-topbar__identity">
             <span class="image-viewer-topbar__icon">
                 <ImageViewerIcon name="image" :size="18" />
@@ -67,7 +77,8 @@ const metadata = computed(() => {
         </div>
 
         <div class="image-viewer-topbar__actions">
-            <div class="image-viewer-topbar__close-wrap">
+            <WindowTitleBar v-if="standalone" actions-only :close-action="() => emit('close')" />
+            <div v-else class="image-viewer-topbar__close-wrap">
                 <button
                     type="button"
                     class="image-viewer-topbar__close"
@@ -96,6 +107,17 @@ const metadata = computed(() => {
     min-height: 72px;
     padding: 16px 22px 10px;
     background: linear-gradient(to bottom, var(--viewer-header-fade), transparent);
+
+    &--standalone {
+        user-select: none;
+        padding-right: 8px;
+    }
+
+    // Tauri 拖动区域只认实际命中的元素，标题和计数交给 header 处理。
+    &--standalone &__identity,
+    &--standalone &__counter {
+        pointer-events: none;
+    }
 
     &__identity {
         display: flex;
@@ -183,6 +205,7 @@ const metadata = computed(() => {
     }
 
     &__actions {
+        grid-column: 3;
         display: flex;
         justify-self: end;
     }

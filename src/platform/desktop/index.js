@@ -2,6 +2,7 @@
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { resolveDesktopWindow } from '../runtime.js';
 import { createAudio } from './audio.js';
+import { createImageWindow, createImageWindowClient } from './imageWindow.js';
 import { createMessageCache } from './messageCache.js';
 import { createMessageWindow, createMessageWindowClient } from './messageWindow.js';
 import { createScreenshot, createScreenshotOverlay } from './screenshot.js';
@@ -10,13 +11,16 @@ import { createTray } from './tray.js';
 import { createWebUpdate } from './webUpdate.js';
 import { createWindowControls } from './window.js';
 
-export function createAdapter(runtime) {
+export async function createAdapter(runtime) {
     const win = getCurrentWindow();
     const { role, sessionId } = resolveDesktopWindow(win.label);
     if (role === 'screenshot') return { role, screenshotOverlay: createScreenshotOverlay() };
     const controls = createWindowControls(win, { allowClose: role === 'main' });
     if (role === 'message-manager') {
         return { role, window: controls, messageWindow: createMessageWindowClient(sessionId) };
+    }
+    if (role === 'image-viewer') {
+        return { role, window: controls, imageWindow: createImageWindowClient(sessionId) };
     }
     return {
         role,
@@ -25,6 +29,7 @@ export function createAdapter(runtime) {
         ...(runtime.os === 'windows' && import.meta.env.PROD ? { webUpdate: createWebUpdate() } : {}),
         audio: createAudio(),
         screenshot: createScreenshot(),
+        imageWindow: await createImageWindow(),
         messageWindow: createMessageWindow(),
         messageCache: createMessageCache(),
     };

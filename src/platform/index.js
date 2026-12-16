@@ -12,7 +12,7 @@ async function loadPlatform() {
     const { createAdapter } = runtime.host === 'tauri-desktop'
         ? await import('./desktop/index.js')
         : await import('./web/index.js');
-    const adapter = createAdapter(runtime);
+    const adapter = await createAdapter(runtime);
     if (adapter.role === 'main') {
         adapter.wsUrl = resolveWsUrl(runtime);
         adapter.files = { pick: pickFile };
@@ -26,6 +26,7 @@ async function loadPlatform() {
         screenshot: !!adapter.screenshot,
         recording: !!adapter.audio?.start,
         standaloneMessageWindow: !!adapter.messageWindow?.open,
+        standaloneImageWindow: !!adapter.imageWindow?.open,
         localMessageCache: !!adapter.messageCache,
         clipboardWrite: !!adapter.clipboard,
     });

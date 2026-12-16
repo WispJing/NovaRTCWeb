@@ -3,7 +3,6 @@
 
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import MessageBubble from './MessageBubble.vue';
-import ChatImageViewer from './ChatImageViewer.vue';
 import { useVirtualMessages } from './useVirtualMessages.js';
 import AiEmpty from '@/components/animal/AiEmpty.vue';
 import { formatMessageTime } from '@/utils/time.js';
@@ -20,7 +19,7 @@ const props = defineProps({
     locating: { type: Boolean, default: false },
 });
 
-const emit = defineEmits(['loadOlder', 'loadNewer', 'latest', 'forward', 'quote']);
+const emit = defineEmits(['loadOlder', 'loadNewer', 'latest', 'forward', 'quote', 'previewImage']);
 
 const {
     scrollRef, listRef, rows, padding, vMeasure, onScroll, atBottom, centerMessage, stopFollowing,
@@ -37,7 +36,6 @@ const {
         else tryMarkRead();
     },
 });
-const imageViewer = ref(null);
 const highlightedId = ref('');
 let highlightTimer;
 
@@ -73,14 +71,6 @@ async function focusMessage(messageId, isCurrent = () => true) {
 }
 
 defineExpose({ focusMessage });
-
-// 使用消息位置而不是 URL 定位，避免相同图片地址的消息互相混淆。
-function previewImage(index) {
-    const messages = props.messages.map((message) =>
-        ['recall', 'system'].includes(message.type) ? null : message
-    );
-    imageViewer.value?.open(messages, index);
-}
 
 // 相邻消息间隔超过 5 分钟显示时间标签
 function showTimeDivider(index) {
@@ -125,7 +115,6 @@ onBeforeUnmount(() => {
 });
 
 watch(() => props.chat?.chatId, () => {
-    imageViewer.value?.close();
     highlightedId.value = '';
     clearTimeout(highlightTimer);
 });
@@ -170,7 +159,7 @@ watch(() => props.chat?.chatId, () => {
                         :message="message"
                         :my-id="myId"
                         :show-name="chat && chat.chatType === 'group'"
-                        @preview-image="previewImage(index)"
+                        @preview-image="emit('previewImage', messages, index)"
                         @forward="emit('forward', $event)"
                         @quote="emit('quote', $event)"
                     />
@@ -187,7 +176,6 @@ watch(() => props.chat?.chatId, () => {
                 ↓ 回到最新{{ chat?.unreadCount ? `（${chat.unreadCount}）` : '' }}
             </button>
         </template>
-        <ChatImageViewer ref="imageViewer" />
     </div>
 </template>
 

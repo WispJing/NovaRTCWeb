@@ -2,6 +2,7 @@
 import { createHash, createPrivateKey, createPublicKey, sign, verify } from 'node:crypto';
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { loadEnv } from 'vite';
 import { resolveKeyPath } from './web-key-path.mjs';
 import { webVersion } from './web-assets.mjs';
 import { updateEnv } from './web-update-env.mjs';
@@ -17,9 +18,10 @@ function publicKey(encoded) {
 }
 
 async function signingKey(trustedKey) {
-    const file = process.env.NOVARTC_WEB_SIGNING_KEY_FILE;
-    if (!file || !path.isAbsolute(file)) throw new Error('请设置 NOVARTC_WEB_SIGNING_KEY_FILE 的绝对路径');
-    const resolved = await resolveKeyPath(file);
+    // 仅在签名时读取路径，不将其加入原生壳共享的公开配置。
+    const file = loadEnv('tauri', process.cwd(), 'NOVARTC_WEB_SIGNING_KEY_FILE').NOVARTC_WEB_SIGNING_KEY_FILE;
+    if (!file) throw new Error('请在 .env.tauri 或环境变量中设置 NOVARTC_WEB_SIGNING_KEY_FILE');
+    const resolved = await resolveKeyPath(path.resolve(file));
     const key = createPrivateKey(await readFile(resolved));
     if (key.asymmetricKeyType !== 'ed25519' || !createPublicKey(key).equals(trustedKey)) {
         throw new Error('签名私钥与壳的 Ed25519 公钥不匹配');

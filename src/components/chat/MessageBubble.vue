@@ -4,8 +4,9 @@
 // 失败重试：自己发送失败的消息显示「↻ 重试」，按原内容重新组帧发送
 
 import { computed, ref } from 'vue';
-import { Button, Image, Modal, Notification, Tooltip } from 'animal-island-vue';
+import { Image, Notification, Tooltip } from 'animal-island-vue';
 import AiAvatar from '@/components/animal/AiAvatar.vue';
+import AppDialog from '@/components/common/AppDialog.vue';
 import { pendingFeature } from '@/utils/pending.js';
 import { formatBytes } from '@/utils/upload.js';
 import { downloadBlob } from '@/utils/download.js';
@@ -320,20 +321,17 @@ function pending(key) {
     </div>
 
     <!-- 撤回确认：撤回后消息与关联文件均不可恢复 -->
-    <Modal
+    <AppDialog
         :open="recallConfirmOpen"
         title="撤回消息"
-        :width="340"
+        :width="360"
+        message="确定撤回这条消息吗？撤回后不可恢复，消息中的文件也会被删除。"
+        confirm-text="撤回"
+        cancel-text="取消"
+        danger
         @close="recallConfirmOpen = false"
-    >
-        <p class="recall-confirm">
-            确定撤回这条消息吗？撤回后不可恢复，消息中的文件也会被删除。
-        </p>
-        <template #footer>
-            <Button size="small" @click="recallConfirmOpen = false">取消</Button>
-            <Button type="primary" size="small" @click="confirmRecall">撤回</Button>
-        </template>
-    </Modal>
+        @confirm="confirmRecall"
+    />
 </template>
 
 <style lang="less" scoped>
@@ -347,12 +345,6 @@ function pending(key) {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-}
-.recall-confirm {
-    margin: 0;
-    font-size: 13px;
-    color: var(--text-body);
-    line-height: 1.6;
 }
 .msg-system {
     display: flex;

@@ -3,7 +3,7 @@
 
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
-import { Button, Modal, Notification } from 'animal-island-vue';
+import { Notification } from 'animal-island-vue';
 import SideMenu from '@/components/chat/SideMenu.vue';
 import ConversationList from '@/components/chat/ConversationList.vue';
 import ContactPanel from '@/components/chat/ContactPanel.vue';
@@ -15,6 +15,7 @@ import GroupPanel from '@/components/chat/GroupManagement.vue';
 import SettingDrawer from '@/components/chat/SettingDrawer.vue';
 import AiEmpty from '@/components/animal/AiEmpty.vue';
 import AiFriendStatusCard from '@/components/animal/AiFriendStatusCard.vue';
+import AppDialog from '@/components/common/AppDialog.vue';
 import { useWindowState } from '@/composables/useWindowState.js';
 import { getPlatform } from '@/platform/index.js';
 import { useChatStore } from '@/stores/chat.js';
@@ -343,12 +344,15 @@ async function confirmLogout() {
             @left="groupLeft"
         />
 
-        <Modal
+        <AppDialog
             :open="!!forwardSource"
             title="转发消息"
             :width="380"
-            :typewriter="false"
+            confirm-text="转发"
+            cancel-text="取消"
+            :confirm-disabled="!forwardTarget || !chatStore.wsStatus"
             @close="forwardSource = null"
+            @confirm="confirmForward"
         >
             <p>选择要转发到的会话：</p>
             <div class="forward-list">
@@ -358,20 +362,15 @@ async function confirmLogout() {
                 </label>
                 <span v-if="!chatStore.conversations.length">暂无可转发的会话</span>
             </div>
-            <template #footer>
-                <Button size="small" @click="forwardSource = null">取消</Button>
-                <Button type="primary" size="small" :disabled="!forwardTarget || !chatStore.wsStatus" @click="confirmForward">转发</Button>
-            </template>
-        </Modal>
+        </AppDialog>
         <!-- 弹层 -->
         <SettingDrawer v-model:open="settingOpen" />
-        <Modal
+        <AppDialog
             v-if="currentChat && currentChat.chatType === 'single'"
             v-model:open="friendProfileOpen"
             title="好友资料"
             :width="420"
             :show-footer="false"
-            :typewriter="false"
             @close="friendProfileOpen = false"
         >
             <AiFriendStatusCard
@@ -381,16 +380,16 @@ async function confirmLogout() {
                 :user-num="currentChat.targetUserNum"
                 :last-message-time="currentChat.lastMessageTime"
             />
-        </Modal>
-        <Modal
+        </AppDialog>
+        <AppDialog
             v-model:open="logoutOpen"
             title="退出登录？"
-            :typewriter="false"
+            message="确定要退出 NovaRTC IM 吗？"
+            confirm-text="退出登录"
+            cancel-text="取消"
             @close="logoutOpen = false"
-            @ok="confirmLogout"
-        >
-            确定要退出 NovaRTC IM 吗？
-        </Modal>
+            @confirm="confirmLogout"
+        />
     </div>
     </div>
 </template>

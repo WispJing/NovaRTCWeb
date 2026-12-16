@@ -2,11 +2,12 @@
 // 联系人面板：好友列表 + 新的朋友（好友申请）+ 添加好友
 
 import { computed, ref } from 'vue';
-import { Button, Input, Modal } from 'animal-island-vue';
+import { Input } from 'animal-island-vue';
 import { createGroup } from '@/api/group.js';
 import AiAvatar from '@/components/animal/AiAvatar.vue';
 import AiBadge from '@/components/animal/AiBadge.vue';
 import AiEmpty from '@/components/animal/AiEmpty.vue';
+import AppDialog from '@/components/common/AppDialog.vue';
 import { useContactStore } from '@/stores/contact.js';
 
 defineProps({
@@ -125,7 +126,16 @@ async function submitAdd() {
             </div>
         </div>
 
-        <Modal v-model:open="createOpen" title="创建群聊" :typewriter="false" :show-footer="false" @close="createOpen = false">
+        <AppDialog
+            v-model:open="createOpen"
+            title="创建群聊"
+            confirm-text="创建"
+            cancel-text="取消"
+            :width="420"
+            :loading="creating"
+            :confirm-disabled="!groupName.trim() || !groupUsers.length"
+            @confirm="submitCreate"
+        >
             <div class="add-friend">
                 <label class="add-friend__label">群名称</label>
                 <Input v-model="groupName" placeholder="输入群名称" />
@@ -136,15 +146,18 @@ async function submitAdd() {
                     </label>
                     <span v-if="!contactStore.contacts.length">暂无可邀请的好友</span>
                 </div>
-                <Button type="primary" :disabled="creating || !groupName.trim() || !groupUsers.length" @click="submitCreate">创建</Button>
             </div>
-        </Modal>
-        <Modal
+        </AppDialog>
+        <AppDialog
             v-model:open="addOpen"
             title="添加好友"
-            :typewriter="false"
+            confirm-text="添加"
+            cancel-text="取消"
+            :width="420"
+            :loading="adding"
+            :confirm-disabled="!addForm.userNum.trim()"
             @close="addOpen = false"
-            @ok="submitAdd"
+            @confirm="submitAdd"
         >
             <div class="add-friend">
                 <label class="add-friend__label">对方用户编号</label>
@@ -152,7 +165,7 @@ async function submitAdd() {
                 <label class="add-friend__label">验证消息</label>
                 <Input v-model="addForm.requestMsg" placeholder="介绍一下自己" />
             </div>
-        </Modal>
+        </AppDialog>
     </div>
 </template>
 

@@ -1,9 +1,9 @@
 <script setup>
-// 附件发送前预览确认弹窗（animal-island-vue 无对应组件，按动森风格自研）
+// 附件发送前预览确认弹窗（基于公共 AppDialog 组件）
 // 场景：桌面截图确认、录音试听后发送
 // kind：image 显示图片预览；audio 显示播放器试听
 
-import { Button, Modal } from 'animal-island-vue';
+import AppDialog from '@/components/common/AppDialog.vue';
 
 const props = defineProps({
     open: { type: Boolean, default: false },
@@ -30,12 +30,16 @@ function send() {
 </script>
 
 <template>
-    <Modal
+    <AppDialog
         :open="props.open"
         :title="props.title"
         :width="420"
         :mask-closable="false"
+        confirm-text="发送"
+        cancel-text="取消"
+        :loading="props.sending"
         @close="close"
+        @confirm="send"
     >
         <div class="ai-attachment-preview">
             <img
@@ -53,13 +57,7 @@ function send() {
             </div>
         </div>
 
-        <template #footer>
-            <Button size="small" :disabled="props.sending" @click="close">取消</Button>
-            <Button type="primary" size="small" :loading="props.sending" @click="send">
-                发送
-            </Button>
-        </template>
-    </Modal>
+    </AppDialog>
 </template>
 
 <style lang="less" scoped>

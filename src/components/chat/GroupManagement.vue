@@ -1,9 +1,10 @@
 <script setup>
 // 群资料与管理：角色和操作权限以服务端返回及校验为准。
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
-import { Button, Input, Modal } from 'animal-island-vue';
+import { Button, Input } from 'animal-island-vue';
 import AiAvatar from '@/components/animal/AiAvatar.vue';
 import AiEmpty from '@/components/animal/AiEmpty.vue';
+import AppDialog from '@/components/common/AppDialog.vue';
 import { useContactStore } from '@/stores/contact.js';
 import { useChatStore } from '@/stores/chat.js';
 import { useUserStore } from '@/stores/user.js';
@@ -122,17 +123,17 @@ async function execute(action, close, leave = false) {
         busy.value = false;
     }
 }
-function ask(title, action, leave = false) { confirmation.value = { title, action, leave }; }
+function ask(title, action, leave = false, danger = false) { confirmation.value = { title, action, leave, danger }; }
 function askMember(operation) {
     const member = selectedMember.value;
     if (!member) return;
     const name = nameOf(member);
     const isMuted = muted(member);
     selectedMember.value = null;
-    if (operation === 'remove') ask(`移除 ${name}？`, (id) => api.removeMember(id, member.userId));
+    if (operation === 'remove') ask(`移除 ${name}？`, (id) => api.removeMember(id, member.userId), false, true);
     if (operation === 'mute') ask(isMuted ? `解除 ${name} 的禁言？` : `禁言 ${name} 一小时？`, (id) => api.muteMember(id, member.userId, isMuted ? null : new Date(Date.now() + 3600000).toISOString()));
     if (operation === 'role') ask(`${member.role === 'ADMIN' ? '取消' : '设为'}管理员：${name}？`, (id) => api.setRole(id, member.userId, member.role === 'ADMIN' ? 'MEMBER' : 'ADMIN'));
-    if (operation === 'transfer') ask(`确认转让群主给 ${name}？`, (id) => api.transferGroup(id, member.userId));
+    if (operation === 'transfer') ask(`确认转让群主给 ${name}？`, (id) => api.transferGroup(id, member.userId), false, true);
 }
 function confirmAction() {
     const item = confirmation.value;
@@ -142,6 +143,9 @@ function invite() {
     if (!selected.value.length) return;
     const ids = [...selected.value];
     execute((id) => api.inviteMembers(id, ids), () => { inviteOpen.value = false; });
+}
+function saveAnnouncement() {
+    execute((id) => api.setAnnouncement(id, announcement), () => { announcementOpen.value = false; });
 }
 function openInvite() {
     selected.value = [];
@@ -211,13 +215,13 @@ function openInvite() {
                 </section>
             </div>
             <footer class="group-panel__footer">
-                <button v-if="owner" type="button" class="group-panel__danger" :disabled="busy" @click="ask('解散群聊后成员将无法继续聊天，确认解散？', (id) => api.dissolveGroup(id), true)">解散群聊</button>
-                <button v-else type="button" class="group-panel__danger" :disabled="busy" @click="ask('确认退出群聊？', (id) => api.leaveGroup(id), true)">退出群聊</button>
+                <button v-if="owner" type="button" class="group-panel__danger" :disabled="busy" @click="ask('解散群聊后成员将无法继续聊天，确认解散？', (id) => api.dissolveGroup(id), true, true)">解散群聊</button>
+                <button v-else type="button" class="group-panel__danger" :disabled="busy" @click="ask('确认退出群聊？', (id) => api.leaveGroup(id), true, true)">退出群聊</button>
             </footer>
         </template>
         <AiEmpty v-else icon="👥" title="无法加载群资料" description="请检查网络或确认仍在群内"><Button size="small" @click="load">重试</Button></AiEmpty>
 
-        <Modal :open="!!selectedMember" title="个人信息" :typewriter="false" :show-footer="false" @close="selectedMember = null">
+        <AppDialog :open="!!selectedMember" title="个人信息" :width="400" :show-footer="false" @close="selectedMember = null">
             <template v-if="selectedMember">
                 <div class="group-panel__member-detail">
                     <AiAvatar :name="nameOf(selectedMember)" :src="selectedMember.avatarUrl || ''" :size="64" />
@@ -234,22 +238,45 @@ function openInvite() {
                     <Button v-if="owner" size="small" :disabled="busy" @click="askMember('transfer')">转让</Button>
                 </div>
             </template>
-        </Modal>
-        <Modal v-model:open="inviteOpen" title="邀请成员" :typewriter="false" :show-footer="false" @close="inviteOpen = false">
+        </AppDialog>
+        <AppDialog
+            v-model:open="inviteOpen"
+            title="邀请成员"
+            confirm-text="邀请"
+            cancel-text="取消"
+            :width="400"
+            :loading="busy"
+            :confirm-disabled="!selected.length"
+            @confirm="invite"
+        >
             <div class="group-panel__choices">
                 <label v-for="contact in availableContacts" :key="contact.userId"><input v-model="selected" type="checkbox" :value="contact.userId" /> {{ contact.username }}（{{ contact.userNum }}）</label>
                 <span v-if="!availableContacts.length">没有可邀请的联系人</span>
             </div>
-            <Button type="primary" :disabled="busy || !selected.length" @click="invite">邀请</Button>
-        </Modal>
-        <Modal v-model:open="announcementOpen" title="编辑群公告" :typewriter="false" :show-footer="false" @close="announcementOpen = false">
+        </AppDialog>
+        <AppDialog
+            v-model:open="announcementOpen"
+            title="编辑群公告"
+            confirm-text="保存"
+            cancel-text="取消"
+            :width="420"
+            :loading="busy"
+            @confirm="saveAnnouncement"
+        >
             <Input v-model="announcement" placeholder="输入群公告，留空可清除" />
-            <Button type="primary" :disabled="busy" @click="execute((id) => api.setAnnouncement(id, announcement), () => { announcementOpen = false; })">保存</Button>
-        </Modal>
-        <Modal :open="!!confirmation" title="确认操作" :typewriter="false" :show-footer="false" @close="confirmation = null">
-            <p>{{ confirmation?.title }}</p>
-            <div class="group-panel__actions"><Button :disabled="busy" @click="confirmation = null">取消</Button><Button type="primary" :disabled="busy" @click="confirmAction">确认</Button></div>
-        </Modal>
+        </AppDialog>
+        <AppDialog
+            :open="!!confirmation"
+            title="确认操作"
+            :message="confirmation?.title"
+            confirm-text="确认"
+            cancel-text="取消"
+            :width="380"
+            :loading="busy"
+            :danger="!!confirmation?.danger"
+            @close="confirmation = null"
+            @confirm="confirmAction"
+        />
     </aside>
 </template>
 
@@ -301,6 +328,6 @@ function openInvite() {
     &__member-detail { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; color: var(--text); }
     &__member-detail p { margin: 5px 0 0; color: var(--text-secondary); font-size: 12px; }
     &__actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
-    &__choices { display: flex; flex-direction: column; gap: 8px; max-height: 260px; overflow-y: auto; margin-bottom: 12px; }
+    &__choices { display: flex; flex-direction: column; gap: 8px; max-height: 260px; overflow-y: auto; }
 }
 </style>

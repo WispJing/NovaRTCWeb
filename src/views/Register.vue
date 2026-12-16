@@ -5,6 +5,7 @@
 import { reactive, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import { Button, Form, FormItem, Input, Notification, useForm } from 'animal-island-vue';
+import AiPasswordInput from '@/components/animal/AiPasswordInput.vue';
 import * as authApi from '@/api/auth.js';
 import { pendingFeature } from '@/utils/pending.js';
 
@@ -30,7 +31,17 @@ const RULES = {
         { required: true, message: '请输入昵称' },
         { max: 20, message: '昵称不超过 20 个字符' },
     ],
-    email: [{ type: 'email', message: '邮箱格式不正确' }],
+    email: [
+        {
+            // 邮箱选填：为空直接通过，填写了才校验格式
+            validator: (_rule, value) => {
+                const email = (value ?? '').trim();
+                return !email || /^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/.test(email)
+                    ? true
+                    : '邮箱格式不正确';
+            },
+        },
+    ],
     password: [
         { required: true, message: '请输入密码' },
         { min: 6, message: '密码至少 6 位' },
@@ -94,10 +105,10 @@ async function handleFinish(values) {
                     <Input v-model="formState.email" placeholder="请输入邮箱（选填）" allow-clear />
                 </FormItem>
                 <FormItem name="password" label="密码">
-                    <Input v-model="formState.password" type="password" placeholder="至少 6 位" allow-clear />
+                    <AiPasswordInput v-model="formState.password" placeholder="至少 6 位" allow-clear />
                 </FormItem>
                 <FormItem name="confirm" label="确认密码">
-                    <Input v-model="formState.confirm" type="password" placeholder="再次输入密码" allow-clear />
+                    <AiPasswordInput v-model="formState.confirm" placeholder="再次输入密码" allow-clear />
                 </FormItem>
 
                 <Button type="primary" size="large" block html-type="submit" :loading="loading">

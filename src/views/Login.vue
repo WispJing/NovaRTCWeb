@@ -5,6 +5,7 @@
 import { reactive, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import { Button, Checkbox, Form, FormItem, Input, useForm } from 'animal-island-vue';
+import AiPasswordInput from '@/components/animal/AiPasswordInput.vue';
 import { useUserStore } from '@/stores/user.js';
 import { getLoginAccount } from '@/utils/storage.js';
 import { pendingFeature } from '@/utils/pending.js';
@@ -63,10 +64,9 @@ async function handleFinish(values) {
                     <Input v-model="formState.userNum" size="large" placeholder="用户编号，如 U1001" allow-clear />
                 </FormItem>
                 <FormItem name="password" label="密码">
-                    <Input
+                    <AiPasswordInput
                         v-model="formState.password"
                         size="large"
-                        type="password"
                         placeholder="请输入密码"
                         allow-clear
                     />

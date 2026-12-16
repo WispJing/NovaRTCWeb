@@ -51,6 +51,12 @@ a {
     background: transparent;
 }
 
+// 隐藏浏览器原生的密码显隐图标，统一使用 AiPasswordInput 自带的眼睛按钮
+input::-ms-reveal,
+input::-ms-clear {
+    display: none;
+}
+
 // 主聊天页三栏布局骨架
 .im-layout {
     display: flex;

@@ -78,7 +78,7 @@ location = /ws {
 
 `src-tauri/` 已接入 Tauri 2：无边框窗口 + 自定义标题栏（拖拽、最小化/最大化/关闭），桌面端构建模式 `tauri` 通过 `.env.tauri` 直连后端绝对地址。
 
-**Windows 界面独立更新**：首次制作安装包前，按[前端资源发布操作](docs/前端资源发布操作.md)设置私网 IPv4 HTTP 或 HTTPS 分发地址、Ed25519 公钥及内置发布序号。未配置时只使用内置界面。局域网用 Docker Compose 的 `web-updates` 容器只读分发，`yarn web:package` 签名、`yarn web:deploy` 发布到静态目录；HTTPS 对象存储另用 `yarn web:publish`。主窗口首屏后自动检查，也可在「设置 → 版本信息」手动检查；从托盘完全退出并重启后才试用新版。
+**Windows 界面独立更新**：首次制作安装包前，按[前端资源发布操作](docs/前端资源发布操作.md)设置私网 IPv4 HTTP 或 HTTPS 分发地址、Ed25519 公钥及内置发布序号。未配置时只使用内置界面。Windows 局域网用本机原生 Nginx 只读分发（双击 `start-web-updates.cmd`，配置在 `scripts/nginx-web-updates.conf`；没有 Nginx 时自动下载便携版到 `.runtime/nginx-bin`）；`yarn web:package` 签名、`yarn web:deploy` 发布到静态目录，HTTPS 对象存储另用 `yarn web:publish`。主窗口首屏后自动检查，也可在「设置 → 版本信息」手动检查；从托盘完全退出并重启后才试用新版。
 
 一键脚本（推荐）：`powershell -ExecutionPolicy Bypass -File scripts\setup-windows-tauri-env.ps1`，加 `-Build` 参数装完直接打包。大件默认装 `D:\RustTools`（`-ToolDir` 可改），C 盘仅留 Windows SDK 约 2-3GB。手动步骤如下：
 

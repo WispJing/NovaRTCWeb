@@ -2,6 +2,7 @@ node_modules/
 dist/
 web-releases/
 web-distribution/
+.runtime/
 protected/
 .DS_Store
 *.local

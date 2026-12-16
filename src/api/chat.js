@@ -12,6 +12,11 @@ export function setChatMuted(chatId, muted) {
     return request.post('/chat/mute', { chatId, muted });
 }
 
+// 保存当前账号的会话置顶：{chatId, pinned} → 实际保存的布尔值。
+export function setChatPinned(chatId, pinned) {
+    return request.post('/chat/pin', { chatId, pinned });
+}
+
 // 历史消息：{chatId, beforeChatSeq?, limit 1~100} → {chatId, nextBeforeChatSeq, hasMore, records}
 export function getHistory(chatId, beforeChatSeq, limit = 20) {
     const data = { chatId, limit };

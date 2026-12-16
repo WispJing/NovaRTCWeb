@@ -39,7 +39,7 @@ let messageCache = null;
 const recentReads = new Set();
 const removedGroups = new Set();
 const readRequests = new Map();
-const muteRequests = new Map();
+const preferenceRequests = new Map();
 // 同一会话的首屏、上拉和定位共享普通历史的分页游标，其他会话不互相阻塞。
 const historyPageRequests = new Map();
 // 重连补偿跨多个请求；断开或重新连接后，旧补偿结果不再生效。
@@ -87,6 +87,7 @@ function normalizeChat(vo) {
         lastChatSeq: vo.lastChatSeq || '',
         unreadCount: vo.unreadCount || 0,
         muted: vo.muted === true,
+        pinned: vo.pinned === true,
         unreadMentionMessageIds: Array.isArray(vo.unreadMentionMessageIds) ? vo.unreadMentionMessageIds : [],
     };
 }
@@ -192,7 +193,7 @@ export const useChatStore = defineStore('chat', {
                 const snapshot = before.get(chat.chatId);
                 current.delete(chat.chatId);
                 if (!existing) return chat;
-                if (!snapshot) return { ...chat, ...existing, muted: chat.muted, unreadMentionMessageIds: [
+                if (!snapshot) return { ...chat, ...existing, muted: chat.muted, pinned: chat.pinned, unreadMentionMessageIds: [
                     ...new Set([...chat.unreadMentionMessageIds, ...(existing.unreadMentionMessageIds || [])]),
                 ] };
                 Object.keys(chat).forEach((key) => {
@@ -251,26 +252,30 @@ export const useChatStore = defineStore('chat', {
             return this.conversations.find((item) => item.chatId === chatId) || null;
         },
 
-        async toggleConversationMute(chatId) {
+        async toggleConversationPreference(chatId, field) {
+            if (field !== 'muted' && field !== 'pinned') return;
             const chat = this.findChat(chatId);
-            if (!chat || !useUserStore().token || muteRequests.get(chatId) === chatSessionEpoch) return;
+            const key = `${field}:${chatId}`;
+            if (!chat || !useUserStore().token || preferenceRequests.get(key) === chatSessionEpoch) return;
             const epoch = chatSessionEpoch;
-            muteRequests.set(chatId, epoch);
+            preferenceRequests.set(key, epoch);
             try {
-                const muted = await chatApi.setChatMuted(chatId, !chat.muted);
+                const save = field === 'pinned' ? chatApi.setChatPinned : chatApi.setChatMuted;
+                const saved = await save(chatId, !chat[field]);
                 const current = this.findChat(chatId);
                 if (epoch !== chatSessionEpoch || !current) return;
-                if (typeof muted !== 'boolean') {
-                    Notification.error({ message: '免打扰设置未保存', position: 'topRight' });
+                if (typeof saved !== 'boolean') {
+                    const label = field === 'pinned' ? '置顶' : '免打扰';
+                    Notification.error({ message: `${label}设置未保存`, position: 'topRight' });
                     return;
                 }
                 // 旧列表响应不能在保存成功后把刚修改的偏好回滚。
                 appliedChatListSequence = ++chatListRequestSequence;
-                current.muted = muted;
+                current[field] = saved;
             } catch {
                 // 接口错误由 request.js 提示，不提前改变当前状态。
             } finally {
-                if (muteRequests.get(chatId) === epoch) muteRequests.delete(chatId);
+                if (preferenceRequests.get(key) === epoch) preferenceRequests.delete(key);
             }
         },
 
@@ -302,11 +307,12 @@ export const useChatStore = defineStore('chat', {
                 Object.assign(existing, chat, {
                     unreadCount: existing.unreadCount,
                     muted: existing.muted,
+                    pinned: existing.pinned,
                     unreadMentionMessageIds: existing.unreadMentionMessageIds,
                 });
             } else {
                 this.conversations.unshift(chat);
-                // 联系人入口不返回账号级免打扰偏好，重新从会话列表获取。
+                // 联系人入口不返回账号级会话偏好，重新从会话列表获取。
                 this.fetchChats(null, true, true).catch(() => {});
             }
             await this.openChat(chat.chatId);
@@ -1204,6 +1210,7 @@ export const useChatStore = defineStore('chat', {
                 return;
             }
             if (type === 'preference' && chat) chat.muted = payload.muted === true;
+            if (type === 'pin' && chat && typeof payload.pinned === 'boolean') chat.pinned = payload.pinned;
             if (!['read', 'selfRead'].includes(type) || !Array.isArray(payload.messageIds)) return;
             const ids = new Set();
             for (const id of payload.messageIds) {

@@ -24,7 +24,6 @@ import { useChatStore } from '@/stores/chat.js';
 import { useContactStore } from '@/stores/contact.js';
 import { useUserStore } from '@/stores/user.js';
 import { useSettingStore } from '@/stores/setting.js';
-import { useConversationPreferencesStore } from '@/stores/conversationPreferences.js';
 import { useMessageManagerWindow } from '@/utils/messageManagerWindow.js';
 
 const { capabilities } = getPlatform();
@@ -35,8 +34,6 @@ const userStore = useUserStore();
 const settingStore = useSettingStore();
 const inlineViewer = ref(null);
 const previewImage = useImageViewerWindow(chatStore, userStore, inlineViewer);
-const conversationPreferences = useConversationPreferencesStore();
-watch(() => userStore.userId, (userId) => conversationPreferences.loadForAccount(userId), { immediate: true, flush: 'sync' });
 const messageManagerWindow = capabilities.standaloneMessageWindow
     ? useMessageManagerWindow(chatStore, userStore, locateChatMessage)
     : null;
@@ -157,13 +154,11 @@ watch(() => chatStore.conversations, (next, previous) => {
 
 onMounted(() => {
     chatStore.connectWs();
-    window.addEventListener('storage', conversationPreferences.syncPinned);
 });
 
 onBeforeUnmount(() => {
     homeDisposed = true;
     clearTimeout(muteExpiryTimer);
-    window.removeEventListener('storage', conversationPreferences.syncPinned);
 });
 
 watch(

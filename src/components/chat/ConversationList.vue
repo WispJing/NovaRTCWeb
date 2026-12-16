@@ -8,7 +8,7 @@ import AiBadge from '@/components/animal/AiBadge.vue';
 import AiEmpty from '@/components/animal/AiEmpty.vue';
 import AiContextMenu from '@/components/animal/AiContextMenu.vue';
 import { formatChatTime } from '@/utils/time.js';
-import { useConversationPreferencesStore } from '@/stores/conversationPreferences.js';
+import { useChatStore } from '@/stores/chat.js';
 import { useSettingStore } from '@/stores/setting.js';
 import { usePaneResize } from './usePaneResize.js';
 
@@ -18,7 +18,7 @@ const props = defineProps({
 });
 
 const emit = defineEmits(['select']);
-const preferencesStore = useConversationPreferencesStore();
+const chatStore = useChatStore();
 
 const keyword = ref('');
 const MIN_WIDTH = 180;
@@ -40,7 +40,7 @@ const visibleConversations = computed(() => {
     // 保留上游会话列表的消息时间顺序，只把搜索结果按置顶状态分组。
     for (const chat of props.conversations) {
         if (word && !(chat.title || '').toLowerCase().includes(word)) continue;
-        const group = preferencesStore.isPinned(chat.chatId) ? pinned : unpinned;
+        const group = chat.pinned ? pinned : unpinned;
         group.push(chat);
     }
     return pinned.concat(unpinned);
@@ -50,10 +50,10 @@ const visibleConversations = computed(() => {
 const menuRef = ref(null);
 const menuChat = ref(null);
 const menuItems = computed(() => {
-    const chatId = menuChat.value?.chatId;
+    const chat = chatStore.findChat(menuChat.value?.chatId);
     return [
-        { key: 'top', label: chatId && preferencesStore.isPinned(chatId) ? '取消置顶' : '置顶会话' },
-        { key: 'notice', label: chatId && preferencesStore.isMuted(chatId) ? '取消免打扰' : '消息免打扰' },
+        { key: 'top', label: chat?.pinned ? '取消置顶' : '置顶会话' },
+        { key: 'notice', label: chat?.muted ? '取消免打扰' : '消息免打扰' },
         { key: 'read', label: '标记至当前消息为已读' },
     ];
 });
@@ -74,8 +74,8 @@ function unreadBadgeCount(chat) {
 function handleMenu(key) {
     const chat = menuChat.value;
     if (!chat) return;
-    if (key === 'top') return preferencesStore.togglePinned(chat.chatId);
-    if (key === 'notice') return preferencesStore.toggleMuted(chat.chatId);
+    if (key === 'top') return chatStore.toggleConversationPreference(chat.chatId, 'pinned');
+    if (key === 'notice') return chatStore.toggleConversationPreference(chat.chatId, 'muted');
     if (key === 'read') emit('select', { ...chat, _markReadOnly: true });
 }
 </script>
@@ -122,12 +122,12 @@ function handleMenu(key) {
                     <div class="conv-item__row">
                         <span class="conv-item__preview" :title="chat.lastMessage">{{ chat.lastMessage }}</span>
                         <span class="conv-item__status-group">
-                            <span v-if="preferencesStore.isPinned(chat.chatId)" role="img" aria-label="已置顶" title="已置顶">
+                            <span v-if="chat.pinned" role="img" aria-label="已置顶" title="已置顶">
                                 <svg class="conv-item__status conv-item__status--pinned" viewBox="0 0 24 24" aria-hidden="true">
                                     <path d="m16 3 5 5-3 1-3 4v3l-2 2-3.5-3.5L4 20m5.5-5.5L6 11l2-2h3l4-3Z" />
                                 </svg>
                             </span>
-                            <span v-if="preferencesStore.isMuted(chat.chatId)" role="img" aria-label="消息免打扰" title="消息免打扰">
+                            <span v-if="chat.muted" role="img" aria-label="消息免打扰" title="消息免打扰">
                                 <svg class="conv-item__status" viewBox="0 0 24 24" aria-hidden="true">
                                     <path d="m3 3 18 18M18 14v-3a6 6 0 0 0-8-5.7M6.5 9A6 6 0 0 0 6 11v3l-2 3h13m-7 3a2 2 0 0 0 4 0" />
                                 </svg>

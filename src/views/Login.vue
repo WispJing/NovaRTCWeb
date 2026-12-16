@@ -61,7 +61,7 @@ async function handleFinish(values) {
                 @finish="handleFinish"
             >
                 <FormItem name="userNum" label="账号">
-                    <Input v-model="formState.userNum" size="large" placeholder="用户编号，如 U1001" allow-clear />
+                    <Input v-model="formState.userNum" size="large" placeholder="用户号" allow-clear />
                 </FormItem>
                 <FormItem name="password" label="密码">
                     <AiPasswordInput

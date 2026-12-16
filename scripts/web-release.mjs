@@ -2,16 +2,14 @@
 import { createHash, createPrivateKey, createPublicKey, sign, verify } from 'node:crypto';
 import { mkdir, readFile, realpath, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { releaseId, webVersion } from './web-assets.mjs';
+import { webVersion } from './web-assets.mjs';
+import { updateEnv } from './web-update-env.mjs';
 import { createWebZip, maxZipSize } from './web-zip.mjs';
 import { publishRelease } from './web-upload.mjs';
+import { deployRelease } from './web-deploy.mjs';
 
-function publicKey() {
-    const encoded = process.env.NOVARTC_WEB_UPDATE_PUBLIC_KEY;
-    const raw = Buffer.from(encoded ?? '', 'base64');
-    if (raw.length !== 32 || raw.toString('base64') !== encoded) {
-        throw new Error('NOVARTC_WEB_UPDATE_PUBLIC_KEY 必须是 32 字节 Ed25519 公钥的标准 Base64');
-    }
+function publicKey(encoded) {
+    const raw = Buffer.from(encoded, 'base64');
     // SubjectPublicKeyInfo 的固定前缀（Ed25519 OID 1.3.101.112），壳只存后面的裸公钥。
     const key = Buffer.concat([Buffer.from('302a300506032b6570032100', 'hex'), raw]);
     return createPublicKey({ key, type: 'spki', format: 'der' });
@@ -58,12 +56,13 @@ function readManifest(bytes, config, local = false) {
     if (keyId !== config.keyId || raw.toString('base64') !== payload || sig.toString('base64') !== signature
         || sig.length !== 64 || !verify(null, raw, config.key, sig)) throw new Error('清单验签失败');
     const data = JSON.parse(raw.toString('utf8'));
+    const relative = `releases/${data.releaseId}/web.zip`;
     if (data.schemaVersion !== 1 || data.appId !== config.appId || data.platform !== 'windows'
         || data.channel !== 'stable' || !Number.isSafeInteger(data.releaseId) || data.releaseId <= 0
-        || data.url !== `${config.base}releases/${data.releaseId}/web.zip`) {
+        || (data.url !== relative && data.url !== config.base + relative)) {
         throw new Error('清单与发布渠道、序号或下载地址不匹配');
     }
-    return data;
+    return { ...data, url: config.base + relative };
 }
 
 async function packageRelease(config) {
@@ -83,7 +82,7 @@ async function packageRelease(config) {
         webVersion: version,
         minShellVersion,
         maxShellVersionExclusive,
-        url: `${config.base}releases/${config.id}/web.zip`,
+        url: `releases/${config.id}/web.zip`,
         size: zip.length,
         sha256: createHash('sha256').update(zip).digest('hex'),
         publishedAt: new Date().toISOString(),
@@ -113,26 +112,25 @@ async function loadArtifact(file, maxSize) {
 }
 
 async function main() {
-    const base = process.env.NOVARTC_WEB_UPDATE_BASE_URL;
-    const url = URL.parse(base);
-    if (!url || url.protocol !== 'https:' || url.username || url.password || !url.pathname.endsWith('/windows/stable/')
-        || `${url.origin}${url.pathname}` !== base) {
-        throw new Error('NOVARTC_WEB_UPDATE_BASE_URL 必须是以 /windows/stable/ 结尾的规范 HTTPS 地址');
-    }
-    const id = releaseId(true);
+    const env = updateEnv(process.cwd(), true);
+    const base = env.NOVARTC_WEB_UPDATE_BASE_URL;
+    const id = Number(env.NOVARTC_WEB_RELEASE_ID);
     const config = {
-        id, base, dir: path.join('web-releases', String(id)), key: publicKey(),
+        id, base, dir: path.join('web-releases', String(id)), key: publicKey(env.NOVARTC_WEB_UPDATE_PUBLIC_KEY),
         keyId: 'web-release-01', appId: 'io.github.xiaotang.novartc.web', maxManifestSize: 64 * 1024,
     };
     if (process.argv[2] === 'package') return packageRelease(config);
-    if (process.argv[2] !== 'publish') throw new Error('请选择 package 或 publish');
+    const deploy = process.argv[2] === 'deploy';
+    if (!deploy && process.argv[2] !== 'publish') throw new Error('请选择 package、deploy 或 publish');
+    if (!deploy && !base.startsWith('https:')) throw new Error('局域网静态目录请使用 yarn web:deploy');
     const manifest = await loadArtifact(path.join(config.dir, 'latest.json'), config.maxManifestSize);
     const data = readManifest(manifest, config, true);
     const zip = await loadArtifact(path.join(config.dir, 'web.zip'), maxZipSize);
     if (data.releaseId !== id || data.size !== zip.length || data.sha256 !== createHash('sha256').update(zip).digest('hex')) {
         throw new Error('本地发布序号、ZIP 大小或摘要不匹配');
     }
-    await publishRelease(config, data, zip, manifest, (bytes) => readManifest(bytes, config));
+    const publish = deploy ? deployRelease : publishRelease;
+    await publish(config, data, zip, manifest, (bytes) => readManifest(bytes, config));
 }
 
 main().catch((error) => {

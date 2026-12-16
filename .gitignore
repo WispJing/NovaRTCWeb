@@ -1,6 +1,7 @@
 node_modules/
 dist/
 web-releases/
+web-distribution/
 .DS_Store
 *.local
 .idea/

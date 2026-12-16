@@ -48,7 +48,11 @@ impl Source {
             return Ok(None);
         }
         let url = Url::parse(base)?;
-        ensure!(url.scheme() == "https" && url.host_str().is_some() && url.as_str() == base
+        // 只在编译时固定的私网 IPv4 上允许明文传输，不对域名解析结果放宽限制。
+        let lan = url.scheme() == "http" && url.host_str()
+            .and_then(|host| host.parse::<std::net::Ipv4Addr>().ok())
+            .is_some_and(|ip| ip.is_private());
+        ensure!((url.scheme() == "https" || lan) && url.host_str().is_some() && url.as_str() == base
             && url.username().is_empty() && url.password().is_none() && url.query().is_none()
             && url.fragment().is_none() && url.path().ends_with("/windows/stable/"), "invalid update base");
         let bytes: [u8; 32] = STANDARD.decode(key)?.try_into().ok().context("invalid public key length")?;
@@ -66,7 +70,7 @@ impl Source {
         self.key.verify_strict(&raw, &signature)?;
 
         // 验签对象是原始字节，不能先解析、重排字段或按网页提供的参数选择渠道。
-        let data: Manifest = serde_json::from_slice(&raw)?;
+        let mut data: Manifest = serde_json::from_slice(&raw)?;
         ensure!(data.schema_version == 1 && data.app_id == self.app_id
             && data.platform == "windows" && data.channel == "stable", "wrong release target");
         ensure!((1..=9_007_199_254_740_991).contains(&data.release_id), "invalid release id");
@@ -75,7 +79,11 @@ impl Source {
         let max = Version::parse(&data.max_shell_version_exclusive)?;
         ensure!(!self.shell.cmp_precedence(&min).is_lt() && self.shell.cmp_precedence(&max).is_lt(),
             "incompatible shell version");
-        ensure!(data.url == format!("{}releases/{}/web.zip", self.base, data.release_id), "wrong release URL");
+        // 新清单签固定相对路径，旧清单仅接受完全匹配的绝对地址。请求永远使用壳内置源。
+        let path = format!("releases/{}/web.zip", data.release_id);
+        let absolute = format!("{}{path}", self.base);
+        ensure!(data.url == path || data.url == absolute, "wrong release URL");
+        data.url = absolute;
         ensure!((1..=MAX_ZIP).contains(&data.size) && data.sha256.len() == 64
             && data.sha256.bytes().all(|b| b.is_ascii_hexdigit()), "invalid ZIP metadata");
         Ok(data)

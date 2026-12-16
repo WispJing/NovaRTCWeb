@@ -1,9 +1,11 @@
+// 为 Tauri CLI 注入桌面端公开更新配置，并按服务地址动态补齐 CSP。
 import { spawn } from 'node:child_process';
 import { readFile, writeFile, mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadEnv } from 'vite';
+import { updateEnv } from './web-update-env.mjs';
 
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const tauriConfigPath = path.join(projectRoot, 'src-tauri', 'tauri.conf.json');
@@ -32,7 +34,9 @@ function appendCspOrigins(csp, originsByDirective) {
 }
 
 let originsByDirective;
+let childEnv;
 try {
+    childEnv = { ...process.env, ...updateEnv(projectRoot) };
     // 和前端使用同一套 tauri 环境变量优先级，避免本地覆盖地址后 CSP 仍放行旧主机。
     const env = loadEnv('tauri', projectRoot);
     const fileOrigin = originFrom(env.VITE_FILE_BASE, 'VITE_FILE_BASE');
@@ -66,7 +70,7 @@ const cliPath = path.join(projectRoot, 'node_modules', '@tauri-apps', 'cli', 'ta
 const child = spawn(process.execPath, [cliPath, ...process.argv.slice(2), '--config', overlayPath], {
     cwd: projectRoot,
     stdio: 'inherit',
-    env: process.env,
+    env: childEnv,
 });
 
 child.on('error', async (error) => {

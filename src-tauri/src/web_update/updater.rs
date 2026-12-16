@@ -44,8 +44,13 @@ fn download(mut response: Response, mut dest: impl Write, limit: u64, deadline: 
 pub fn check(session: &Session) -> Result<()> {
     let _request = session.checking.try_lock().map_err(|_| anyhow::anyhow!("update already running"))?;
     let highest = session.accept_after()?;
-    let client = Client::builder().https_only(true).redirect(redirect::Policy::none())
-        .connect_timeout(Duration::from_secs(5)).build()?;
+    let builder = Client::builder().redirect(redirect::Policy::none());
+    let builder = if session.source.base.scheme() == "http" {
+        builder.no_proxy()
+    } else {
+        builder.https_only(true)
+    };
+    let client = builder.connect_timeout(Duration::from_secs(5)).build()?;
     let mut envelope = Vec::new();
     let timeout = Duration::from_secs(12);
     let deadline = Instant::now() + timeout;

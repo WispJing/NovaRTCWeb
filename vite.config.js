@@ -14,7 +14,7 @@ export default defineConfig(({ mode }) => {
                 apply: 'build',
                 // public 直接复制到输出目录，不在 Rollup 的 bundle 中。
                 writeBundle({ dir }) {
-                    return writeWebVersion(dir);
+                    return writeWebVersion(dir, env.NOVARTC_WEB_RELEASE_ID);
                 },
             },
         ],

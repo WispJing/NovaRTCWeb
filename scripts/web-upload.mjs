@@ -19,7 +19,7 @@ async function request(url, options) {
     }
 }
 
-async function download(url, limit, allowMissing = false) {
+export async function download(url, limit, allowMissing = false) {
     const response = await request(url, {
         method: 'GET', headers: { 'Cache-Control': 'no-cache', 'Accept-Encoding': 'identity' },
     });

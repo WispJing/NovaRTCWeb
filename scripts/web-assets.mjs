@@ -2,8 +2,7 @@
 import { readFile, readdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
-export function releaseId(required = false) {
-    const value = process.env.NOVARTC_WEB_RELEASE_ID ?? (required ? '' : '0');
+export function releaseId(required, value = required ? '' : '0') {
     if (!/^(0|[1-9]\d*)$/.test(value) || !Number.isSafeInteger(Number(value)) || (required && value === '0')) {
         throw new Error(`NOVARTC_WEB_RELEASE_ID 必须是${required ? '正' : '非负'}安全整数`);
     }
@@ -42,11 +41,11 @@ export async function listAssets(dir) {
     return files.sort();
 }
 
-export async function writeWebVersion(dir) {
+export async function writeWebVersion(dir, baseline) {
     const files = await listAssets(dir);
     if (files.some((name) => name.toLowerCase() === 'web-version.json')) {
         throw new Error('web-version.json 为构建保留文件，不能来自 public 或其他插件');
     }
-    const metadata = { webVersion: await webVersion(), releaseId: releaseId(), files };
+    const metadata = { webVersion: await webVersion(), releaseId: releaseId(false, baseline), files };
     await writeFile(path.join(dir, 'web-version.json'), JSON.stringify(metadata), { flag: 'wx' });
 }

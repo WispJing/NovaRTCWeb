@@ -1,9 +1,13 @@
 // 仅供单机一键发布：序号避开历史产物，展示版本按稳定版 SemVer 递增，发布成功后才写回基准。
 import { randomUUID } from 'node:crypto';
+import { execFile } from 'node:child_process';
 import { readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { createInterface } from 'node:readline/promises';
+import { promisify } from 'node:util';
 import { releaseId } from './web-assets.mjs';
+
+const run = promisify(execFile);
 
 export async function releaseOptions(args) {
     const bump = ['--major', '--minor', '--patch'].includes(args[0]) ? args.shift().slice(2) : 'patch';
@@ -74,4 +78,20 @@ export async function planRelease(config, channelDir, current, bump) {
             }
         },
     };
+}
+
+export function commitMessage(plan, description) {
+    const summary = description.trim().replace(/\s+/g, ' ');
+    return `发布-${plan.version}（${plan.id}）-${summary}`;
+}
+
+export async function commitPackage(plan, description) {
+    const message = commitMessage(plan, description);
+    const options = { cwd: process.cwd(), windowsHide: true };
+    await run('git', ['add', '--', 'package.json'], options);
+    const { stdout } = await run('git', ['diff', '--cached', '--name-only', '--', 'package.json'], options);
+    if (!stdout.trim()) return { committed: false, message };
+    // 只提交这次写回的 package.json，不带上工作区里其他已暂存的业务改动。
+    await run('git', ['commit', '-m', message, '--', 'package.json'], options);
+    return { committed: true, message };
 }

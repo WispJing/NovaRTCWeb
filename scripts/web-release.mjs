@@ -9,7 +9,7 @@ import { updateEnv } from './web-update-env.mjs';
 import { createWebZip, maxZipSize } from './web-zip.mjs';
 import { publishRelease } from './web-upload.mjs';
 import { deployRelease, withDeployLock } from './web-deploy.mjs';
-import { planRelease, releaseOptions } from './web-auto-release.mjs';
+import { commitPackage, planRelease, releaseOptions } from './web-auto-release.mjs';
 
 function publicKey(encoded) {
     const raw = Buffer.from(encoded, 'base64');
@@ -141,6 +141,14 @@ async function autoRelease(config) {
             await plan.save();
         } catch (error) {
             throw new Error(`已发布，请勿重复发布。请手动同步 package.json：version=${plan.version}，webReleaseId=${plan.id}。${error.message}`);
+        }
+        try {
+            const result = await commitPackage(plan, description);
+            console.log(result.committed
+                ? `已提交 package.json：${result.message}`
+                : `package.json 与 HEAD 一致，无需提交：${result.message}`);
+        } catch (error) {
+            throw new Error(`已发布并更新 package.json，但自动提交失败，请手动提交 package.json。${error.message}`);
         }
     });
 }

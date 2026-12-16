@@ -17,6 +17,19 @@
     "tauri": "node scripts/tauri-with-env.mjs",
     "proto": "pbjs -t static-module -w es6 --force-long --no-comments -o src/im/proto/ChatMessage.js src/im/proto/ChatMessage.proto"
   },
+  "scriptComments": {
+    "dev": "启动本地开发服务",
+    "build": "构建 Web 正式版",
+    "build:tauri": "仅构建桌面端前端资源，不打包安装程序",
+    "web:keygen": "生成发布密钥对，需传入目录绝对路径",
+    "web:release": "一键升版、打包并部署，成功后自动提交版本变更",
+    "web:package": "生成更新包和签名清单，不发布",
+    "web:deploy": "将已有更新包部署到本地静态目录",
+    "web:publish": "通过 HTTPS 上传并发布已有更新包",
+    "preview": "在本地预览 Web 构建结果",
+    "tauri": "运行 Tauri 命令：dev 启动调试，build 打包应用",
+    "proto": "根据聊天协议重新生成 JavaScript 代码"
+  },
   "dependencies": {
     "@tauri-apps/api": "^2.13.0",
     "@tauri-apps/plugin-fs": "^2.8.0",

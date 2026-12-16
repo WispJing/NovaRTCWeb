@@ -44,7 +44,6 @@ if defined NGINX_PID (
 if defined NGINX_RUNNING (
     echo 更新源已在运行（PID %NGINX_PID%）：http://192.168.0.107:7011/windows/stable/
     echo 如需重启，请先运行 stop-web-updates.cmd。
-    pause
     exit /b 0
 )
 
@@ -59,8 +58,14 @@ if not exist "web-distribution\windows\stable\latest.json" (
     echo 提示：web-distribution\windows\stable\latest.json 还不存在，访问清单会返回 404。
 )
 
-echo 更新源地址：http://192.168.0.107:7011/windows/stable/
+rem 独立隐藏窗口运行，短暂等待以捕获端口占用等启动错误。
+powershell -NoProfile -Command "$ErrorActionPreference = 'Stop'; $q = [char]34; $p = Start-Process -FilePath $env:NGINX_EXE -ArgumentList ('-p ' + $q + $env:NGINX_PREFIX + $q + ' -c ' + $q + $env:NGINX_CONFIG + $q) -WindowStyle Hidden -PassThru; if ($p.WaitForExit(1500)) { exit 1 }"
+if errorlevel 1 (
+    echo Nginx 后台启动失败，请查看 .runtime\nginx\logs\web-updates-error.log
+    pause
+    exit /b 1
+)
+echo 更新源已在后台运行：http://192.168.0.107:7011/windows/stable/
 echo 本机健康检查：http://127.0.0.1:7011/healthz
-echo 按 Ctrl+C 或关闭本窗口停止服务。
-"%NGINX_EXE%" -p "%NGINX_PREFIX%" -c "%NGINX_CONFIG%"
-if errorlevel 1 pause
+echo 如需停止，请运行 stop-web-updates.cmd。
+exit /b 0

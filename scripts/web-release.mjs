@@ -1,7 +1,8 @@
 // 本地签名与联网发布使用不同命令。发布端只需要壳的公钥，验签对象始终是原始 payload 字节。
 import { createHash, createPrivateKey, createPublicKey, sign, verify } from 'node:crypto';
-import { mkdir, readFile, realpath, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { resolveKeyPath } from './web-key-path.mjs';
 import { webVersion } from './web-assets.mjs';
 import { updateEnv } from './web-update-env.mjs';
 import { createWebZip, maxZipSize } from './web-zip.mjs';
@@ -18,11 +19,7 @@ function publicKey(encoded) {
 async function signingKey(trustedKey) {
     const file = process.env.NOVARTC_WEB_SIGNING_KEY_FILE;
     if (!file || !path.isAbsolute(file)) throw new Error('请设置 NOVARTC_WEB_SIGNING_KEY_FILE 的绝对路径');
-    const resolved = await realpath(file);
-    const relative = path.relative(await realpath('.'), resolved);
-    if (!path.isAbsolute(relative) && !relative.startsWith(`..${path.sep}`)) {
-        throw new Error('请将签名私钥保存在仓库外');
-    }
+    const resolved = await resolveKeyPath(file);
     const key = createPrivateKey(await readFile(resolved));
     if (key.asymmetricKeyType !== 'ed25519' || !createPublicKey(key).equals(trustedKey)) {
         throw new Error('签名私钥与壳的 Ed25519 公钥不匹配');

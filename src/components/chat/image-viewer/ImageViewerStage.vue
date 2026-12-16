@@ -419,8 +419,10 @@ function onDoubleClick(event) {
         display: block;
         width: auto;
         height: auto;
-        max-width: 100%;
-        max-height: 100%;
+        // 适应倍率由变换控制器统一计算，避免 flex 或 max-width 二次缩小原图。
+        flex: none;
+        max-width: none;
+        max-height: none;
         border-radius: var(--viewer-radius-xs);
         box-shadow: var(--viewer-shadow-image);
         cursor: inherit;
@@ -573,6 +575,16 @@ function onDoubleClick(event) {
 @keyframes viewer-spin {
     to {
         transform: rotate(360deg);
+    }
+}
+
+@media (max-height: 420px) {
+    .image-viewer-stage__state--error {
+        padding: 12px 16px;
+    }
+
+    .image-viewer-stage__error-icon {
+        display: none;
     }
 }
 

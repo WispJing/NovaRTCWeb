@@ -2,7 +2,7 @@
 use serde::{Deserialize, Serialize};
 use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
-use tauri::{window::Color, AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, Window, WindowEvent};
+use tauri::{window::{Color, Effect, EffectsBuilder}, AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, Window, WindowEvent};
 
 const MAIN: &str = "main";
 const VIEWER: &str = "image-viewer";
@@ -126,7 +126,14 @@ pub async fn open_image_viewer(window: WebviewWindow, session_id: String) -> Res
         .decorations(false)
         .resizable(true)
         .visible(false)
-        .background_color(Color(6, 9, 8, 255));
+        // WebView 的 backdrop-filter 无法模糊其他窗口，交由系统合成桌面背景。
+        .transparent(true)
+        .background_color(Color(0, 0, 0, 0))
+        .effects(EffectsBuilder::new()
+            .effect(Effect::Acrylic)
+            .effect(Effect::UnderWindowBackground)
+            .color(Color(65, 72, 82, 42))
+            .build());
     // 首开跟随主窗口所在显示器，后续换图不再设置位置或尺寸。
     let (mut width, mut height) = (960.0_f64, 720.0_f64);
     if let Ok(Some(monitor)) = window.current_monitor() {

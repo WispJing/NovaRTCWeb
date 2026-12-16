@@ -12,6 +12,7 @@ const props = defineProps({
     minScale: { type: Number, default: 0.25 },
     maxScale: { type: Number, default: 5 },
     ready: { type: Boolean, default: false },
+    fitting: Boolean,
     canReset: { type: Boolean, default: false },
 });
 
@@ -22,16 +23,17 @@ const emit = defineEmits([
     'zoom-out',
     'rotate-left',
     'rotate-right',
+    'original',
+    'fit',
     'reset',
 ]);
 
 const multiple = computed(() => props.total > 1);
 const canPrevious = computed(() => props.index > 0);
 const canNext = computed(() => props.index < props.total - 1);
-const canZoomOut = computed(() => props.ready && props.scale > props.minScale + 0.001);
-const canZoomIn = computed(() => props.ready && props.scale < props.maxScale - 0.001);
-const zoomPercent = computed(() => Math.round(props.scale * 100));
-const zoomAdjusted = computed(() => Math.abs(props.scale - 1) > 0.001);
+const canZoomOut = computed(() => props.ready && props.scale > props.minScale);
+const canZoomIn = computed(() => props.ready && props.scale < props.maxScale);
+const zoomPercent = computed(() => props.scale < 0.01 ? '<1%' : `${Math.round(props.scale * 100)}%`);
 </script>
 
 <template>
@@ -76,13 +78,17 @@ const zoomAdjusted = computed(() => Math.abs(props.scale - 1) > 0.001);
                     <ImageViewerIcon name="zoomOut" :size="20" />
                 </button>
             </Tooltip>
-            <span
-                class="image-viewer-toolbar__zoom"
-                :class="{ 'image-viewer-toolbar__zoom--adjusted': zoomAdjusted }"
-                :aria-label="`当前缩放 ${zoomPercent}%`"
-            >
-                {{ zoomPercent }}%
-            </span>
+            <Tooltip title="原图 100%  ·  1" placement="top" :bordered="false">
+                <button
+                    type="button"
+                    class="image-viewer-toolbar__button image-viewer-toolbar__zoom"
+                    :aria-label="`当前缩放 ${zoomPercent}，查看原图`"
+                    :disabled="!ready"
+                    @click="emit('original')"
+                >
+                    {{ ready ? zoomPercent : '—' }}
+                </button>
+            </Tooltip>
             <Tooltip title="放大  +" placement="top" :bordered="false">
                 <button
                     type="button"
@@ -99,7 +105,7 @@ const zoomAdjusted = computed(() => Math.abs(props.scale - 1) > 0.001);
         <span class="image-viewer-toolbar__divider" aria-hidden="true" />
 
         <div class="image-viewer-toolbar__group">
-            <Tooltip title="向左旋转 90°" placement="top" :bordered="false">
+            <Tooltip title="向左旋转 90°  [" placement="top" :bordered="false">
                 <button
                     type="button"
                     class="image-viewer-toolbar__button"
@@ -110,7 +116,7 @@ const zoomAdjusted = computed(() => Math.abs(props.scale - 1) > 0.001);
                     <ImageViewerIcon name="rotateLeft" :size="20" />
                 </button>
             </Tooltip>
-            <Tooltip title="向右旋转 90°" placement="top" :bordered="false">
+            <Tooltip title="向右旋转 90°  ]" placement="top" :bordered="false">
                 <button
                     type="button"
                     class="image-viewer-toolbar__button"
@@ -125,6 +131,18 @@ const zoomAdjusted = computed(() => Math.abs(props.scale - 1) > 0.001);
 
         <span class="image-viewer-toolbar__divider" aria-hidden="true" />
 
+        <Tooltip title="适应窗口  F" placement="top" :bordered="false">
+            <button
+                type="button"
+                class="image-viewer-toolbar__button"
+                aria-label="适应窗口"
+                :aria-pressed="fitting"
+                :disabled="!ready"
+                @click="emit('fit')"
+            >
+                <ImageViewerIcon name="fit" />
+            </button>
+        </Tooltip>
         <Tooltip title="还原视图  0" placement="top" :bordered="false">
             <button
                 type="button"
@@ -142,7 +160,7 @@ const zoomAdjusted = computed(() => Math.abs(props.scale - 1) > 0.001);
 <style lang="less" scoped>
 .image-viewer-toolbar {
     display: inline-flex;
-    max-width: calc(100vw - 24px);
+    max-width: 100%;
     align-items: center;
     justify-content: center;
     gap: 4px;
@@ -178,7 +196,7 @@ const zoomAdjusted = computed(() => Math.abs(props.scale - 1) > 0.001);
         justify-content: center;
         padding: 0;
         border: 0;
-        border-radius: var(--viewer-radius-md);
+        border-radius: var(--viewer-radius-sm);
         background: transparent;
         color: var(--viewer-text-secondary);
         cursor: pointer;
@@ -219,7 +237,9 @@ const zoomAdjusted = computed(() => Math.abs(props.scale - 1) > 0.001);
         transition: color var(--d-fast) var(--ease);
     }
 
-    &__zoom--adjusted {
+    &__button[aria-pressed='true'],
+    &__zoom {
+        background: var(--viewer-accent-soft);
         color: var(--viewer-accent);
     }
 
@@ -261,7 +281,7 @@ const zoomAdjusted = computed(() => Math.abs(props.scale - 1) > 0.001);
         }
 
         &__button {
-            width: 34px;
+            width: clamp(24px, calc((100vw - 120px) / 8), 34px);
             height: 34px;
             border-radius: var(--viewer-radius-sm);
         }

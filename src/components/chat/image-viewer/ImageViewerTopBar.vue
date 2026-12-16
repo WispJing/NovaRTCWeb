@@ -110,7 +110,6 @@ const metadata = computed(() => {
 
     &--standalone {
         user-select: none;
-        padding-right: 8px;
     }
 
     // Tauri 拖动区域只认实际命中的元素，标题和计数交给 header 处理。
@@ -358,6 +357,69 @@ const metadata = computed(() => {
         &__meta {
             font-size: 10px;
         }
+    }
+}
+
+// 独立窗沿用主窗的暖色标题栏，给窗口按钮留出固定空间。
+.image-viewer-topbar--standalone {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    min-height: 44px;
+    gap: 12px;
+    padding: 0 0 0 12px;
+    background: var(--bg);
+    border-bottom: 1px solid var(--border-subtle);
+    --viewer-text: var(--text);
+    --viewer-text-secondary: var(--text-secondary);
+    --viewer-surface-hover: var(--primary-bg);
+
+    .image-viewer-topbar__icon {
+        flex-basis: 28px;
+        width: 28px;
+        height: 28px;
+        background: var(--primary-bg);
+        color: var(--accent-ink);
+        border: none;
+        border-radius: var(--viewer-radius-sm);
+    }
+
+    .image-viewer-topbar__copy {
+        flex: 1;
+        flex-direction: row;
+        align-items: baseline;
+        gap: 14px;
+    }
+
+    .image-viewer-topbar__title {
+        flex: none;
+        max-width: 42%;
+        font-size: 14px;
+    }
+
+    .image-viewer-topbar__title:only-child { max-width: 100%; }
+    .image-viewer-topbar__meta { font-size: 12px; }
+    .image-viewer-topbar__dot,
+    .image-viewer-topbar__counter-slash { color: var(--border-strong); }
+
+    .image-viewer-topbar__counter {
+        height: 24px;
+        padding: 0 10px;
+        background: var(--bg-inset);
+        border: none;
+        box-shadow: none;
+        line-height: 24px;
+    }
+
+    .image-viewer-topbar__counter-current { color: var(--accent-ink); }
+    .image-viewer-topbar__actions { align-self: start; }
+
+    @media (max-width: 680px) {
+        .image-viewer-topbar__copy {
+            flex-direction: column;
+            align-items: stretch;
+            gap: 0;
+        }
+        .image-viewer-topbar__title { max-width: 100%; }
+        .image-viewer-topbar__meta { font-size: 11px; }
     }
 }
 

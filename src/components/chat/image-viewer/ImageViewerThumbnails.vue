@@ -2,7 +2,7 @@
 // 多图缩略图条：当前项高亮并自动滚动到可视区域中央，纵向滚轮转换为横向滚动。
 // 缩略图使用原生懒加载，避免打开预览时一次性请求整段历史图片；加载失败时保留占位。
 
-import { nextTick, onMounted, ref, watch } from 'vue';
+import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import ImageViewerIcon from './ImageViewerIcon.vue';
 
 const props = defineProps({
@@ -13,6 +13,7 @@ const props = defineProps({
 const emit = defineEmits(['select']);
 
 const stripRef = ref(null);
+let resizeObserver;
 const failedKeys = ref(new Set());
 
 function prefersReducedMotion() {
@@ -53,7 +54,13 @@ function onStripWheel(event) {
 
 onMounted(() => {
     void centerActive('auto');
+    if (typeof ResizeObserver === 'function') {
+        resizeObserver = new ResizeObserver(() => centerActive('auto'));
+        resizeObserver.observe(stripRef.value);
+    }
 });
+
+onBeforeUnmount(() => resizeObserver?.disconnect());
 
 watch(() => props.activeIndex, () => {
     void centerActive('smooth');
@@ -104,22 +111,20 @@ watch(() => props.images, () => {
 
 <style lang="less" scoped>
 .image-viewer-thumbnails {
-    max-width: min(720px, calc(100vw - 40px));
-    padding: 5px;
-    border: 1px solid var(--viewer-hairline);
-    border-radius: var(--viewer-radius-lg);
-    background: var(--viewer-glass);
-    box-shadow: var(--viewer-shadow-dock);
-    -webkit-backdrop-filter: blur(20px) saturate(120%);
-    backdrop-filter: blur(20px) saturate(120%);
+    --thumb-size: clamp(36px, 7vh, 56px);
+    max-width: min(820px, 100%);
+    min-width: 0;
+    border-radius: var(--viewer-radius-md);
+    background: var(--viewer-surface);
 
     &__strip {
+        position: relative;
         display: flex;
         align-items: center;
         gap: 8px;
         overflow-x: auto;
         overflow-y: hidden;
-        padding: 3px;
+        padding: 8px 9px 6px;
         overscroll-behavior: contain;
         scrollbar-width: none;
         -ms-overflow-style: none;
@@ -132,12 +137,12 @@ watch(() => props.images, () => {
     &__item {
         position: relative;
         display: block;
-        flex: 0 0 52px;
-        width: 52px;
-        height: 52px;
+        flex: 0 0 var(--thumb-size);
+        width: var(--thumb-size);
+        height: var(--thumb-size);
         padding: 0;
         border: 2px solid transparent;
-        border-radius: var(--viewer-radius-md);
+        border-radius: var(--viewer-radius-sm);
         background: var(--viewer-surface);
         opacity: 0.56;
         cursor: pointer;
@@ -166,7 +171,7 @@ watch(() => props.images, () => {
         border-color: var(--viewer-accent);
         box-shadow: 0 0 0 2px var(--viewer-accent-soft);
         opacity: 1;
-        transform: translateY(-1px);
+        transform: translateY(-2px) scale(1.05);
 
         &:hover {
             opacity: 1;
@@ -197,22 +202,8 @@ watch(() => props.images, () => {
 }
 
 @media (max-width: 520px) {
-    .image-viewer-thumbnails {
-        max-width: calc(100vw - 24px);
-        padding: 4px;
-        border-radius: var(--viewer-radius-md);
-
-        &__strip {
-            gap: 6px;
-            padding: 2px;
-        }
-
-        &__item {
-            flex-basis: 46px;
-            width: 46px;
-            height: 46px;
-            border-radius: var(--viewer-radius-sm);
-        }
+    .image-viewer-thumbnails__strip {
+        gap: 6px;
     }
 }
 

@@ -24,14 +24,8 @@ const naturalSize = ref(null);
 const snapTransform = ref(false);
 const rootRef = ref(null);
 
-const zoomConfig = {
-    minScale: 0.25,
-    maxScale: 5,
-    zoomStep: 0.25,
-    doubleClickScale: 2,
-};
-const transform = useImageViewerTransform(zoomConfig);
-const { scale, offsetX, offsetY, rotation, canPan, canReset } = transform;
+const transform = useImageViewerTransform();
+const { scale, minScale, maxScale, fitting, offsetX, offsetY, rotation, canPan, canReset } = transform;
 
 const activeImage = computed(() => images.value[activeIndex.value] || null);
 const isReady = computed(() => imageState.value === 'loaded' && !!activeImage.value);
@@ -149,6 +143,7 @@ function resetView() {
 
 function handleViewportChange(size) {
     transform.setViewport(size);
+    flashSnap();
 }
 
 function handleImageLoad(payload) {
@@ -265,6 +260,19 @@ function handleKeydown(event) {
         case '-':
         case '_':
             zoomOut();
+            break;
+        case '1':
+            if (isReady.value) transform.original();
+            break;
+        case 'f':
+        case 'F':
+            if (isReady.value) transform.fit();
+            break;
+        case '[':
+            rotateBy(-90);
+            break;
+        case ']':
+            rotateBy(90);
             break;
         case '0':
         case 'r':
@@ -484,8 +492,9 @@ defineExpose({ open, close, updateImages, applySnapshot });
                         :total="images.length"
                         :index="activeIndex"
                         :scale="scale"
-                        :min-scale="zoomConfig.minScale"
-                        :max-scale="zoomConfig.maxScale"
+                        :min-scale="minScale"
+                        :max-scale="maxScale"
+                        :fitting="fitting"
                         :ready="isReady"
                         :can-reset="canReset"
                         @prev="navigate(-1)"
@@ -494,6 +503,8 @@ defineExpose({ open, close, updateImages, applySnapshot });
                         @zoom-out="zoomOut"
                         @rotate-left="rotateBy(-90)"
                         @rotate-right="rotateBy(90)"
+                        @original="transform.original()"
+                        @fit="transform.fit()"
                         @reset="resetView"
                     />
                 </footer>
@@ -503,11 +514,17 @@ defineExpose({ open, close, updateImages, applySnapshot });
 </template>
 
 <style lang="less" scoped>
+// 仅让独立窗透出系统毛玻璃，主聊天页仍使用原有底色。
+:global(body:has(.chat-image-viewer--standalone)) {
+    background: transparent;
+}
+
 .chat-image-viewer {
     position: fixed;
     inset: 0;
     z-index: 3000;
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto minmax(0, 1fr) auto;
     width: 100%;
     height: 100%;
@@ -524,7 +541,8 @@ defineExpose({ open, close, updateImages, applySnapshot });
     backdrop-filter: blur(4px) saturate(0.9);
 
     &--standalone {
-        background-color: var(--viewer-window-bg);
+        background: radial-gradient(ellipse at 50% 38%, var(--viewer-window-light), var(--viewer-window-bg) 80%);
+        --viewer-dock-fade: transparent;
         -webkit-backdrop-filter: none;
         backdrop-filter: none;
     }
@@ -533,7 +551,7 @@ defineExpose({ open, close, updateImages, applySnapshot });
         position: relative;
         min-width: 0;
         min-height: 0;
-        margin: 0 clamp(12px, 2.4vw, 32px);
+        margin: clamp(6px, 2.5vh, 24px) clamp(12px, 2.4vw, 32px) 0;
     }
 
     &__dock {
@@ -542,8 +560,8 @@ defineExpose({ open, close, updateImages, applySnapshot });
         display: flex;
         flex-direction: column;
         align-items: center;
-        gap: 12px;
-        padding: 12px 20px calc(18px + env(safe-area-inset-bottom));
+        gap: 8px;
+        padding: clamp(8px, 2vh, 20px) 20px calc(16px + env(safe-area-inset-bottom));
         background: linear-gradient(to top, var(--viewer-dock-fade), transparent);
     }
 }

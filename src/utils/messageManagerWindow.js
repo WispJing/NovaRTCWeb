@@ -105,20 +105,23 @@ export function useMessageManagerWindow(chatStore, userStore, onLocate) {
     const { messageWindow } = getPlatform();
     const active = shallowRef(null);
     let opening = false;
+    let pendingChatId = null;
     let disposed = false;
 
     function isCurrent(session) {
-        return !!session && active.value === session && userStore.token === session.token && getToken() === session.token;
+        return !!session && !session.onDetached && active.value === session && userStore.token === session.token && getToken() === session.token;
     }
 
     function detach() {
         const session = active.value;
         active.value = null;
+        session?.onDetached?.();
         session?.unsubscribe?.();
         return session;
     }
 
     function close() {
+        pendingChatId = null;
         const session = detach();
         if (session) messageWindow.close(session.id).catch(() => {});
     }
@@ -200,9 +203,42 @@ export function useMessageManagerWindow(chatStore, userStore, onLocate) {
         await messageWindow.completeLocate(sessionId, requestId, located && canLocate()).catch(() => {});
     }
 
+    // 原生窗口销毁事件才会释放固定窗口名和会话 ID，不能只等关闭命令返回。
+    async function closeForSwitch(session) {
+        let timer;
+        try {
+            await new Promise((resolve, reject) => {
+                session.onDetached = resolve;
+                timer = setTimeout(() => reject(new Error('消息管理器关闭超时')), 5000);
+                messageWindow.close(session.id).catch(reject);
+            });
+        } finally {
+            clearTimeout(timer);
+            session.onDetached = null;
+        }
+    }
+
     async function open(chatId) {
-        if (disposed || opening || !chatId || !userStore.token) return;
-        // 重复打开仅聚焦原窗口，不能把旧窗的请求切换到新选中的聊天会话。
+        if (disposed || !chatId || !userStore.token) return;
+        pendingChatId = chatId;
+        if (opening) return;
+        opening = true;
+        try {
+            while (pendingChatId) {
+                if (active.value && active.value.chatId !== pendingChatId) {
+                    await closeForSwitch(active.value);
+                    continue;
+                }
+                const target = pendingChatId;
+                pendingChatId = null;
+                await openWindow(target);
+            }
+        } finally {
+            opening = false;
+        }
+    }
+
+    async function openWindow(chatId) {
         const creating = !active.value;
         const session = active.value || {
             id: messageWindow.createSessionId(),
@@ -216,7 +252,6 @@ export function useMessageManagerWindow(chatStore, userStore, onLocate) {
             liveRecords: [],
         };
         active.value = session;
-        opening = true;
         try {
             if (creating) {
                 const unsubscribe = await messageWindow.subscribe({ onPage: reply, onLocate: locate, onClosed });
@@ -234,8 +269,6 @@ export function useMessageManagerWindow(chatStore, userStore, onLocate) {
             if (active.value !== session) return;
             if (creating) close();
             throw error;
-        } finally {
-            opening = false;
         }
     }
 

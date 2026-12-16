@@ -43,7 +43,9 @@ async function close() {
 </script>
 
 <template>
-    <NotificationContainer />
+    <Teleport to="body">
+        <NotificationContainer />
+    </Teleport>
     <div class="message-manager-window">
         <WindowTitleBar title="NovaRTC · 消息管理器" :close-action="close" />
         <div class="message-manager-window__body">

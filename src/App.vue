@@ -82,8 +82,11 @@ if (chatStore) {
 </script>
 
 <template>
-    <!-- NotificationContainer 全局挂载一次，Notification 命令式提示依赖它 -->
-    <NotificationContainer />
+    <!-- NotificationContainer 全局挂载一次，Notification 命令式提示依赖它；
+         传送到 body：Drawer 打开时会把 #app 缩放/模糊（生成新的层叠上下文），留在 #app 内会被遮住 -->
+    <Teleport to="body">
+        <NotificationContainer />
+    </Teleport>
     <div v-if="capabilities.nativeWindow" class="app-shell">
         <WindowTitleBar :close-action="closeMain" />
         <div class="app-shell__body">

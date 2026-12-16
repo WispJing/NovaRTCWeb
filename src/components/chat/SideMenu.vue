@@ -1,7 +1,7 @@
 <script setup>
 // 左栏把核心导航、布局/设置和账号操作分开，桌面窗口操作由标题栏负责。
 
-import { ref } from 'vue';
+import { computed, inject, ref } from 'vue';
 import { Tooltip } from 'animal-island-vue';
 import AiAvatar from '@/components/animal/AiAvatar.vue';
 import AiBadge from '@/components/animal/AiBadge.vue';
@@ -18,6 +18,8 @@ defineProps({
 
 const emit = defineEmits(['select']);
 const userStore = useUserStore();
+const webUpdate = inject('webUpdate', null);
+const updateReady = computed(() => webUpdate?.status?.enabled && !!webUpdate.status.pending);
 const account = ref(null);
 const accountTrigger = ref(null);
 
@@ -85,11 +87,12 @@ function select(key) {
                     </svg>
                 </button>
             </Tooltip>
-            <Tooltip title="设置" placement="right">
-                <button type="button" class="side-menu__item" aria-label="设置" @click="select('setting')">
+            <Tooltip :title="updateReady ? '设置 · 界面更新已就绪' : '设置'" placement="right">
+                <button type="button" class="side-menu__item" :aria-label="updateReady ? '设置，有界面更新' : '设置'" @click="select('setting')">
                     <svg class="side-menu__icon" viewBox="0 0 24 24" aria-hidden="true">
                         <path d="M4 6h16M4 12h16M4 18h16M9 3.5v5m6 1v5m-7 1v5" />
                     </svg>
+                    <AiBadge v-if="updateReady" class="side-menu__badge" dot aria-hidden="true" />
                 </button>
             </Tooltip>
             <details

@@ -17,11 +17,13 @@ use tauri::{AppHandle, Context, Manager, WebviewWindow, Wry};
 struct Release {
     release_id: u64,
     web_version: String,
+    #[serde(default)]
+    description: String,
 }
 
 impl From<Manifest> for Release {
     fn from(manifest: Manifest) -> Self {
-        Self { release_id: manifest.release_id, web_version: manifest.web_version }
+        Self { release_id: manifest.release_id, web_version: manifest.web_version, description: manifest.description }
     }
 }
 
@@ -35,6 +37,8 @@ pub struct WebUpdate {
 #[serde(rename_all = "camelCase")]
 pub struct Status {
     enabled: bool,
+    can_restart: bool,
+    activated: bool,
     shell_version: String,
     #[serde(flatten)]
     active: Release,
@@ -47,6 +51,8 @@ impl WebUpdate {
         let (trial, pending) = self.session.as_ref().map(Session::snapshot).unwrap_or_default();
         Status {
             enabled: self.session.as_ref().is_some_and(|session| session.writer),
+            can_restart: self.session.as_ref().is_some_and(|session| session.writer) && pending.is_some() && !trial,
+            activated: false,
             shell_version: self.shell_version.clone(), active: self.active.clone(), trial, pending,
         }
     }
@@ -56,7 +62,7 @@ pub fn prepare(context: &mut Context<Wry>) -> WebUpdate {
     let shell = context.package_info().version.clone();
     let mut update = WebUpdate {
         shell_version: shell.to_string(),
-        active: Release { release_id: 0, web_version: "未知".into() },
+        active: Release { release_id: 0, web_version: "未知".into(), description: String::new() },
         session: None,
     };
     if tauri::is_dev() {
@@ -132,14 +138,25 @@ pub async fn web_update_ready(window: WebviewWindow) -> Result<Status, &'static 
     main_only(&window)?;
     tauri::async_runtime::spawn_blocking(move || {
         let update = window.state::<WebUpdate>();
-        if let Some(session) = &update.session {
+        let activated = if let Some(session) = &update.session {
             session.confirm(update.active.release_id).map_err(|error| {
                 eprintln!("Confirm web release: {error}");
                 "UPDATE_FAILED"
-            })?;
-        }
-        Ok(update.status())
+            })?
+        } else { false };
+        Ok(Status { activated, ..update.status() })
     }).await.map_err(|_| "UPDATE_FAILED")?
+}
+
+// 只能重启到用户刚刚看到的待更新包，不能从 IPC 指定路径或选择历史版本。
+#[tauri::command]
+pub fn web_update_restart(window: WebviewWindow, release_id: u64) -> Result<(), &'static str> {
+    main_only(&window)?;
+    let update = window.state::<WebUpdate>();
+    let session = update.session.as_ref().ok_or("UPDATE_DISABLED")?;
+    session.prepare_restart(release_id)?;
+    window.app_handle().request_restart();
+    Ok(())
 }
 
 #[tauri::command]

@@ -97,6 +97,8 @@ pub fn run() {
                 web_update::web_update_ready,
                 #[cfg(target_os = "windows")]
                 web_update::web_update_check,
+                #[cfg(target_os = "windows")]
+                web_update::web_update_restart,
             ])
     };
 

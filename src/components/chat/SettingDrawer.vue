@@ -40,6 +40,7 @@ if (webUpdate) {
 
 // 头像上传进行中
 const avatarUploading = ref(false);
+webUpdate?.guard(() => avatarUploading.value ? '正在更新头像，请完成后再重启。' : '');
 const lifetime = new AbortController();
 onBeforeUnmount(() => lifetime.abort());
 
@@ -210,12 +211,18 @@ function close() {
                         <span>当前界面版本</span>
                         <span>{{ webUpdate.status.webVersion }} · #{{ webUpdate.status.releaseId }}</span>
                     </div>
-                    <template v-if="webUpdate.status.pending">
+                    <details v-if="webUpdate.status.description?.trim()" class="setting__notes">
+                        <summary>当前版本更新日志</summary>
+                        <div>{{ webUpdate.status.description.trim() }}</div>
+                    </details>
+                    <template v-if="webUpdate.status.enabled && webUpdate.status.pending">
                         <div class="setting__row">
                             <span>待更新版本</span>
                             <span>{{ webUpdate.status.pending.webVersion }} · #{{ webUpdate.status.pending.releaseId }}</span>
                         </div>
-                        <div class="setting__sub">完全退出并重新打开后生效，从托盘恢复不会更新。</div>
+                        <Button size="small" type="primary" :disabled="!webUpdate.confirmed || webUpdate.checking || webUpdate.restarting" @click="webUpdate.showPending()">
+                            查看更新详情
+                        </Button>
                     </template>
                     <div v-if="!webUpdate.status.enabled" class="setting__sub">此客户端未启用界面更新。</div>
                     <div v-else-if="!webUpdate.confirmed" class="setting__sub">当前版本尚未确认，暂时无法检查更新。</div>
@@ -317,6 +324,13 @@ function close() {
             align-items: flex-start;
             gap: 8px;
         }
+    }
+
+    &__notes {
+        font-size: 13px;
+        color: var(--text-body);
+        summary { cursor: pointer; color: var(--accent-ink); }
+        div { margin-top: 6px; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.6; }
     }
 
     &__about {

@@ -140,7 +140,8 @@ pub struct Session {
     pub deadline: OnceLock<Instant>,
     trial: Option<u64>,
     state: Mutex<LocalState>,
-    _live: File,
+    live: File,
+    restart_guard: OnceLock<File>,
 }
 
 impl Session {
@@ -182,7 +183,7 @@ impl Session {
         live.lock_shared()?;
         let trial = if writer { state.trial } else { None };
         let session = Self {
-            root, source, writer, trial, _live: live, state: Mutex::new(state),
+            root, source, writer, trial, live, state: Mutex::new(state), restart_guard: OnceLock::new(),
             deadline: OnceLock::new(), checking: Mutex::new(()),
         };
         Ok((session, selected))
@@ -199,7 +200,7 @@ impl Session {
 
     pub fn accept_after(&self) -> Result<u64> {
         let state = self.lock();
-        ensure!(self.writer && state.trial.is_none() && (self.trial.is_none() || state.current == self.trial),
+        ensure!(self.writer && self.restart_guard.get().is_none() && state.trial.is_none() && (self.trial.is_none() || state.current == self.trial),
             "not a confirmed writer");
         Ok(state.highest)
     }
@@ -221,11 +222,31 @@ impl Session {
         Ok(())
     }
 
-    pub fn confirm(&self, active: u64) -> Result<()> {
-        let Some(id) = self.trial else { return Ok(()) };
+    pub fn prepare_restart(&self, id: u64) -> Result<(), &'static str> {
+        let _request = self.checking.try_lock().map_err(|_| "UPDATE_BUSY")?;
+        let highest = self.accept_after().map_err(|_| "UPDATE_DISABLED")?;
+        if highest != id || self.snapshot().1.is_none_or(|pending| pending.release_id != id) {
+            return Err("UPDATE_CHANGED");
+        }
+        // 持有启动锁直到旧进程退出，避免新进程抢先按只读实例启动而跳过激活。
+        let boot = OpenOptions::new().read(true).write(true).open(self.root.join("boot.lock"))
+            .map_err(|_| "UPDATE_FAILED")?;
+        boot.try_lock().map_err(|_| "UPDATE_BUSY")?;
+        self.live.unlock().map_err(|_| "UPDATE_FAILED")?;
+        if self.live.try_lock().is_err() {
+            self.live.lock_shared().map_err(|_| "UPDATE_FAILED")?;
+            return Err("OTHER_INSTANCE");
+        }
+        self.live.unlock().map_err(|_| "UPDATE_FAILED")?;
+        self.restart_guard.set(boot).map_err(|_| "UPDATE_BUSY")
+    }
+
+    // 只有本次调用真正完成试用转正并落盘时，才允许前端展示更新成功。
+    pub fn confirm(&self, active: u64) -> Result<bool> {
+        let Some(id) = self.trial else { return Ok(false) };
         let mut state = self.lock();
         if state.current == Some(id) && state.trial.is_none() {
-            return Ok(());
+            return Ok(false);
         }
         ensure!(id == active && state.trial == Some(id)
             && self.deadline.get().is_some_and(|deadline| Instant::now() < *deadline), "trial expired");
@@ -234,7 +255,7 @@ impl Session {
         next.current = next.trial.take();
         next.save(&self.root)?;
         *state = next;
-        Ok(())
+        Ok(true)
     }
 
     pub fn expire(&self) -> bool {

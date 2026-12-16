@@ -1,5 +1,5 @@
 # 更新源、签名公钥和资源路径均由原生壳决定。
 [[permission]]
 identifier = "allow-web-update"
-description = "仅主窗口读取界面版本、检查资源更新与确认首屏"
-commands.allow = ["web_update_status", "web_update_check", "web_update_ready"]
+description = "仅主窗口读取界面版本、检查更新、确认首屏与重启应用待更新包"
+commands.allow = ["web_update_status", "web_update_check", "web_update_ready", "web_update_restart"]

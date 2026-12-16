@@ -7,7 +7,7 @@
 // - 截图：仅桌面端，xcap 冻结截图 → 独立覆盖层框选/标注 → 加入输入区
 // - 输入区支持选择/拖拽/粘贴图片，与文字组成一条消息
 
-import { onBeforeUnmount, onMounted, onUnmounted, ref, useId, watch } from 'vue';
+import { inject, onBeforeUnmount, onMounted, onUnmounted, ref, useId, watch } from 'vue';
 import { Button, Notification, Tooltip } from 'animal-island-vue';
 import EmojiPicker from './EmojiPicker.vue';
 import MessageManager from './MessageManager.vue';
@@ -330,6 +330,12 @@ const {
     voiceTool, stopRecordingFlow, cancelVoice, sendPreview,
 } = useVoiceMessage({ busy, captureDraftGuard, uploadAndSend });
 const { screenshotTool } = useScreenshot({ props, userStore, busy, recording, previewOpen, addDraftImage });
+inject('webUpdate', null)?.guard(() => {
+    if (busy.value) return '正在上传文件，请等待上传完成后再重启。';
+    if (recording.value || previewOpen.value) return '请先完成或取消语音录制和试听。';
+    if (text.value.trim() || draftImageUrl.value) return '有未发送的草稿，请先发送或清空后再重启。';
+    return '';
+});
 
 function cancelPendingMedia() {
     picker?.abort();

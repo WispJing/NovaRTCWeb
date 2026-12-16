@@ -1,4 +1,4 @@
-// Windows 主窗口只能读取版本、确认首屏和请求检查；资源地址、验签和激活均由原生端控制。
+// Windows 主窗口可请求重启，待更新序号、验签和激活均由原生端复核。
 import { PlatformError } from '../errors.js';
 import { callNative } from './ipc.js';
 
@@ -6,6 +6,14 @@ export function createWebUpdate() {
     return {
         status: () => callNative('web_update_status'),
         ready: () => callNative('web_update_ready'),
+        async restart(releaseId) {
+            try {
+                await callNative('web_update_restart', { releaseId });
+            } catch (error) {
+                if (error.cause === 'OTHER_INSTANCE') throw new PlatformError('OTHER_INSTANCE', '存在其他客户端实例', error);
+                throw error;
+            }
+        },
         async check() {
             try {
                 return await callNative('web_update_check');

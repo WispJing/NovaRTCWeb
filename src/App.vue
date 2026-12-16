@@ -3,6 +3,7 @@
 import { onBeforeUnmount, provide, watch } from 'vue';
 import { Notification, NotificationContainer } from 'animal-island-vue';
 import WindowTitleBar from '@/components/common/WindowTitleBar.vue';
+import WebUpdateDialog from '@/components/common/WebUpdateDialog.vue';
 import { useWebUpdate } from '@/composables/useWebUpdate.js';
 import { getPlatform } from '@/platform/index.js';
 import { useChatStore } from '@/stores/chat.js';
@@ -11,7 +12,8 @@ import { useUserStore } from '@/stores/user.js';
 
 const platform = getPlatform();
 const { capabilities } = platform;
-if (capabilities.webUpdate) provide('webUpdate', useWebUpdate(platform.webUpdate));
+const webUpdate = capabilities.webUpdate ? useWebUpdate(platform.webUpdate) : null;
+if (webUpdate) provide('webUpdate', webUpdate);
 const settingStore = useSettingStore();
 const chatStore = capabilities.tray || capabilities.taskbar ? useChatStore() : null;
 let disposed = false;
@@ -89,6 +91,7 @@ if (chatStore) {
         </div>
     </div>
     <router-view v-else />
+    <WebUpdateDialog v-if="webUpdate" />
 </template>
 
 <style lang="less">

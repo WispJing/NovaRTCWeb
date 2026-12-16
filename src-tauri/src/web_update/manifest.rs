@@ -33,6 +33,8 @@ pub struct Manifest {
     channel: String,
     pub release_id: u64,
     pub web_version: String,
+    #[serde(default)]
+    pub description: String,
     min_shell_version: String,
     max_shell_version_exclusive: String,
     pub url: String,

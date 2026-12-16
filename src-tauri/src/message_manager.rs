@@ -119,7 +119,8 @@ pub async fn open_message_manager(window: WebviewWindow, session_id: String) -> 
         // 与 animal-tokens.less 中的 --bg 保持一致，覆盖原生窗口和 WebView 的首帧。
         .background_color(Color(0xf8, 0xf8, 0xf0, 0xff));
     #[cfg(target_os = "windows")]
-    let builder = builder.on_download(crate::download::on_download);
+    let builder = builder.on_download(crate::download::on_download)
+        .on_web_resource_request(crate::web_update::cache_policy);
     let result = builder.build();
     let manager = match result {
         Ok(manager) => manager,

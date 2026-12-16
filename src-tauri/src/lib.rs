@@ -10,6 +10,8 @@ mod screenshot;
 mod taskbar;
 #[cfg(target_os = "windows")]
 mod tray;
+#[cfg(target_os = "windows")]
+mod web_update;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -33,7 +35,9 @@ pub fn run() {
             .setup(|app| {
                 #[cfg(target_os = "windows")]
                 if let Some(config) = app.config().app.windows.iter().find(|window| window.label == "main") {
+                    web_update::watch_trial(app.handle());
                     tauri::WebviewWindowBuilder::from_config(app, config)?
+                        .on_web_resource_request(web_update::cache_policy)
                         .on_download(download::on_download)
                         .build()?;
                 }
@@ -87,18 +91,25 @@ pub fn run() {
                 taskbar::set_taskbar_unread,
                 taskbar::set_tray_unread,
                 taskbar::hide_main_to_tray,
+                #[cfg(target_os = "windows")]
+                web_update::web_update_status,
+                #[cfg(target_os = "windows")]
+                web_update::web_update_ready,
+                #[cfg(target_os = "windows")]
+                web_update::web_update_check,
             ])
     };
 
     let context = tauri::generate_context!();
     // Windows 主窗口需在 setup 中绑定下载回调，保留原配置但不重复创建。
     #[cfg(target_os = "windows")]
-    let context = {
+    let (builder, context) = {
         let mut context = context;
         if let Some(main) = context.config_mut().app.windows.iter_mut().find(|window| window.label == "main") {
             main.create = false;
         }
-        context
+        let update = web_update::prepare(&mut context);
+        (builder.manage(update), context)
     };
     builder.run(context)
         .expect("error while running tauri application");

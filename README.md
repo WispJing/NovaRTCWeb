@@ -78,6 +78,8 @@ location = /ws {
 
 `src-tauri/` 已接入 Tauri 2：无边框窗口 + 自定义标题栏（拖拽、最小化/最大化/关闭），桌面端构建模式 `tauri` 通过 `.env.tauri` 直连后端绝对地址。
 
+**Windows 界面独立更新**：首次制作安装包前，按[前端资源发布操作](docs/前端资源发布操作.md)设置 HTTPS 分发地址、Ed25519 公钥及内置发布序号。未配置时只使用内置界面。之后可通过 `yarn web:package` 签名、`yarn web:publish` 发布兼容的完整界面资源包。主窗口首屏后自动检查，也可在「设置 → 版本信息」手动检查；从托盘完全退出并重启后才试用新版。
+
 一键脚本（推荐）：`powershell -ExecutionPolicy Bypass -File scripts\setup-windows-tauri-env.ps1`，加 `-Build` 参数装完直接打包。大件默认装 `D:\RustTools`（`-ToolDir` 可改），C 盘仅留 Windows SDK 约 2-3GB。手动步骤如下：
 
 Windows 任务栏保留原主图标。未读私聊、普通群消息或免打扰群提及会点亮红点；免打扰群的普通消息只在应用内提示。验收时最小化客户端，从另一账号发消息并确认红点出现，再确认读完或退出登录后红点消失。打开消息管理器后，主窗口红点不应被覆盖。

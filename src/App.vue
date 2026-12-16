@@ -1,8 +1,9 @@
 <script setup>
 // 主窗口外壳：按平台能力选择关闭行为，并在登录页与聊天页之间保持未读提示同步。
-import { onBeforeUnmount, watch } from 'vue';
+import { onBeforeUnmount, provide, watch } from 'vue';
 import { Notification, NotificationContainer } from 'animal-island-vue';
 import WindowTitleBar from '@/components/common/WindowTitleBar.vue';
+import { useWebUpdate } from '@/composables/useWebUpdate.js';
 import { getPlatform } from '@/platform/index.js';
 import { useChatStore } from '@/stores/chat.js';
 import { useSettingStore } from '@/stores/setting.js';
@@ -10,6 +11,7 @@ import { useUserStore } from '@/stores/user.js';
 
 const platform = getPlatform();
 const { capabilities } = platform;
+if (capabilities.webUpdate) provide('webUpdate', useWebUpdate(platform.webUpdate));
 const settingStore = useSettingStore();
 const chatStore = capabilities.tray || capabilities.taskbar ? useChatStore() : null;
 let disposed = false;

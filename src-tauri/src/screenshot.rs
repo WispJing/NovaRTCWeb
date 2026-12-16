@@ -255,8 +255,10 @@ async fn begin(app: &AppHandle, generation: u64) -> Result<(), String> {
         .always_on_top(true)
         .skip_taskbar(true)
         .resizable(false)
-        .shadow(false)
-        .build().map_err(|error| error.to_string())?;
+        .shadow(false);
+    #[cfg(target_os = "windows")]
+    let overlay = overlay.on_web_resource_request(crate::web_update::cache_policy);
+    let overlay = overlay.build().map_err(|error| error.to_string())?;
     let (position, size) = {
         let state = lock(app);
         let capture = state.capture.as_ref().ok_or("Screenshot was cancelled")?;

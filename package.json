@@ -8,6 +8,8 @@
     "dev": "vite",
     "build": "vite build",
     "build:tauri": "vite build --mode tauri",
+    "web:package": "node scripts/web-release.mjs package",
+    "web:publish": "node scripts/web-release.mjs publish",
     "preview": "vite preview",
     "tauri": "node scripts/tauri-with-env.mjs",
     "proto": "pbjs -t static-module -w es6 --force-long --no-comments -o src/im/proto/ChatMessage.js src/im/proto/ChatMessage.proto"

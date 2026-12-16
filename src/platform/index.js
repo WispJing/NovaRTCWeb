@@ -22,6 +22,7 @@ async function loadPlatform() {
         nativeWindow: !!adapter.window,
         tray: !!adapter.tray,
         taskbar: !!adapter.taskbar,
+        webUpdate: !!adapter.webUpdate,
         screenshot: !!adapter.screenshot,
         recording: !!adapter.audio?.start,
         standaloneMessageWindow: !!adapter.messageWindow?.open,

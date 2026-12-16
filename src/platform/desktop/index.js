@@ -7,6 +7,7 @@ import { createMessageWindow, createMessageWindowClient } from './messageWindow.
 import { createScreenshot, createScreenshotOverlay } from './screenshot.js';
 import { createTaskbar } from './taskbar.js';
 import { createTray } from './tray.js';
+import { createWebUpdate } from './webUpdate.js';
 import { createWindowControls } from './window.js';
 
 export function createAdapter(runtime) {
@@ -21,6 +22,7 @@ export function createAdapter(runtime) {
         role,
         window: controls,
         ...(runtime.os === 'windows' ? { tray: createTray(), taskbar: createTaskbar() } : {}),
+        ...(runtime.os === 'windows' && import.meta.env.PROD ? { webUpdate: createWebUpdate() } : {}),
         audio: createAudio(),
         screenshot: createScreenshot(),
         messageWindow: createMessageWindow(),

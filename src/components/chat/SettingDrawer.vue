@@ -3,7 +3,7 @@
 // 头像修改已对接后端（上传 avatar + /api/user/update-avatar）；
 // 昵称等资料修改后端待补；快捷键/声音/浏览器通知为本地设置
 
-import { onBeforeUnmount, ref } from 'vue';
+import { inject, onBeforeUnmount, ref, watch } from 'vue';
 import { Button, Drawer, Notification, Radio, Switch } from 'animal-island-vue';
 import AiAvatar from '@/components/animal/AiAvatar.vue';
 import { getPlatform } from '@/platform/index.js';
@@ -31,6 +31,12 @@ const emit = defineEmits(['update:open']);
 const userStore = useUserStore();
 const settingStore = useSettingStore();
 const platform = getPlatform();
+const webUpdate = inject('webUpdate', null);
+if (webUpdate) {
+    watch(() => props.open, (open) => {
+        if (open) void webUpdate.refresh();
+    }, { immediate: true });
+}
 
 // 头像上传进行中
 const avatarUploading = ref(false);
@@ -183,6 +189,38 @@ function close() {
                         @update:model-value="(value) => settingStore.update({ closeToTray: value })"
                     />
                 </div>
+            </div>
+
+            <div v-if="webUpdate" class="setting__section">
+                <div class="setting__row">
+                    <span class="setting__label">版本信息</span>
+                    <Button
+                        size="small"
+                        :loading="webUpdate.checking"
+                        :disabled="!webUpdate.confirmed || !webUpdate.status?.enabled || webUpdate.checking"
+                        @click="webUpdate.check()"
+                    >检查更新</Button>
+                </div>
+                <template v-if="webUpdate.status">
+                    <div class="setting__row">
+                        <span>客户端壳版本</span>
+                        <span>{{ webUpdate.status.shellVersion }}</span>
+                    </div>
+                    <div class="setting__row">
+                        <span>当前界面版本</span>
+                        <span>{{ webUpdate.status.webVersion }} · #{{ webUpdate.status.releaseId }}</span>
+                    </div>
+                    <template v-if="webUpdate.status.pending">
+                        <div class="setting__row">
+                            <span>待更新版本</span>
+                            <span>{{ webUpdate.status.pending.webVersion }} · #{{ webUpdate.status.pending.releaseId }}</span>
+                        </div>
+                        <div class="setting__sub">完全退出并重新打开后生效，从托盘恢复不会更新。</div>
+                    </template>
+                    <div v-if="!webUpdate.status.enabled" class="setting__sub">此客户端未启用界面更新。</div>
+                    <div v-else-if="!webUpdate.confirmed" class="setting__sub">当前版本尚未确认，暂时无法检查更新。</div>
+                </template>
+                <div v-else class="setting__sub">暂时无法获取版本信息。</div>
             </div>
 
             <div class="setting__about">

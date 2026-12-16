@@ -29,6 +29,8 @@ async function bootstrap() {
     const app = createApp(App);
     app.use(createPinia());
     app.use(router);
+    // 先解析登录重定向和懒加载路由，避免把只有标题栏的主窗口当成试用成功。
+    if (platform.capabilities.webUpdate) await router.isReady();
     app.mount('#app');
 }
 

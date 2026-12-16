@@ -51,6 +51,14 @@ a {
     background: transparent;
 }
 
+// 组件库 Modal 默认使用 SVG 波浪路径裁切外框，统一改为规则圆角矩形。
+// 选择器权重要高于组件库的 .animal-modal__body[data-v-*]。
+.animal-modal__mask .animal-modal .animal-modal__body {
+    clip-path: none;
+    border-radius: var(--r-base);
+    box-shadow: var(--shadow-surface);
+}
+
 // 主聊天页三栏布局骨架
 .im-layout {
     display: flex;

@@ -42,23 +42,6 @@ function later() {
     </Modal>
 </template>
 
-<style>
-/* Modal 传送到 body，限定到更新内容所在的外框，避免修改其他弹窗。 */
-.animal-modal__body:has(> .animal-modal__content > .web-update) {
-    clip-path: none;
-    border: 1px solid var(--border);
-    border-radius: var(--r-base);
-    background: var(--bg-content);
-    box-shadow: var(--shadow-surface);
-    padding: 24px;
-}
-
-.animal-modal__body:has(> .animal-modal__content > .web-update) .animal-modal__title {
-    font-size: 21px;
-    color: var(--text);
-}
-</style>
-
 <style lang="less" scoped>
 .web-update {
     display: grid;

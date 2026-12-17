@@ -22,6 +22,7 @@ enum MessageType {
   PRESENCE = 10;
   FRIEND_REQUEST = 11;
   RECALL = 12;
+  DELIVERY_ACK = 13;
 }
 
 enum PresenceStatus {
@@ -89,6 +90,12 @@ message RecallContent {
   string operator_id = 2;
 }
 
+// 仅服务端通知原发送者；按消息确认，不能把最大序号当成连续送达水位。
+message DeliveryAck {
+  string chat_id = 1;
+  repeated string message_ids = 2;
+}
+
 message Presence {
   string user_id = 1;
   PresenceStatus status = 2;
@@ -152,6 +159,7 @@ message MsgBody {
     VideoContent video_content = 17;
     AudioContent audio_content = 18;
     RecallContent recall_content = 19;
+    DeliveryAck delivery_ack = 26;
   }
 }
 
@@ -181,6 +189,7 @@ message Auth {
   string token = 2;
   bool success = 3;
   string message = 4;
+  bool delivery_ack_supported = 5;
 }
 
 message ReadStatus {

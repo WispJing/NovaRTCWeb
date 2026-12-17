@@ -44,6 +44,7 @@ export const io = $root.io = (() => {
                             values[valuesById[10] = "PRESENCE"] = 10;
                             values[valuesById[11] = "FRIEND_REQUEST"] = 11;
                             values[valuesById[12] = "RECALL"] = 12;
+                            values[valuesById[13] = "DELIVERY_ACK"] = 13;
                             return values;
                         })();
 
@@ -1301,6 +1302,157 @@ export const io = $root.io = (() => {
                             return RecallContent;
                         })();
 
+                        proto.DeliveryAck = (function() {
+
+                            function DeliveryAck(properties) {
+                                this.messageIds = [];
+                                if (properties)
+                                    for (let keys = Object.keys(properties), i = 0; i < keys.length; ++i)
+                                        if (properties[keys[i]] != null && keys[i] !== "__proto__")
+                                            this[keys[i]] = properties[keys[i]];
+                            }
+
+                            DeliveryAck.prototype.chatId = "";
+                            DeliveryAck.prototype.messageIds = $util.emptyArray;
+
+                            DeliveryAck.create = function create(properties) {
+                                return new DeliveryAck(properties);
+                            };
+
+                            DeliveryAck.encode = function encode(message, writer, q) {
+                                if (!writer)
+                                    writer = $Writer.create();
+                                if (q === undefined)
+                                    q = 0;
+                                if (q > $util.recursionLimit)
+                                    throw Error("max depth exceeded");
+                                if (message.chatId != null && Object.hasOwnProperty.call(message, "chatId"))
+                                    writer.uint32(10).string(message.chatId);
+                                if (message.messageIds != null && message.messageIds.length)
+                                    for (let i = 0; i < message.messageIds.length; ++i)
+                                        writer.uint32(18).string(message.messageIds[i]);
+                                return writer;
+                            };
+
+                            DeliveryAck.encodeDelimited = function encodeDelimited(message, writer) {
+                                return this.encode(message, writer && writer.len ? writer.fork() : writer).ldelim();
+                            };
+
+                            DeliveryAck.decode = function decode(reader, length, error, long) {
+                                if (!(reader instanceof $Reader))
+                                    reader = $Reader.create(reader);
+                                if (long === undefined)
+                                    long = 0;
+                                if (long > $Reader.recursionLimit)
+                                    throw Error("maximum nesting depth exceeded");
+                                let end = length === undefined ? reader.len : reader.pos + length, message = new $root.io.github.xiaotang.novartc.server.proto.DeliveryAck();
+                                while (reader.pos < end) {
+                                    let tag = reader.uint32();
+                                    if (tag === error)
+                                        break;
+                                    switch (tag >>> 3) {
+                                    case 1: {
+                                            message.chatId = reader.string();
+                                            break;
+                                        }
+                                    case 2: {
+                                            if (!(message.messageIds && message.messageIds.length))
+                                                message.messageIds = [];
+                                            message.messageIds.push(reader.string());
+                                            break;
+                                        }
+                                    default:
+                                        reader.skipType(tag & 7, long);
+                                        break;
+                                    }
+                                }
+                                return message;
+                            };
+
+                            DeliveryAck.decodeDelimited = function decodeDelimited(reader) {
+                                if (!(reader instanceof $Reader))
+                                    reader = new $Reader(reader);
+                                return this.decode(reader, reader.uint32());
+                            };
+
+                            DeliveryAck.verify = function verify(message, long) {
+                                if (typeof message !== "object" || message === null)
+                                    return "object expected";
+                                if (long === undefined)
+                                    long = 0;
+                                if (long > $util.recursionLimit)
+                                    return "maximum nesting depth exceeded";
+                                if (message.chatId != null && Object.hasOwnProperty.call(message, "chatId"))
+                                    if (!$util.isString(message.chatId))
+                                        return "chatId: string expected";
+                                if (message.messageIds != null && Object.hasOwnProperty.call(message, "messageIds")) {
+                                    if (!Array.isArray(message.messageIds))
+                                        return "messageIds: array expected";
+                                    for (let i = 0; i < message.messageIds.length; ++i)
+                                        if (!$util.isString(message.messageIds[i]))
+                                            return "messageIds: string[] expected";
+                                }
+                                return null;
+                            };
+
+                            DeliveryAck.fromObject = function fromObject(object, long) {
+                                if (object instanceof $root.io.github.xiaotang.novartc.server.proto.DeliveryAck)
+                                    return object;
+                                if (!$util.isObject(object))
+                                    throw TypeError(".io.github.xiaotang.novartc.server.proto.DeliveryAck: object expected");
+                                if (long === undefined)
+                                    long = 0;
+                                if (long > $util.recursionLimit)
+                                    throw Error("maximum nesting depth exceeded");
+                                let message = new $root.io.github.xiaotang.novartc.server.proto.DeliveryAck();
+                                if (object.chatId != null)
+                                    message.chatId = String(object.chatId);
+                                if (object.messageIds) {
+                                    if (!Array.isArray(object.messageIds))
+                                        throw TypeError(".io.github.xiaotang.novartc.server.proto.DeliveryAck.messageIds: array expected");
+                                    message.messageIds = [];
+                                    for (let i = 0; i < object.messageIds.length; ++i)
+                                        message.messageIds[i] = String(object.messageIds[i]);
+                                }
+                                return message;
+                            };
+
+                            DeliveryAck.toObject = function toObject(message, options, q) {
+                                if (!options)
+                                    options = {};
+                                if (q === undefined)
+                                    q = 0;
+                                if (q > $util.recursionLimit)
+                                    throw Error("max depth exceeded");
+                                let object = {};
+                                if (options.arrays || options.defaults)
+                                    object.messageIds = [];
+                                if (options.defaults)
+                                    object.chatId = "";
+                                if (message.chatId != null && Object.hasOwnProperty.call(message, "chatId"))
+                                    object.chatId = message.chatId;
+                                if (message.messageIds && message.messageIds.length) {
+                                    object.messageIds = [];
+                                    for (let j = 0; j < message.messageIds.length; ++j)
+                                        object.messageIds[j] = message.messageIds[j];
+                                }
+                                return object;
+                            };
+
+                            DeliveryAck.prototype.toJSON = function toJSON() {
+                                return this.constructor.toObject(this, $protobuf.util.toJSONOptions);
+                            };
+
+                            DeliveryAck.getTypeUrl = function getTypeUrl(typeUrlPrefix) {
+                                if (typeUrlPrefix === undefined) {
+                                    typeUrlPrefix = "type.googleapis.com";
+                                }
+                                return typeUrlPrefix + "/io.github.xiaotang.novartc.server.proto.DeliveryAck";
+                            };
+
+                            return DeliveryAck;
+                        })();
+
                         proto.Presence = (function() {
 
                             function Presence(properties) {
@@ -2097,11 +2249,12 @@ export const io = $root.io = (() => {
                             MsgBody.prototype.videoContent = null;
                             MsgBody.prototype.audioContent = null;
                             MsgBody.prototype.recallContent = null;
+                            MsgBody.prototype.deliveryAck = null;
 
                             let $oneOfFields;
 
                             Object.defineProperty(MsgBody.prototype, "content", {
-                                get: $util.oneOfGetter($oneOfFields = ["textContent", "imageContent", "textAndImageContent", "pongPing", "pongResponse", "authMessage", "presenceMessage", "friendRequestEvent", "fileContent", "videoContent", "audioContent", "recallContent"]),
+                                get: $util.oneOfGetter($oneOfFields = ["textContent", "imageContent", "textAndImageContent", "pongPing", "pongResponse", "authMessage", "presenceMessage", "friendRequestEvent", "fileContent", "videoContent", "audioContent", "recallContent", "deliveryAck"]),
                                 set: $util.oneOfSetter($oneOfFields)
                             });
 
@@ -2168,6 +2321,8 @@ export const io = $root.io = (() => {
                                 if (message.mentionSpans != null && message.mentionSpans.length)
                                     for (let i = 0; i < message.mentionSpans.length; ++i)
                                         $root.io.github.xiaotang.novartc.server.proto.MentionSpan.encode(message.mentionSpans[i], writer.uint32(202).fork(), q + 1).ldelim();
+                                if (message.deliveryAck != null && Object.hasOwnProperty.call(message, "deliveryAck"))
+                                    $root.io.github.xiaotang.novartc.server.proto.DeliveryAck.encode(message.deliveryAck, writer.uint32(210).fork(), q + 1).ldelim();
                                 return writer;
                             };
 
@@ -2292,6 +2447,10 @@ export const io = $root.io = (() => {
                                             message.recallContent = $root.io.github.xiaotang.novartc.server.proto.RecallContent.decode(reader, reader.uint32(), undefined, long + 1);
                                             break;
                                         }
+                                    case 26: {
+                                            message.deliveryAck = $root.io.github.xiaotang.novartc.server.proto.DeliveryAck.decode(reader, reader.uint32(), undefined, long + 1);
+                                            break;
+                                        }
                                     default:
                                         reader.skipType(tag & 7, long);
                                         break;
@@ -2334,6 +2493,7 @@ export const io = $root.io = (() => {
                                     case 10:
                                     case 11:
                                     case 12:
+                                    case 13:
                                         break;
                                     }
                                 if (message.sender != null && Object.hasOwnProperty.call(message, "sender")) {
@@ -2503,6 +2663,16 @@ export const io = $root.io = (() => {
                                             return "recallContent." + error;
                                     }
                                 }
+                                if (message.deliveryAck != null && Object.hasOwnProperty.call(message, "deliveryAck")) {
+                                    if (properties.content === 1)
+                                        return "content: multiple values";
+                                    properties.content = 1;
+                                    {
+                                        let error = $root.io.github.xiaotang.novartc.server.proto.DeliveryAck.verify(message.deliveryAck, long + 1);
+                                        if (error)
+                                            return "deliveryAck." + error;
+                                    }
+                                }
                                 return null;
                             };
 
@@ -2576,6 +2746,10 @@ export const io = $root.io = (() => {
                                 case "RECALL":
                                 case 12:
                                     message.messageType = 12;
+                                    break;
+                                case "DELIVERY_ACK":
+                                case 13:
+                                    message.messageType = 13;
                                     break;
                                 }
                                 if (object.sender != null) {
@@ -2688,6 +2862,11 @@ export const io = $root.io = (() => {
                                     if (!$util.isObject(object.recallContent))
                                         throw TypeError(".io.github.xiaotang.novartc.server.proto.MsgBody.recallContent: object expected");
                                     message.recallContent = $root.io.github.xiaotang.novartc.server.proto.RecallContent.fromObject(object.recallContent, long + 1);
+                                }
+                                if (object.deliveryAck != null) {
+                                    if (!$util.isObject(object.deliveryAck))
+                                        throw TypeError(".io.github.xiaotang.novartc.server.proto.MsgBody.deliveryAck: object expected");
+                                    message.deliveryAck = $root.io.github.xiaotang.novartc.server.proto.DeliveryAck.fromObject(object.deliveryAck, long + 1);
                                 }
                                 return message;
                             };
@@ -2817,6 +2996,11 @@ export const io = $root.io = (() => {
                                     object.mentionSpans = [];
                                     for (let j = 0; j < message.mentionSpans.length; ++j)
                                         object.mentionSpans[j] = $root.io.github.xiaotang.novartc.server.proto.MentionSpan.toObject(message.mentionSpans[j], options, q + 1);
+                                }
+                                if (message.deliveryAck != null && Object.hasOwnProperty.call(message, "deliveryAck")) {
+                                    object.deliveryAck = $root.io.github.xiaotang.novartc.server.proto.DeliveryAck.toObject(message.deliveryAck, options, q + 1);
+                                    if (options.oneofs)
+                                        object.content = "deliveryAck";
                                 }
                                 return object;
                             };
@@ -3403,6 +3587,7 @@ export const io = $root.io = (() => {
                             Auth.prototype.token = "";
                             Auth.prototype.success = false;
                             Auth.prototype.message = "";
+                            Auth.prototype.deliveryAckSupported = false;
 
                             Auth.create = function create(properties) {
                                 return new Auth(properties);
@@ -3423,6 +3608,8 @@ export const io = $root.io = (() => {
                                     writer.uint32(24).bool(message.success);
                                 if (message.message != null && Object.hasOwnProperty.call(message, "message"))
                                     writer.uint32(34).string(message.message);
+                                if (message.deliveryAckSupported != null && Object.hasOwnProperty.call(message, "deliveryAckSupported"))
+                                    writer.uint32(40).bool(message.deliveryAckSupported);
                                 return writer;
                             };
 
@@ -3459,6 +3646,10 @@ export const io = $root.io = (() => {
                                             message.message = reader.string();
                                             break;
                                         }
+                                    case 5: {
+                                            message.deliveryAckSupported = reader.bool();
+                                            break;
+                                        }
                                     default:
                                         reader.skipType(tag & 7, long);
                                         break;
@@ -3492,6 +3683,9 @@ export const io = $root.io = (() => {
                                 if (message.message != null && Object.hasOwnProperty.call(message, "message"))
                                     if (!$util.isString(message.message))
                                         return "message: string expected";
+                                if (message.deliveryAckSupported != null && Object.hasOwnProperty.call(message, "deliveryAckSupported"))
+                                    if (typeof message.deliveryAckSupported !== "boolean")
+                                        return "deliveryAckSupported: boolean expected";
                                 return null;
                             };
 
@@ -3513,6 +3707,8 @@ export const io = $root.io = (() => {
                                     message.success = Boolean(object.success);
                                 if (object.message != null)
                                     message.message = String(object.message);
+                                if (object.deliveryAckSupported != null)
+                                    message.deliveryAckSupported = Boolean(object.deliveryAckSupported);
                                 return message;
                             };
 
@@ -3529,6 +3725,7 @@ export const io = $root.io = (() => {
                                     object.token = "";
                                     object.success = false;
                                     object.message = "";
+                                    object.deliveryAckSupported = false;
                                 }
                                 if (message.userId != null && Object.hasOwnProperty.call(message, "userId"))
                                     object.userId = message.userId;
@@ -3538,6 +3735,8 @@ export const io = $root.io = (() => {
                                     object.success = message.success;
                                 if (message.message != null && Object.hasOwnProperty.call(message, "message"))
                                     object.message = message.message;
+                                if (message.deliveryAckSupported != null && Object.hasOwnProperty.call(message, "deliveryAckSupported"))
+                                    object.deliveryAckSupported = message.deliveryAckSupported;
                                 return object;
                             };
 

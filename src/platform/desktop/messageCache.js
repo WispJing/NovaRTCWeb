@@ -30,6 +30,7 @@ export function createMessageCache() {
             save: (chat, records, { latest = false, after = null }) => run(chat, { op: 'save', records, latest, after }),
             heads: (chats) => run('', { op: 'heads', chats }),
             markRead: (chat, ids) => run(chat, { op: 'read', ids: [...ids] }),
+            markDelivered: (chat, ids) => run(chat, { op: 'delivered', ids: [...ids] }),
             recall: (chat, id) => run(chat, { op: 'recall', id }),
             remove: (chat) => run(chat, { op: 'remove' }),
             close() {

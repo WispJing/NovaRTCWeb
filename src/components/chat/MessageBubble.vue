@@ -91,11 +91,10 @@ const statusText = computed(() => {
     if (props.message.status === 'sending') return '发送中…';
     if (props.message.status === 'failed') return '发送失败';
     if (props.message.status === 'unknown') return '发送结果未知，请检查聊天记录';
-    // 群聊后端恒返回 read=FALSE，无已读回执语义，不展示
-    if (props.message.isGroup) return '';
+    // 单聊回执可能乱序，已读优先；没有设备确认时只显示服务端已保存。
+    if (props.message.isGroup || props.message.status !== 'sent' || !props.message.messageId) return '';
     if (props.message.read === true) return '已读';
-    if (props.message.read === false) return '未读';
-    return '';
+    return props.message.delivered === true ? '已送达' : '已发送';
 });
 
 const recallConfirmOpen = ref(false);

@@ -1,6 +1,8 @@
 // 每个 WebView 只组装其窗口所需的接口。实际授权仍由原生命令及 capability 校验。
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { resolveDesktopWindow } from '../runtime.js';
+import { createInbox } from '../shared/inbox.js';
+import { callNative } from './ipc.js';
 import { createAudio } from './audio.js';
 import { createImageWindow, createImageWindowClient } from './imageWindow.js';
 import { createMessageCache } from './messageCache.js';
@@ -33,6 +35,9 @@ export async function createAdapter(runtime) {
         imageWindow: await createImageWindow(),
         messageWindow: createMessageWindow(),
         messageCache: createMessageCache(),
+        inbox: createInbox((owner) => ({
+            run: (operation) => callNative('message_inbox', { owner, operation }, 'IO_ERROR'),
+        })),
         outbox: createOutbox(),
     };
 }

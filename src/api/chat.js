@@ -12,6 +12,11 @@ export function getMessageStatuses(chatId, clientMessageIds) {
     return request.post('/chat/message/status', { chatId, clientMessageIds }, { silent: true });
 }
 
+// 单聊收件事务提交后确认同一会话的 1～100 个消息 ID；整批处理成功才出队。
+export function confirmDelivery(chatId, messageIds) {
+    return request.post('/chat/delivery', { chatId, messageIds }, { silent: true });
+}
+
 // 保存当前账号的会话免打扰：{chatId, muted} → 实际保存的布尔值。
 export function setChatMuted(chatId, muted) {
     return request.post('/chat/mute', { chatId, muted });

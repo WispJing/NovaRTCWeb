@@ -57,7 +57,7 @@ export function decodeMsgBody(buffer) {
 export function buildAuthFrame(userId, token) {
     return encodeMsgBody({
         messageType: MessageType.AUTH,
-        authMessage: { userId, token },
+        authMessage: { userId, token, deliveryAckSupported: true },
     });
 }
 
@@ -313,6 +313,7 @@ export function normalizeHistory(record) {
             : null,
         timestamp: record.serverTime ? new Date(record.serverTime).getTime() : Date.now(),
         read: record.read === null || record.read === undefined ? null : !!record.read,
+        delivered: !record.isGroup && record.delivered === true,
         status: 'sent',
     };
 }

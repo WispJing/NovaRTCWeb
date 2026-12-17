@@ -1,5 +1,5 @@
 # 仅允许主窗口使用固定的消息存储操作，不开放 SQL 或文件路径。
 [[permission]]
 identifier = "allow-message-cache"
-description = "主窗口读写当前账号的本地消息、同步游标与待发队列"
-commands.allow = ["message_cache", "message_outbox"]
+description = "主窗口读写当前账号的本地消息、同步游标、收件箱与待发队列"
+commands.allow = ["message_cache", "message_inbox", "message_outbox"]

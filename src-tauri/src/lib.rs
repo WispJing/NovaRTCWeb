@@ -76,6 +76,7 @@ pub fn run() {
             })
             .invoke_handler(tauri::generate_handler![
                 message_store::message_cache,
+                message_store::inbox::message_inbox,
                 message_store::outbox::message_outbox,
                 image_viewer::image_viewer_supported,
                 image_viewer::open_image_viewer,

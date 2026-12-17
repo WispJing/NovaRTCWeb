@@ -6,6 +6,8 @@ use std::sync::Mutex;
 use tauri::{Manager, WebviewWindow};
 
 #[cfg(desktop)]
+pub mod inbox;
+#[cfg(desktop)]
 pub mod outbox;
 
 #[derive(Default)]
@@ -18,6 +20,7 @@ pub enum Operation {
     Page { before: Option<String>, after: Option<String>, limit: u32 },
     Save { records: Vec<Value>, latest: bool, after: Option<String> },
     Read { ids: Vec<String> },
+    Delivered { ids: Vec<String> },
     Recall { id: String },
     Remove,
 }
@@ -43,6 +46,12 @@ fn open(app: &tauri::AppHandle) -> StoreResult<Connection> {
          );
          CREATE INDEX IF NOT EXISTS messages_page ON messages(owner, chat, seq DESC);
          CREATE INDEX IF NOT EXISTS messages_reply ON messages(owner, chat, reply) WHERE reply IS NOT NULL;
+         CREATE TABLE IF NOT EXISTS message_inbox (
+             owner TEXT NOT NULL, chat TEXT NOT NULL, id TEXT NOT NULL, body TEXT,
+             queued_at INTEGER, confirmed_at INTEGER, PRIMARY KEY(owner, chat, id)
+         );
+         CREATE INDEX IF NOT EXISTS inbox_pending ON message_inbox(owner, queued_at) WHERE queued_at IS NOT NULL;
+         CREATE INDEX IF NOT EXISTS inbox_confirmed ON message_inbox(owner, confirmed_at) WHERE confirmed_at IS NOT NULL;
          CREATE TABLE IF NOT EXISTS message_outbox (
              owner TEXT NOT NULL, local_id TEXT NOT NULL, body TEXT NOT NULL, frame BLOB,
              lease_owner TEXT, lease_until INTEGER NOT NULL DEFAULT 0,
@@ -84,6 +93,7 @@ fn save(tx: &Transaction<'_>, owner: &str, chat: &str, records: Vec<Value>, late
          ON CONFLICT(owner,chat,id) DO UPDATE SET seq=excluded.seq, reply=excluded.reply,
              seen=max(messages.seen,excluded.seen),
              body=CASE WHEN messages.recalled THEN json_remove(excluded.body,'$.messageText','$.content','$.replySummary')
+                       WHEN json_extract(messages.body,'$.delivered')=1 THEN json_set(excluded.body,'$.delivered',json('true'))
                        ELSE excluded.body END"
     )?;
     for mut record in records {
@@ -117,7 +127,8 @@ fn save(tx: &Transaction<'_>, owner: &str, chat: &str, records: Vec<Value>, late
 
 fn execute(conn: &mut Connection, owner: &str, chat: &str, operation: Operation) -> StoreResult<Value> {
     let tx = conn.transaction()?;
-    if matches!(&operation, Operation::Save { .. } | Operation::Recall { .. } | Operation::Read { .. }) {
+    if matches!(&operation, Operation::Save { .. } | Operation::Recall { .. } | Operation::Read { .. }
+        | Operation::Delivered { .. }) {
         tx.execute("INSERT OR IGNORE INTO chat_sync(owner,chat) VALUES(?1,?2)", params![owner, chat])?;
     }
     let mut result = Value::Null;
@@ -164,6 +175,15 @@ fn execute(conn: &mut Connection, owner: &str, chat: &str, operation: Operation)
         }
         Operation::Save { records, latest, after } => save(&tx, owner, chat, records, latest, after)?,
         Operation::Recall { id } => recall(&tx, owner, chat, &id)?,
+        Operation::Delivered { ids } => {
+            // 先到的回执无序号，不参与分页；历史页写入时保留已送达标记。
+            let mut update = tx.prepare(
+                "INSERT INTO messages(owner,chat,id,body) VALUES(?1,?2,?3,json_object('delivered',json('true')))
+                 ON CONFLICT(owner,chat,id) DO UPDATE SET body=json_set(coalesce(body,'{}'),'$.delivered',json('true'))
+                 WHERE recalled=0"
+            )?;
+            for id in ids { update.execute(params![owner, chat, id])?; }
+        }
         Operation::Read { ids } => {
             let mut update = tx.prepare(
                 "INSERT INTO messages(owner,chat,id,seen) VALUES(?1,?2,?3,1)

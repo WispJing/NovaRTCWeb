@@ -19,9 +19,10 @@ import * as chatApi from '@/api/chat.js';
 import * as contactApi from '@/api/contact.js';
 import { ImWebSocket } from '@/im/wsClient.js';
 import { MessageOutbox } from '@/im/messageOutbox.js';
+import { MessageInbox } from '@/im/messageInbox.js';
 import { MessageCache, syncHistoryPage } from '@/im/messageCache.js';
 import {
-    evictedUnread, historySequence, messageWindowActions, pageCursor, rememberEvicted, removeEvictedUnread, validHistoryPage,
+    evictedUnread, historySequence, mergeReceipts, messageWindowActions, pageCursor, rememberEvicted, removeEvictedUnread, validHistoryPage,
 } from './messageWindow.js';
 import { buildChatFrame, normalizeHistory } from '@/im/messageCodec.js';
 import { uuid } from '@/utils/id.js';
@@ -35,9 +36,11 @@ import { useSettingStore } from './setting.js';
 // ws 实例不进响应式 state，避免 Proxy 包装 WebSocket 对象
 let wsClient = null;
 let messageCache = null;
+let inbox = null;
 
 // 保留近期回执，覆盖回执先于发送确认、历史响应以及 MQ 重投的情况。
 const recentReads = new Set();
+const recentDeliveries = new Set();
 const removedGroups = new Set();
 const readRequests = new Map();
 const preferenceRequests = new Map();
@@ -219,6 +222,7 @@ export const useChatStore = defineStore('chat', {
             if (recoveryPending && wsClient?.ready && Array.isArray(list)) {
                 recoveryPending = false;
                 outbox?.recover();
+                if (!messageCache?.storage && inbox?.available()) this.receiveUnreadSnapshots(syncGeneration);
             }
             if (concurrentUnread && refreshAfterConcurrentUnread) {
                 // 并发增量和服务端快照可能重叠；最多补拉一次，不形成持续轮询。
@@ -498,7 +502,7 @@ export const useChatStore = defineStore('chat', {
             const loaded = new Map(messages.map((item) => [item.messageId, item]));
             for (const item of live) {
                 const match = loaded.get(item.messageId);
-                if (match && item.read) match.read = true;
+                if (match) mergeReceipts(match, item);
                 if (match && item.localId) match.localId = item.localId;
             }
             // 替换尾页也会淘汰消息，保留其 ID，避免迟到的重投再次累计未读和通知。
@@ -516,7 +520,7 @@ export const useChatStore = defineStore('chat', {
                 const message = this.applyKnownRecall(this.normalizeRecord(record));
                 const key = message.messageId || message;
                 const previous = history.get(key);
-                history.set(key, previous?.read === true ? { ...message, read: true } : message);
+                history.set(key, mergeReceipts(message, previous));
             }
             const pageMessages = Array.from(history.values());
             // 用服务端幂等标识替换丢失发送确认的本地待发项。
@@ -527,7 +531,7 @@ export const useChatStore = defineStore('chat', {
                 if (!item || !existing) return item || existing;
                 const combined = item.type === 'recall' ? { ...existing, ...item } : { ...item, ...existing };
                 combined.chatSeq = item.chatSeq ?? existing.chatSeq;
-                if (item.read === true || existing.read === true) combined.read = true;
+                mergeReceipts(combined, item, existing);
                 if (item.replySummary?.recalled || (reconnecting && !existing.replySummary?.recalled)) {
                     combined.replySummary = item.replySummary;
                 }
@@ -568,6 +572,7 @@ export const useChatStore = defineStore('chat', {
 
         normalizeRecord(record) {
             const message = normalizeHistory(record);
+            if (recentDeliveries.has(`${message.chatId}:${message.messageId}`)) message.delivered = true;
             if (recentReads.has(`${message.chatId}:${message.messageId}`)) message.read = true;
             return message;
         },
@@ -899,6 +904,7 @@ export const useChatStore = defineStore('chat', {
                 if (!list.some((item) => item.messageId === row.messageId)) {
                     const confirmed = this.applyKnownRecall({ ...pending, messageId: row.messageId, chatSeq: row.chatSeq,
                         clientMessageId: row.clientMessageId, status: 'sent',
+                        delivered: recentDeliveries.has(`${chatId}:${row.messageId}`) || pending.delivered,
                         read: recentReads.has(`${chatId}:${row.messageId}`) || pending.read });
                     const seq = historySequence(row.chatSeq);
                     const before = seq === null ? -1 : list.findIndex((item) => historySequence(item.chatSeq) > seq);
@@ -925,6 +931,7 @@ export const useChatStore = defineStore('chat', {
 
         // 将指定消息替换为撤回占位，并在其为最后一条时更新会话摘要
         applyRecallToList(chatId, recallMessageId, operatorId) {
+            if (this.findChat(chatId)?.chatType !== 'group') inbox?.recall(chatId, recallMessageId);
             messageCache?.recall(chatId, recallMessageId);
             const recalledIds = this.recalledMessageIdsByChat[chatId] || [];
             if (!recalledIds.includes(recallMessageId)) {
@@ -1033,6 +1040,7 @@ export const useChatStore = defineStore('chat', {
             if (isOwnMessage) {
                 // 没有正式 ID 的帧不是持久化确认。
                 if (!message.messageId) return;
+                if (recentDeliveries.has(`${chatId}:${message.messageId}`)) message.delivered = true;
                 const list = this.messagesByChat[chatId] || [];
                 // 服务端原样回传客户端时间戳；相同正式 ID 的重复回执仍可能用于
                 // 清理已由快照写入的消息对应的本地待确认气泡。
@@ -1079,6 +1087,7 @@ export const useChatStore = defineStore('chat', {
 
             // 单聊收到对方消息时同步头像/昵称（后端会话列表无消息时头像可能为空）
             if (chat.chatType === 'single' && message.sender) {
+                inbox?.receive(chatId, [message]);
                 chat.avatarUrl = chat.avatarUrl || message.sender.avatarUrl;
                 chat.title = chat.title || message.sender.username;
             }
@@ -1158,6 +1167,19 @@ export const useChatStore = defineStore('chat', {
             return chat;
         },
 
+        applyDelivery({ chatId, messageIds }) {
+            if (this.findChat(chatId)?.chatType === 'group') return;
+            const ids = new Set(messageIds);
+            for (const id of ids) {
+                recentDeliveries.add(`${chatId}:${id}`);
+                if (recentDeliveries.size > this.memoryPolicy.recentIds) recentDeliveries.delete(recentDeliveries.values().next().value);
+            }
+            messageCache?.markDelivered(chatId, ids);
+            for (const item of this.storedMessages(chatId)) {
+                if (item.type !== 'recall' && ids.has(item.messageId)) item.delivered = true;
+            }
+        },
+
         applyRealtime({ type, payload }) {
             const { chatId, groupId } = payload;
             if (type === 'groupPresence') {
@@ -1224,6 +1246,19 @@ export const useChatStore = defineStore('chat', {
         },
 
         // ---- WebSocket ----
+
+        // 没有桌面历史缓存时，登录后也接收未打开单聊的最近一页，不切换会话、不标读。
+        async receiveUnreadSnapshots(generation) {
+            for (const chat of this.conversations) {
+                if (generation !== syncGeneration || !inbox?.available()) return;
+                if (chat.chatType !== 'single' || !chat.unreadCount || this.cursors[chat.chatId]) continue;
+                try {
+                    await this.historySnapshot(chat.chatId, null, Math.min(100, Math.max(this.historyPageSize, chat.unreadCount)), null, true);
+                } catch {
+                    // 单个会话失败不阻塞其余会话，下次打开历史或重连再核对。
+                }
+            }
+        },
 
         // 断线期间的消息与撤回通过无标读副作用的快照补齐。
         async syncAfterReconnect(generation) {
@@ -1329,10 +1364,6 @@ export const useChatStore = defineStore('chat', {
             }
             this.disconnectWs();
             const platform = getPlatform();
-            if (platform.capabilities.localMessageCache && userStore.userId) {
-                const storage = platform.messageCache.open(userStore.userId);
-                messageCache = new MessageCache(storage, (id) => !!this.findChat(id));
-            }
 
             const contactStore = useContactStore();
             contactStore.setMyUserId(userStore.userInfo.userId);
@@ -1344,13 +1375,20 @@ export const useChatStore = defineStore('chat', {
             });
 
             const socket = wsClient;
-            outbox = new MessageOutbox(platform.outbox, socket, this,
-                () => wsClient === socket && socket.userId === userStore.userId && socket.token === userStore.token,
+            const current = () => wsClient === socket && socket.userId === userStore.userId && socket.token === userStore.token;
+            inbox = new MessageInbox(platform.inbox.open(socket.userId), socket, current,
+                () => Notification.warning({ message: '收件存储异常', description: '暂无法确认送达，请检查本地存储并重新连接', position: 'topRight' }));
+            const storage = platform.capabilities.localMessageCache ? platform.messageCache.open(socket.userId) : null;
+            messageCache = new MessageCache(storage, (id) => !!this.findChat(id), (id, records) => {
+                if (current() && this.findChat(id)?.chatType === 'single') inbox.history(id, records);
+            });
+            outbox = new MessageOutbox(platform.outbox, socket, this, current,
                 () => Notification.warning({ message: '待发消息存储异常', description: '请检查本地存储后重新连接', position: 'topRight' }));
             let hasConnected = false;
             wsClient
                 .on('ready', () => {
                     this.wsStatus = true;
+                    inbox?.schedule(0);
                     recoveryPending = true;
                     contactStore.fetchContacts().catch(() => {});
                     contactStore.fetchFriendRequests().catch(() => {});
@@ -1386,6 +1424,7 @@ export const useChatStore = defineStore('chat', {
                     window.location.hash = '#/login';
                 })
                 .on('realtime', (event) => this.applyRealtime(event))
+                .on('delivery', (event) => this.applyDelivery(event))
                 .on('chat', (message) => {
                     this.handleIncoming(message);
                 })
@@ -1420,6 +1459,8 @@ export const useChatStore = defineStore('chat', {
             recoveryPending = false;
             outbox?.close();
             outbox = null;
+            inbox?.close();
+            inbox = null;
             messageCache?.close();
             messageCache = null;
             if (wsClient) {
@@ -1435,6 +1476,7 @@ export const useChatStore = defineStore('chat', {
             this.disconnectWs();
             readRequests.clear();
             recentReads.clear();
+            recentDeliveries.clear();
             removedGroups.clear();
             this.groupRevisions = {};
             this.mentionRevisions = {};

@@ -11,8 +11,9 @@ function unpack(page, chatId, cached, before, after, limit) {
     const seen = new Set();
     let previous = before || after;
     const records = page.entries.map((entry) => {
-        const { messageId, chatSeq, read, recalled, replyRecalled } = entry;
-        const source = entry.record || byId.get(messageId);
+        const { messageId, chatSeq, read, delivered, recalled, replyRecalled } = entry;
+        const local = byId.get(messageId);
+        const source = entry.record || local;
         if (!messageId || seen.has(messageId) || source?.chatId !== chatId || source.messageId !== messageId
             || typeof chatSeq !== 'string' || !/^[1-9]\d*$/.test(chatSeq)
             || (previous && (after ? BigInt(chatSeq) <= BigInt(previous) : BigInt(chatSeq) >= BigInt(previous)))) {
@@ -20,14 +21,21 @@ function unpack(page, chatId, cached, before, after, limit) {
         }
         previous = chatSeq;
         seen.add(messageId);
-        if (!entry.record && source.chatSeq === chatSeq && (!read || source.read) && (!recalled || source.recalled)
+        if (!entry.record && source.chatSeq === chatSeq && (!read || source.read) && (!delivered || source.delivered)
+            && (!recalled || source.recalled)
             && (!replyRecalled || source.replySummary?.recalled || source.recalled)) return source;
-        const record = { ...source, chatSeq, read: source.read || read, recalled: source.recalled || recalled };
+        // 既处理仅返回状态的缓存命中，也避免迟到的完整快照覆盖本地已确认状态。
+        const record = {
+            ...source, chatSeq,
+            read: local?.read || source.read || read,
+            delivered: local?.delivered === true || source.delivered === true || delivered === true,
+            recalled: local?.recalled || source.recalled || recalled,
+        };
         if (record.recalled) {
             delete record.messageText;
             delete record.content;
             delete record.replySummary;
-        } else if (replyRecalled) {
+        } else if (replyRecalled || local?.replySummary?.recalled) {
             record.replySummary = { messageId: record.replyMessageId, recalled: true };
         }
         return record;
@@ -45,9 +53,10 @@ export async function syncHistoryPage(chatId, { before, after, limit, silent }, 
 }
 
 export class MessageCache {
-    constructor(storage, hasChat) {
+    constructor(storage, hasChat, onPage) {
         this.storage = storage;
         this.hasChat = hasChat;
+        this.onPage = onPage;
         this.pending = new Set();
         this.inFlight = new Map();
         this.revisions = new Map();
@@ -91,6 +100,10 @@ export class MessageCache {
         if (ids.size && this.hasChat(chatId)) this.access((storage) => storage.markRead(chatId, ids));
     }
 
+    markDelivered(chatId, ids) {
+        if (ids.size && this.hasChat(chatId)) this.access((storage) => storage.markDelivered(chatId, ids));
+    }
+
     recall(chatId, id) {
         if (this.hasChat(chatId)) this.access((storage) => storage.recall(chatId, id));
     }
@@ -99,11 +112,20 @@ export class MessageCache {
         const { before, after, limit, preview, silent } = options;
         const revision = this.revisions.get(chatId);
         const current = () => !this.closed && revision === this.revisions.get(chatId) && this.hasChat(chatId);
+        // 仅在线核对成功的页交给收件持久化，预览和离线回退不代表本次接收。
+        const online = (page) => {
+            if (!current()) return null;
+            if (Array.isArray(page?.records) && (!page.chatId || page.chatId === chatId)
+                && page.records.every((record) => record?.chatId === chatId && record.messageId)) {
+                this.onPage?.(chatId, page.records);
+            }
+            return page;
+        };
         const local = await this.access((storage) => storage.page(chatId, { before, after, limit }));
         if (!current()) return null;
         if (!local) {
             const page = after ? await syncHistoryPage(chatId, options) : await getHistorySnapshot(chatId, before, limit, silent);
-            return current() ? page : null;
+            return online(page);
         }
         const cached = local.records;
         if (cached.length) preview?.(cached);
@@ -113,13 +135,13 @@ export class MessageCache {
             // 命中的不可变正文不重复写盘；初始化仍须将首屏和起始水位放在同一事务。
             const records = local.head === '0' ? page.records : page.records.filter((item) => !cached.includes(item));
             if (records.length) await this.access((storage) => storage.save(chatId, records, { latest: !before && !after }));
-            return current() ? page : null;
+            return online(page);
         } catch (error) {
             if (!current()) return null;
             if (!after && (error.response?.status === 404 || error.response?.status === 405)) {
                 this.disableStorage();
                 const page = await getHistorySnapshot(chatId, before, limit, silent);
-                return current() ? page : null;
+                return online(page);
             }
             // 只在传输失败时保留本地历史。业务拒绝、权限变化和无效响应不能伪装为同步成功。
             if (!silent && error.isAxiosError && !error.response && cached.length) {
@@ -188,6 +210,8 @@ export class MessageCache {
                 return;
             }
             await this.access((storage) => storage.save(chatId, page.records, { after }));
+            if (!current()) return;
+            this.onPage?.(chatId, page.records);
             if (!page.hasMore) return;
             after = page.records.at(-1).chatSeq;
         }

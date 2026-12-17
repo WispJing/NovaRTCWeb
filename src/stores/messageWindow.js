@@ -27,6 +27,15 @@ export function pageCursor(page) {
     return { next: page.nextBeforeChatSeq, hasMore: !!page.hasMore, offline: !!page.offline };
 }
 
+// 同一消息的实时回执与历史快照可能乱序。只向前合并，不用已读推断设备已落盘。
+export function mergeReceipts(target, ...sources) {
+    for (const source of sources) {
+        if (source?.read === true) target.read = true;
+        if (source?.delivered === true) target.delivered = true;
+    }
+    return target;
+}
+
 // 发送中、失败、确认未知的本地气泡没有可恢复的服务器副本，独立于历史页预算。
 function isPending(item) {
     return item.localId && !item.messageId;

@@ -28,6 +28,7 @@ export class ImWebSocket {
         this._authFailed = false;
         this._ready = false;
         this.safeMessageRetry = false;
+        this.deliveryAckSupported = false;
         this._reconnectAttempts = 0;
         this._heartbeatTimer = null;
         this._authTimer = null;
@@ -174,6 +175,7 @@ export class ImWebSocket {
                     clearTimeout(this._authTimer);
                     // 仅认证成功响应中的明确协议标识允许重发，缺省/旧服务端一律关闭。
                     this.safeMessageRetry = auth.message === 'novartc:client-message-idempotency:v1';
+                    this.deliveryAckSupported = auth.deliveryAckSupported === true;
                     this._ready = true;
                     this._reconnectAttempts = 0;
                     this._startHeartbeat();
@@ -194,6 +196,11 @@ export class ImWebSocket {
                 break;
             }
             case MessageType.PONG:
+                break;
+            case MessageType.DELIVERY_ACK:
+                if (this.ready && this.deliveryAckSupported && !msg.isGroup && msg.singleChatInfo?.user2Id === this.userId
+                    && msg.deliveryAck?.chatId && msg.deliveryAck.chatId === msg.singleChatInfo.chatId
+                    && msg.deliveryAck.messageIds?.length) this.emit('delivery', msg.deliveryAck);
                 break;
             case MessageType.PRESENCE:
                 if (msg.presenceMessage) {

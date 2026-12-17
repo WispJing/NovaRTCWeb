@@ -115,6 +115,8 @@ export const useChatStore = defineStore('chat', {
         idleChatIds: [],
         readBoundaries: {},
         readingHistory: false,
+        // 仅记录当前视图下方的新消息；跳过未展示的消息不会清除会话本身的未读。
+        unreadBelow: new Set(),
         latestRevision: 0,
         conversations: [],
         groupRevisions: {},
@@ -285,13 +287,11 @@ export const useChatStore = defineStore('chat', {
         // ---- 打开会话 ----
 
         async openChat(chatId) {
-            const epoch = chatSessionEpoch;
             this.selectChat(chatId);
             // 实时消息可能已创建数组，但并不代表历史已经加载。
             if (!this.cursors[chatId] || this.cursors[chatId].offline) {
                 await this.loadHistory(chatId);
             }
-            if (epoch === chatSessionEpoch && this.currentChatId === chatId) this.markRead(chatId);
         },
 
         // 从联系人发起单聊
@@ -323,6 +323,7 @@ export const useChatStore = defineStore('chat', {
         },
 
         clearChatHistory(chatId) {
+            if (chatId === this.currentChatId) this.unreadBelow.clear();
             messageCache?.remove(chatId);
             this.cancelHistoryRequest(chatId);
             removeEvictedUnread(chatId);
@@ -676,18 +677,12 @@ export const useChatStore = defineStore('chat', {
             }
         },
 
-        async markRead(chatId, capturedIds = null, retryOnFailure = true) {
+        async markRead(chatId, ids, retryOnFailure = true) {
             const chat = this.findChat(chatId);
             const userId = useUserStore().userInfo?.userId;
             if (!chat || !userId || this.cursors[chatId]?.offline) return;
-            if (!capturedIds && this.windowFor(chatId)) return;
-            // 在触发时捕获 ID；排队或等待网络期间到达的消息绝不能自动加入本次操作。
-            const ids = capturedIds || (this.messagesByChat[chatId] || [])
-                .filter((message) => message.messageId && message.sender?.userId
-                    && message.sender.userId !== userId && message.read !== true)
-                .map((message) => message.messageId);
-            if (!capturedIds) ids.push(...evictedUnread(chatId));
-            if (!ids.length) return;
+            // 自动标读只能使用视口实际展示过的 ID，不能补入预渲染或已回收的消息。
+            if (!ids?.length) return;
             const active = readRequests.get(chatId);
             if (active) {
                 ids.forEach((id) => active.queued.add(id));
@@ -975,10 +970,6 @@ export const useChatStore = defineStore('chat', {
             if (message.messageId && (this.wasEvicted(chatId, message.messageId) || this.findMessage(chatId, message.messageId))) {
                 return false;
             }
-            if (message.localId && chatId === this.currentChatId) {
-                this.readingHistory = false;
-                this.returnToLatest(chatId, true);
-            }
             list.push(message);
             this.messagesByChat[chatId] = list;
             this.limitMessages(chatId, this.readingHistory);
@@ -1097,9 +1088,11 @@ export const useChatStore = defineStore('chat', {
             this.touchConversation(chatId, summaryOf(message), message.timestamp);
             if (message.read === true) return;
 
-            // 新消息先累计未读；当前会话由 MessageList 在「可见且滚动到底」时
-            // 标记已读，视图不在底部或窗口隐藏时保持未读（对齐 QQ/微信）
+            // 先累计未读，只有 MessageList 确认气泡进入可见区域后才发送回执。
             chat.unreadCount = (chat.unreadCount || 0) + 1;
+            if (chatId === this.currentChatId && this.readingHistory && message.messageId) {
+                this.unreadBelow.add(message.messageId);
+            }
             const mentioned = chat.chatType === 'group' && !!message.messageId
                 && message.mentionUserIds?.includes(useUserStore().userId);
             if (mentioned) {
@@ -1228,6 +1221,7 @@ export const useChatStore = defineStore('chat', {
                 if (ids.has(message.messageId)) message.read = true;
             }
             if (type === 'selfRead' && chat) {
+                if (chatId === this.currentChatId) ids.forEach((id) => this.unreadBelow.delete(id));
                 removeEvictedUnread(chatId, ids);
                 this.clearUnreadMentions(chatId, ids);
                 chat.unreadCount = Math.max(0, chat.unreadCount - ids.size);

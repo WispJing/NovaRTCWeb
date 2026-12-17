@@ -41,7 +41,7 @@ function isPending(item) {
     return item.localId && !item.messageId;
 }
 
-// 只留有界的 ID，不留消息对象。已接收但未读的 WS 帧被回收后，仍按原规则在打开会话或到底时标读。
+// 只留有界的 ID，不留消息对象。已回收的未读 ID 仅用于用户主动标读。
 const evictedIds = new Map();
 const unreadIds = new Map();
 
@@ -99,12 +99,14 @@ export const messageWindowActions = {
         this.idleChatIds = [];
         this.readBoundaries = {};
         this.readingHistory = false;
+        this.unreadBelow.clear();
         this.latestRevision = 0;
     },
 
     // 只有一个前台阅读窗口。切换会话时，旧会话只留最近页，再按最近使用顺序回收冷会话。
     selectChat(chatId, locating = false) {
         const previous = this.currentChatId;
+        if (previous !== chatId || !locating) this.unreadBelow.clear();
         if (previous && (previous !== chatId || (!locating && this.browsingHistory))) {
             this.cancelHistoryRequest(previous);
         }
@@ -116,20 +118,19 @@ export const messageWindowActions = {
         if (!locating) this.latestRevision++;
     },
 
-    async returnToLatest(chatId, sending = false) {
+    async returnToLatest(chatId) {
         const view = this.windowFor(chatId);
         if (!view || chatId !== this.currentChatId) return;
         this.cancelHistoryRequest(chatId);
         const reload = !this.cursors[chatId] || this.cursors[chatId].offline;
         // 跨会话定位可能只有历史窗口。取不到最新页时保留原文和重试入口，不切换成空列表。
-        if (reload && !sending) {
+        if (reload) {
             const loaded = await this.loadHistory(chatId).catch(() => false);
             if (!loaded || this.historyWindow !== view) return;
         }
         this.historyWindow = null;
         this.readingHistory = false;
         this.latestRevision++;
-        if (reload && sending) this.loadHistory(chatId).catch(() => {});
     },
 
     // 淘汰前记住右键标读所需的最新消息 ID；不为此常驻整条消息和附件信息。

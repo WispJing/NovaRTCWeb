@@ -56,6 +56,9 @@ export function useVirtualMessages(messages, { resetKey, followTail, onTop, onBo
     let lastTop = 0;
     let revision = 0;
     let resizeFrame;
+    let scrollFrame;
+    const bottomThreshold = 80;
+    const showBottomButton = ref(false);
 
     // 发送确认会补上 messageId，但仍保留 localId，不能因此重建气泡或丢失锚点。
     function keyOf(message) {
@@ -105,7 +108,16 @@ export function useVirtualMessages(messages, { resetKey, followTail, onTop, onBo
     function atBottom() {
         const el = scrollRef.value;
         return !!el?.clientHeight && range.value.end === layout.keys.length
-            && el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+            && el.scrollHeight - el.scrollTop - el.clientHeight <= bottomThreshold;
+    }
+
+    // 历史窗口的末行不一定是会话末条；真实高度还包含上下翻页入口和容器内边距。
+    function reportPosition() {
+        const el = scrollRef.value;
+        if (!onPosition || !el?.clientHeight) return;
+        const bottom = !layout.keys.length || (!detached() && atBottom());
+        showBottomButton.value = !bottom && el.scrollHeight > el.clientHeight;
+        onPosition(bottom);
     }
 
     function setTop(top) {
@@ -121,21 +133,28 @@ export function useVirtualMessages(messages, { resetKey, followTail, onTop, onBo
     }
 
     function onScroll() {
+        if (scrollFrame != null) return;
+        scrollFrame = requestAnimationFrame(() => {
+            scrollFrame = null;
+            updateScroll();
+        });
+    }
+
+    function updateScroll() {
         const el = scrollRef.value;
         if (!el || Math.abs(el.scrollTop - lastTop) < 1) return;
         const movingUp = el.scrollTop < lastTop;
         lastTop = el.scrollTop;
         centeredKey = null;
-        pinned = !!followTail && !detached() && el.scrollHeight - el.scrollTop - el.clientHeight <= 1;
-        renderWindow();
-        onPosition?.(atBottom());
+        renderWindow(viewportTop());
+        pinned = !!followTail && !detached() && atBottom();
+        reportPosition();
         if (movingUp && lastTop <= 80) onTop?.();
-        if (!onBottom || !atBottom() || (movingUp && detached())) return;
-        // 拖动滚动条直接到底时，新挂载的末屏可能比占位更高，等 DOM 就绪再确认已读。
+        if (!onBottom || !detached() || !atBottom() || movingUp) return;
+        // 拖动滚动条直接到历史页末端时，等末屏挂载后再确认是否需要翻页。
         const current = revision;
         nextTick(() => {
-            if (current !== revision || !scrollRef.value) return;
-            if (pinned) setTop(el.scrollHeight);
+            if (current !== revision || !atBottom()) return;
             onBottom();
         });
     }
@@ -189,7 +208,11 @@ export function useVirtualMessages(messages, { resetKey, followTail, onTop, onBo
         else if (delta) setTop(el.scrollTop + delta);
         // 不在观察器回调中增删被观察的行，避免触发同帧的 ResizeObserver 循环。
         cancelAnimationFrame(resizeFrame);
-        resizeFrame = requestAnimationFrame(() => renderWindow());
+        resizeFrame = requestAnimationFrame(() => {
+            renderWindow();
+            reportPosition();
+            if (followTail && !detached() && !centeredKey && atBottom()) pinned = true;
+        });
     });
     const vMeasure = {
         mounted(el, { value }) {
@@ -210,10 +233,33 @@ export function useVirtualMessages(messages, { resetKey, followTail, onTop, onBo
         if (list) observer.observe(list, { box: 'border-box' });
     }, { flush: 'post' });
 
+    // 先挂载尾屏再测量，后续图片解码等二次变高由同一个观察器继续贴底。
+    async function scrollToBottom() {
+        if (!layout.keys.length || detached()) return;
+        const current = ++revision;
+        centeredKey = null;
+        pinned = true;
+        renderWindow();
+        await nextTick();
+        if (revision !== current || !listRef.value || !pinned) return;
+        measureWindow();
+        await alignTail(current);
+    }
+
+    async function alignTail(current) {
+        renderWindow();
+        await nextTick();
+        if (revision !== current || !pinned || !scrollRef.value) return;
+        setTop(scrollRef.value.scrollHeight);
+        reportPosition();
+    }
+
     // 只有换会话、换筛选集和分页重排才重建索引；普通 push 仅索引新增项。
     async function updateMessages([items, count, context, history], [oldItems, oldCount, oldContext, wasHistory]) {
-        const current = ++revision;
         const reset = context !== oldContext || !oldCount;
+        if (!reset && scrollFrame != null) updateScroll();
+        const current = ++revision;
+        if (reset || !count) showBottomButton.value = false;
         const source = toRaw(items);
         const last = source[count - 1];
         const newTail = last && (reset || !layout.indexes.has(keyOf(last)));
@@ -222,7 +268,7 @@ export function useVirtualMessages(messages, { resetKey, followTail, onTop, onBo
             pinned = false;
             if (reset) centeredKey = null;
         } else if (reset || newTail || !count) {
-            pinned = !!(last && followTail?.(last, reset || pinned || atBottom()));
+            pinned = !!(last && followTail?.(reset || pinned || atBottom()));
             if (reset || pinned || !count) centeredKey = null;
         }
         const append = !reset && items === oldItems && count > oldCount
@@ -251,22 +297,14 @@ export function useVirtualMessages(messages, { resetKey, followTail, onTop, onBo
         measureWindow();
         if (pinned) {
             // 首屏缓存和历史校对可能接连替换列表且末条不变。等实测窗口提交后再滚到真实末尾。
-            renderWindow();
-            await nextTick();
-            if (revision !== current || !pinned || !scrollRef.value) return;
-            setTop(scrollRef.value.scrollHeight);
-            onPosition?.(true);
-            if (newTail && atBottom()) onBottom?.();
+            await alignTail(current);
             return;
         }
         const target = node && nextAnchor != null && bodyAt(nextAnchor);
         if (reset) setTop(0);
         else if (target) align(target, offset);
         renderWindow();
-        if (wasHistory && !history) {
-            onPosition?.(atBottom());
-            if (atBottom()) onBottom?.();
-        }
+        reportPosition();
     }
     watch([messages, () => messages().length, computed(resetKey), detached], updateMessages, { immediate: true });
 
@@ -289,6 +327,7 @@ export function useVirtualMessages(messages, { resetKey, followTail, onTop, onBo
         measureWindow();
         align(target);
         renderWindow();
+        reportPosition();
         return target;
     }
 
@@ -296,7 +335,11 @@ export function useVirtualMessages(messages, { resetKey, followTail, onTop, onBo
         revision += 1;
         observer.disconnect();
         cancelAnimationFrame(resizeFrame);
+        cancelAnimationFrame(scrollFrame);
     });
 
-    return { scrollRef, listRef, rows, padding, vMeasure, onScroll, atBottom, centerMessage, stopFollowing };
+    return {
+        scrollRef, listRef, rows, padding, vMeasure, onScroll, atBottom, centerMessage, stopFollowing,
+        showBottomButton, scrollToBottom,
+    };
 }

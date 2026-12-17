@@ -1,10 +1,11 @@
 <script setup>
-// 消息列表：按当前内存页分组和预览，只渲染可视区域；到达真正的最新页后才允许标读。
+// 消息列表：按当前内存页分组和预览，虚拟窗口预渲染的气泡不算已读。
 
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import MessageBubble from './MessageBubble.vue';
 import { useVirtualMessages } from './useVirtualMessages.js';
 import AiEmpty from '@/components/animal/AiEmpty.vue';
+import AiBadge from '@/components/animal/AiBadge.vue';
 import { formatMessageTime } from '@/utils/time.js';
 import { useChatStore } from '@/stores/chat.js';
 
@@ -20,24 +21,32 @@ const props = defineProps({
 });
 
 const emit = defineEmits(['loadOlder', 'loadNewer', 'latest', 'forward', 'quote', 'previewImage']);
+let readFrame;
 
 const {
     scrollRef, listRef, rows, padding, vMeasure, onScroll, atBottom, centerMessage, stopFollowing,
+    showBottomButton, scrollToBottom,
 } = useVirtualMessages(() => props.messages, {
     // 会话列表刷新会替换 chat 对象；只有会话 ID 或显式回到底部的指令变化才重置窗口。
     resetKey: () => `${props.chat?.chatId}:${chatStore.latestRevision}`,
     detached: () => chatStore.browsingHistory,
-    // 自己发送始终跟随；对方消息仅在原本就靠近底部时跟随。前插历史不触发此策略。
-    followTail: (last, nearBottom) => !props.locating && (nearBottom || !!last.localId || last.sender?.userId === props.myId),
+    followTail: (nearBottom) => !props.locating && nearBottom,
     onTop: loadOlder,
-    onPosition: (nearBottom) => { chatStore.readingHistory = chatStore.browsingHistory || !nearBottom; },
-    onBottom: () => {
-        if (chatStore.browsingHistory) loadNewer();
-        else tryMarkRead();
+    onPosition: (bottom) => {
+        chatStore.readingHistory = !bottom;
+        if (bottom) chatStore.unreadBelow.clear();
+        scheduleVisibleRead();
     },
+    onBottom: loadNewer,
 });
 const highlightedId = ref('');
 let highlightTimer;
+
+function jumpToLatest() {
+    // 分离的历史窗口需先换回实时尾页，latestRevision 会让虚拟列表重新挂载尾屏。
+    if (chatStore.browsingHistory) emit('latest');
+    else scrollToBottom();
+}
 
 function loadOlder() {
     if (!props.hasMore || props.loading || props.locating) return;
@@ -80,30 +89,41 @@ function showTimeDivider(index) {
     return cur.timestamp - prev.timestamp > 5 * 60 * 1000;
 }
 
-// 已读判定（对齐 QQ/微信）：新消息真正被看到才算已读，即窗口可见且视图停留在底部
-function tryMarkRead() {
-    const chat = props.chat;
-    if (props.locating || chatStore.browsingHistory || !chat || !chat.unreadCount) return;
-    if (chatStore.mainHiddenToTray || document.visibilityState !== 'visible') return;
-    if (!atBottom()) return;
-    chatStore.markRead(chat.chatId);
+// 等虚拟窗口挂载、锚点补偿完成后，只检查当前挂载的未读正文，不把时间标签或缓冲区算作曝光。
+function scheduleVisibleRead() {
+    if (readFrame != null || !props.chat?.unreadCount) return;
+    readFrame = requestAnimationFrame(() => {
+        readFrame = null;
+        const el = scrollRef.value;
+        const chatId = props.chat?.chatId;
+        if (!el?.clientHeight || !listRef.value || !props.chat?.unreadCount || !chatId
+            || chatId !== chatStore.currentChatId || props.locating
+            || chatStore.mainHiddenToTray || document.visibilityState !== 'visible'
+            || chatStore.cursors[chatId]?.offline || chatStore.historyPreviews[chatId]) return;
+        const viewport = el.getBoundingClientRect();
+        const top = Math.max(0, viewport.top + el.clientTop);
+        const bottom = Math.min(window.innerHeight, viewport.top + el.clientTop + el.clientHeight);
+        const ids = [];
+        rows.value.forEach(({ message }, index) => {
+            if (!message.messageId || message.read === true || !message.sender?.userId
+                || message.sender.userId === props.myId) return;
+            const body = listRef.value.children[index]?.querySelector('[data-msg-id]');
+            if (body?.dataset.msgId !== String(message.messageId)) return;
+            // 群昵称、头像或行间留白刚露出时，正文仍可能在屏幕外。
+            const rect = (body.querySelector('.bubble, .msg-system span') || body).getBoundingClientRect();
+            if (rect.height && rect.width && rect.bottom > top && rect.top < bottom
+                && rect.right > 0 && rect.left < window.innerWidth) ids.push(message.messageId);
+        });
+        if (ids.length) chatStore.markRead(chatId, ids);
+    });
 }
 
-// 回到前台：视图已在底部（新消息可见）才补标已读，否则等用户滚动到底部
 function onVisibilityChange() {
-    if (document.visibilityState === 'visible') {
-        tryMarkRead();
-    }
+    if (document.visibilityState === 'visible') scheduleVisibleRead();
 }
 
-watch(() => chatStore.mainHiddenToTray, (hidden) => {
-    if (!hidden) onVisibilityChange();
-}, { flush: 'post' });
-
-// 离线页校对后条数可能没变，仍须按窗口可见性与滚动位置判断是否补标。
-watch(() => chatStore.cursors[props.chat?.chatId]?.offline, (offline, wasOffline) => {
-    if (wasOffline && !offline) tryMarkRead();
-}, { flush: 'post' });
+watch([rows, () => props.locating, () => props.chat?.unreadCount, () => chatStore.mainHiddenToTray,
+    () => chatStore.cursors[props.chat?.chatId]?.offline], scheduleVisibleRead, { flush: 'post' });
 
 onMounted(() => {
     document.addEventListener('visibilitychange', onVisibilityChange);
@@ -111,6 +131,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
     document.removeEventListener('visibilitychange', onVisibilityChange);
+    cancelAnimationFrame(readFrame);
     clearTimeout(highlightTimer);
 });
 
@@ -121,69 +142,82 @@ watch(() => props.chat?.chatId, () => {
 </script>
 
 <template>
-    <div ref="scrollRef" class="msg-list" @scroll.passive="onScroll" @wheel.passive="onWheel">
-        <div v-if="hasMore" class="msg-list__more">
-            <button class="msg-list__more-btn" :disabled="loading || locating" @click="loadOlder">
-                {{ loading ? '加载中…' : '加载更早的消息' }}
-            </button>
-        </div>
-        <div v-else-if="messages.length" class="msg-list__more msg-list__more--end">
-            没有更多消息了
-        </div>
+    <div class="msg-list-shell">
+        <div ref="scrollRef" class="msg-list" @scroll.passive="onScroll" @wheel.passive="onWheel">
+            <div v-if="hasMore" class="msg-list__more">
+                <button class="msg-list__more-btn" :disabled="loading || locating" @click="loadOlder">
+                    {{ loading ? '加载中…' : '加载更早的消息' }}
+                </button>
+            </div>
+            <div v-else-if="messages.length" class="msg-list__more msg-list__more--end">
+                没有更多消息了
+            </div>
 
-        <AiEmpty
-            v-if="!messages.length && !loading"
-            icon="🐚"
-            title="还没有消息"
-            description="发送第一条消息，开始聊天吧"
-        />
+            <AiEmpty
+                v-if="!messages.length && !loading"
+                icon="🐚"
+                title="还没有消息"
+                description="发送第一条消息，开始聊天吧"
+            />
 
-        <div ref="listRef" :style="padding" role="list" aria-label="聊天消息">
-            <div
-                v-for="{ message, index, key } in rows"
-                :key="key"
-                v-measure="index"
-                role="listitem"
-                :aria-posinset="index + 1"
-                :aria-setsize="messages.length"
-            >
-                <div v-if="showTimeDivider(index)" class="msg-list__time">
-                    {{ formatMessageTime(message.timestamp) }}
-                </div>
+            <div ref="listRef" :style="padding" role="list" aria-label="聊天消息">
                 <div
-                    :data-msg-id="message.messageId"
-                    :class="{ 'msg-list__target': highlightedId && highlightedId === message.messageId }"
-                    tabindex="-1"
+                    v-for="{ message, index, key } in rows"
+                    :key="key"
+                    v-measure="index"
+                    role="listitem"
+                    :aria-posinset="index + 1"
+                    :aria-setsize="messages.length"
                 >
-                    <MessageBubble
-                        :message="message"
-                        :my-id="myId"
-                        :show-name="chat && chat.chatType === 'group'"
-                        @preview-image="emit('previewImage', messages, index)"
-                        @forward="emit('forward', $event)"
-                        @quote="emit('quote', $event)"
-                    />
+                    <div v-if="showTimeDivider(index)" class="msg-list__time">
+                        {{ formatMessageTime(message.timestamp) }}
+                    </div>
+                    <div
+                        :data-msg-id="message.messageId"
+                        :class="{ 'msg-list__target': highlightedId && highlightedId === message.messageId }"
+                        tabindex="-1"
+                    >
+                        <MessageBubble
+                            :message="message"
+                            :my-id="myId"
+                            :show-name="chat && chat.chatType === 'group'"
+                            @preview-image="emit('previewImage', messages, index)"
+                            @forward="emit('forward', $event)"
+                            @quote="emit('quote', $event)"
+                        />
+                    </div>
                 </div>
             </div>
-        </div>
-        <template v-if="chatStore.browsingHistory">
-            <div class="msg-list__more">
+            <div v-if="chatStore.browsingHistory" class="msg-list__more">
                 <button class="msg-list__more-btn" :disabled="loading || locating" @click="loadNewer">
                     {{ loading ? '加载中…' : '加载较新的消息' }}
                 </button>
             </div>
-            <button class="msg-list__latest" :disabled="locating" @click="emit('latest')">
-                ↓ 回到最新{{ chat?.unreadCount ? `（${chat.unreadCount}）` : '' }}
+        </div>
+        <Transition name="msg-jump">
+            <button v-if="showBottomButton && messages.length && !locating" type="button"
+                class="msg-list__latest" title="滚动到底部" @click="jumpToLatest"
+                :aria-label="chatStore.unreadBelow.size ? `滚动到底部，${chatStore.unreadBelow.size} 条新消息` : '滚动到底部'">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                    stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M12 4v15m-7-7 7 7 7-7" />
+                </svg>
+                <AiBadge class="msg-list__badge" :count="chatStore.unreadBelow.size" />
             </button>
-        </template>
+        </Transition>
     </div>
 </template>
 
 <style lang="less" scoped>
-.msg-list {
+.msg-list-shell {
     position: relative;
     flex: 1;
     min-height: 0;
+}
+
+.msg-list {
+    position: absolute;
+    inset: 0;
     overflow-x: hidden;
     overflow-y: auto;
     padding: 16px 20px;
@@ -208,17 +242,34 @@ watch(() => props.chat?.chatId, () => {
     }
 
     &__latest {
-        display: block;
-        position: sticky;
-        bottom: 0;
-        z-index: 2;
-        margin-left: auto;
-        padding: 6px 12px;
-        border: 1px solid var(--primary);
-        border-radius: var(--r-base);
+        position: absolute;
+        right: 20px;
+        bottom: 16px;
+        z-index: 5;
+        display: grid;
+        place-items: center;
+        width: 40px;
+        height: 40px;
+        padding: 0;
+        border: 1px solid var(--border);
+        border-radius: var(--r-pill);
         color: var(--accent-ink);
-        background: var(--primary-bg);
+        background: var(--bg-content);
+        box-shadow: var(--shadow-surface);
         cursor: pointer;
+        transition: opacity var(--d-fast) var(--ease), transform var(--d-fast) var(--ease),
+            background var(--d-fast) var(--ease);
+
+        &:hover, &:focus-visible {
+            background: var(--primary-bg);
+            border-color: var(--primary);
+        }
+    }
+
+    &__badge {
+        position: absolute;
+        top: -5px;
+        right: -6px;
     }
 
     &__more-btn {
@@ -259,5 +310,11 @@ watch(() => props.chat?.chatId, () => {
             display: none;
         }
     }
+}
+
+.msg-jump-enter-from, .msg-jump-leave-to {
+    opacity: 0;
+    transform: translateY(6px);
+    pointer-events: none;
 }
 </style>

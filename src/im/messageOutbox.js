@@ -4,7 +4,8 @@ import { uuid } from '@/utils/id.js';
 import { decodeMsgBody, normalizeIncoming } from './messageCodec.js';
 
 export class MessageOutbox {
-    constructor(storage, socket, store, isCurrent, warn) {
+    constructor(storage, socket, store, isCurrent, reliability, warn) {
+        this.reliability = reliability;
         this.storage = storage;
         this.socket = socket;
         this.store = store;
@@ -58,7 +59,10 @@ export class MessageOutbox {
     // WebSocket 回显、历史快照与查询结果均可完成确认；先停止计时，再提交无正文的正式 ID。
     confirm(localId, messageId, recalled = false) {
         const entry = this.entries.get(localId);
-        if (entry) clearTimeout(entry.timer);
+        if (entry) {
+            clearTimeout(entry.timer);
+            this.reliability.outcome(entry, this.store.sendPolicy.retryWindowMs, true);
+        }
         this.entries.delete(localId);
         this.open().then(async (db) => {
             if (await db.confirm(localId, messageId, recalled ? 'RECALLED' : 'SENT')) await db.remove(localId);
@@ -142,9 +146,14 @@ export class MessageOutbox {
         clearTimeout(entry.timer);
         entry.timer = setTimeout(() => {
             if (this.active(entry)) this.check([entry]).catch(() => {
-                if (this.active(entry)) this.setStatus(entry, 'unknown');
+                if (this.active(entry)) this.stopUnknown(entry);
             });
         }, Math.max(0, at - Date.now()));
+    }
+
+    stopUnknown(entry) {
+        this.setStatus(entry, 'unknown');
+        this.reliability.outcome(entry, this.store.sendPolicy.retryWindowMs, false);
     }
 
     async check(entries) {
@@ -172,9 +181,11 @@ export class MessageOutbox {
             } else if (row?.status === 'NOT_FOUND' && !row.messageId) {
                 await this.attempt(entry);
             } else {
-                this.setStatus(entry, 'unknown');
                 const next = Date.now() + this.store.sendPolicy.ackTimeoutMs;
-                if (next < entry.deadline) this.schedule(entry, next);
+                if (next < entry.deadline) {
+                    this.setStatus(entry, 'unknown');
+                    this.schedule(entry, next);
+                } else this.stopUnknown(entry);
             }
         }
     }
@@ -190,11 +201,11 @@ export class MessageOutbox {
             if (!this.active(entry)) return;
             if (!record) {
                 // 另一窗口已抢占或刚完成确认；下一次只核对，不猜测发送结果。
-                this.setStatus(entry, 'unknown');
                 if (!entry.waitedForOwner || Date.now() < entry.deadline) {
+                    this.setStatus(entry, 'unknown');
                     entry.waitedForOwner = true;
                     this.schedule(entry, Date.now() + ackTimeoutMs);
-                }
+                } else this.stopUnknown(entry);
                 return;
             }
             const now = Date.now();
@@ -207,7 +218,7 @@ export class MessageOutbox {
                 return;
             }
             if (record.attempts && (!record.safe || !safe || now >= record.deadline || record.attempts >= maxAttempts)) {
-                this.setStatus(entry, 'unknown');
+                this.stopUnknown(entry);
                 await db.update(localId, this.owner, { status: 'UNKNOWN', lastError: 'RETRY_STOPPED' });
                 await db.release(localId, this.owner);
                 return;
@@ -232,7 +243,7 @@ export class MessageOutbox {
             }
         } catch {
             if (!this.active(entry)) return;
-            this.setStatus(entry, 'unknown');
+            this.stopUnknown(entry);
             this.warn();
         }
     }

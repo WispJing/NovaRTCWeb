@@ -53,7 +53,8 @@ export async function syncHistoryPage(chatId, { before, after, limit, silent }, 
 }
 
 export class MessageCache {
-    constructor(storage, { hasChat, onPage, online, onRepair, onCommitted, warn }) {
+    constructor(storage, { hasChat, onPage, online, onRepair, onCommitted, warn, reliability }) {
+        this.reliability = reliability;
         this.storage = storage;
         this.hasChat = hasChat;
         this.onPage = onPage;
@@ -73,12 +74,13 @@ export class MessageCache {
     }
 
     // 仅存储故障降级；服务端拒绝、同步校验失败仍由上层处理。
-    async access(operation) {
+    async access(operation, syncCurrent) {
         if (!this.storage) return null;
         try {
             return await operation(this.storage);
         } catch {
             if (this.storage) {
+                if (syncCurrent?.()) this.reliability.record('syncFailed');
                 this.disableStorage();
                 this.warn('本地历史存储不可用，已改用在线快照，请检查存储空间后重新登录');
             }
@@ -223,6 +225,7 @@ export class MessageCache {
             if (current()) this.failures.delete(chatId);
         }).catch(() => {
             if (!current()) return;
+            this.reliability.record('syncFailed');
             const delay = Math.min(60000, (this.failures.get(chatId) || 1000) * 2);
             this.failures.set(chatId, delay);
             if (delay >= 8000 && !this.warned) {
@@ -241,11 +244,11 @@ export class MessageCache {
 
     async advance(chatId, current, audit) {
         if (!current()) return;
-        const local = await this.access((storage) => storage.page(chatId, { limit: 1 }));
+        const local = await this.access((storage) => storage.page(chatId, { limit: 1 }), current);
         if (!current() || !local) return;
         const { head: after, count } = local;
         const limit = 100;
-        const cached = await this.access((storage) => storage.page(chatId, { after, limit }));
+        const cached = await this.access((storage) => storage.page(chatId, { after, limit }), current);
         if (!current() || !cached) return;
         if (cached.head !== after || cached.count !== count) return this.schedule(chatId, true);
         const verifyPrefix = audit && BigInt(after) > BigInt(count);
@@ -262,7 +265,7 @@ export class MessageCache {
                 throw new Error('服务端未返回同步核对结果');
             }
             if (BigInt(response.prefixCount) !== BigInt(processed)) {
-                const reset = await this.access((storage) => storage.reset(chatId, after, count));
+                const reset = await this.access((storage) => storage.reset(chatId, after, count), current);
                 if (!current()) return;
                 if (reset) this.repairs.add(chatId);
                 this.schedule(chatId, true);
@@ -273,11 +276,13 @@ export class MessageCache {
             // 两个库不能共享事务：先幂等提交收件与 ACK 队列，再原子提交历史页和断点。
             if (!await this.onPage(chatId, records)) throw new Error('收件事务未提交');
             if (!current()) return;
-            const saved = await this.access((storage) => storage.save(chatId, records, { after, count }));
+            const saved = await this.access((storage) => storage.save(chatId, records, { after, count }), current);
             if (!current()) return;
             if (!saved) return this.schedule(chatId, true);
             this.onCommitted(chatId, records);
         }
+        // 只统计校验、收件和断点提交完成的正向页（含空页），不计竞争或前缀修复引起的重新调度。
+        this.reliability.record('syncOk');
         if (hasMore) return this.schedule(chatId, audit);
         // 连续正整数前缀不可能再插入更小的唯一序号；有空洞的前缀必须持续核对，不能仅回看最近一页。
         if (BigInt(next) > BigInt(processed)) {

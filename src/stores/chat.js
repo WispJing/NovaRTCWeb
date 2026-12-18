@@ -19,6 +19,7 @@ import * as chatApi from '@/api/chat.js';
 import * as contactApi from '@/api/contact.js';
 import { ImWebSocket } from '@/im/wsClient.js';
 import { MessageOutbox } from '@/im/messageOutbox.js';
+import { MessageReliability } from '@/im/messageReliability.js';
 import { MessageInbox } from '@/im/messageInbox.js';
 import { MessageCache, syncHistoryPage } from '@/im/messageCache.js';
 import {
@@ -35,6 +36,7 @@ import { useSettingStore } from './setting.js';
 
 // ws 实例不进响应式 state，避免 Proxy 包装 WebSocket 对象
 let wsClient = null;
+let reliability = null;
 let messageCache = null;
 let inbox = null;
 
@@ -1435,10 +1437,12 @@ export const useChatStore = defineStore('chat', {
 
             const socket = wsClient;
             const current = () => wsClient === socket && socket.userId === userStore.userId && socket.token === userStore.token;
+            reliability = new MessageReliability(socket.token, current);
             inbox = new MessageInbox(platform.inbox.open(socket.userId), socket, current,
                 () => Notification.warning({ message: '收件存储异常', description: '暂无法确认送达，请检查本地存储并重新连接', position: 'topRight' }));
             const storage = platform.capabilities.localMessageCache ? platform.messageCache.open(socket.userId) : null;
             messageCache = new MessageCache(storage, {
+                reliability,
                 hasChat: (id) => !!this.findChat(id),
                 online: () => current() && socket.ready,
                 onPage: async (id, records) => {
@@ -1463,7 +1467,7 @@ export const useChatStore = defineStore('chat', {
                     if (current()) Notification.warning({ message: '消息补偿未完成', description, position: 'topRight' });
                 },
             });
-            outbox = new MessageOutbox(platform.outbox, socket, this, current,
+            outbox = new MessageOutbox(platform.outbox, socket, this, current, reliability,
                 () => Notification.warning({ message: '待发消息存储异常', description: '请检查本地存储后重新连接', position: 'topRight' }));
             let hasConnected = false;
             wsClient
@@ -1543,6 +1547,8 @@ export const useChatStore = defineStore('chat', {
             clearTimeout(unreadRefreshTimer);
             unreadRefreshTimer = null;
             recoveryPending = false;
+            reliability?.close();
+            reliability = null;
             outbox?.close();
             outbox = null;
             inbox?.close();

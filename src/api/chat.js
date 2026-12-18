@@ -1,6 +1,16 @@
 // 会话 / 消息接口（后端 ChatController，/api/chat）
 
+import axios from 'axios';
 import request from './request';
+
+// {confirmed, unknown, ackMillis, syncOk, syncFailed} → 忽略响应。固定原会话令牌，不走弹窗和 401 登出拦截器。
+export async function reportReliability(data, token) {
+    await axios.post('/chat/reliability', data, {
+        baseURL: request.defaults.baseURL,
+        headers: { Authorization: token },
+        timeout: 5000,
+    });
+}
 
 // 会话列表 → [ChatInfoVO]
 export function listChats(silent = false) {

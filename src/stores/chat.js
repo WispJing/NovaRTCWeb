@@ -41,6 +41,11 @@ let inbox = null;
 // 保留近期回执，覆盖回执先于发送确认、历史响应以及 MQ 重投的情况。
 const recentReads = new Set();
 const recentDeliveries = new Set();
+// 历史页的状态不等同于实时增量；单独限量保留，避免大批补拉挤掉刚收到的回执。
+const snapshotReceipts = new Map();
+// 列表快照没有逐条未读 ID，只有此后本端亲自累计的增量能确定尚未被快照抵扣。
+const countedSinceList = new Set();
+let unreadRefreshTimer = null;
 const removedGroups = new Set();
 const readRequests = new Map();
 const preferenceRequests = new Map();
@@ -221,6 +226,8 @@ export const useChatStore = defineStore('chat', {
             });
             this.sortConversations();
             this.chatsLoaded = true;
+            countedSinceList.clear();
+            if (!this.currentChat?.unreadCount) this.unreadBelow.clear();
             const recovering = recoveryPending && wsClient?.ready && Array.isArray(list);
             if (recovering) {
                 recoveryPending = false;
@@ -578,7 +585,9 @@ export const useChatStore = defineStore('chat', {
             const message = normalizeHistory(record);
             if (recentDeliveries.has(`${message.chatId}:${message.messageId}`)) message.delivered = true;
             if (recentReads.has(`${message.chatId}:${message.messageId}`)) message.read = true;
-            return message;
+            // 定位、预览和重连可能直接替换整个窗口，旧响应也不能让已确认的状态回退。
+            return mergeReceipts(message, snapshotReceipts.get(`${message.chatId}:${message.messageId}`),
+                this.findMessage(message.chatId, message.messageId));
         },
 
         // 仅以服务端确认属于当前发送者和会话的幂等标识关联；旧记录无标识时不猜测。
@@ -642,6 +651,68 @@ export const useChatStore = defineStore('chat', {
             return view ? [...live, ...view.messages] : live;
         },
 
+        // 未加载的消息可能已包含在列表快照中，也可能晚于回执到达，不能直接扣除其他消息的未读。
+        scheduleUnreadRefresh() {
+            if (unreadRefreshTimer !== null) return;
+            const generation = syncGeneration;
+            unreadRefreshTimer = setTimeout(() => {
+                unreadRefreshTimer = null;
+                if (generation === syncGeneration) this.fetchChats(generation, true, true).catch(() => {});
+            }, 300);
+        },
+
+        // HTTP 确认和本人各端的 selfRead 共用去重集合；已读不等于本设备完成了接收。
+        applyReadReceipt(chatId, messageIds, self) {
+            const ids = new Set();
+            for (const id of messageIds) {
+                const key = `${chatId}:${id}`;
+                if (!id || recentReads.has(key)) continue;
+                recentReads.add(key);
+                if (recentReads.size > this.memoryPolicy.recentIds) recentReads.delete(recentReads.values().next().value);
+                ids.add(id);
+            }
+            if (!ids.size) return;
+            messageCache?.markRead(chatId, ids);
+            for (const item of [...this.storedMessages(chatId), ...(this.historyPreviews[chatId] || [])]) {
+                if (ids.has(item.messageId)) item.read = true;
+            }
+            if (!self) return;
+            if (chatId === this.currentChatId) ids.forEach((id) => this.unreadBelow.delete(id));
+            removeEvictedUnread(chatId, ids);
+            this.clearUnreadMentions(chatId, ids);
+            const chat = this.findChat(chatId);
+            let counted = 0;
+            for (const id of ids) {
+                if (countedSinceList.delete(`${chatId}:${id}`)) counted++;
+            }
+            if (chat) chat.unreadCount = Math.max(0, chat.unreadCount - counted);
+            if (!chat || counted !== ids.size) this.scheduleUnreadRefresh();
+        },
+
+        // 断线时另一端可能已经标读，随后到达的旧 WS 帧不能重新触发未读、响铃或覆盖送达。
+        mergeSnapshotReceipts(chatId, records) {
+            const updates = new Map();
+            for (const item of records) {
+                if (item.read !== true && item.delivered !== true) continue;
+                const key = `${chatId}:${item.messageId}`;
+                const receipt = mergeReceipts({}, snapshotReceipts.get(key), item);
+                snapshotReceipts.set(key, receipt);
+                if (snapshotReceipts.size > this.memoryPolicy.recentIds) snapshotReceipts.delete(snapshotReceipts.keys().next().value);
+                updates.set(item.messageId, receipt);
+                if (receipt.read && chatId === this.currentChatId) this.unreadBelow.delete(item.messageId);
+            }
+            if (!updates.size) return;
+            const userId = useUserStore().userId;
+            for (const item of [...this.storedMessages(chatId), ...(this.historyPreviews[chatId] || [])]) {
+                const receipt = updates.get(item.messageId);
+                if (!receipt) continue;
+                if (receipt.read && !item.read && item.sender?.userId !== userId && this.findChat(chatId)?.unreadCount) {
+                    this.scheduleUnreadRefresh();
+                }
+                mergeReceipts(item, receipt);
+            }
+        },
+
         async markReadThroughLastReceived(chatId) {
             const userId = useUserStore().userInfo?.userId;
             if (!userId || !this.findChat(chatId)) return;
@@ -667,14 +738,9 @@ export const useChatStore = defineStore('chat', {
                 if (epoch !== chatSessionEpoch || !this.findChat(chatId) || !Array.isArray(unreadIds)) return;
                 const unread = new Set(unreadIds);
                 const confirmed = new Set([...captured].filter((id) => !unread.has(id)));
-                removeEvictedUnread(chatId, confirmed);
-                messageCache?.markRead(chatId, confirmed);
-                this.clearUnreadMentions(chatId, confirmed);
-                for (const message of this.storedMessages(chatId)) {
-                    if (captured.has(message.messageId) && !unread.has(message.messageId)
-                        && message.sender?.userId !== userId) message.read = true;
-                }
-                // 角标由 selfRead 事件扣减，不重新拉取全部会话。
+                this.applyReadReceipt(chatId, confirmed, true);
+                // 按边界标读可能覆盖未加载的旧页；即使推送丢失也要核对角标。
+                this.scheduleUnreadRefresh();
             } catch {
                 // 失败或结果未知时不回退到无边界的全会话标读。
             }
@@ -707,12 +773,7 @@ export const useChatStore = defineStore('chat', {
                     if (!Array.isArray(acknowledged)) throw new Error('已读确认格式无效');
                     const batchIds = new Set(batch);
                     const confirmed = new Set(acknowledged.filter((id) => batchIds.has(id)));
-                    removeEvictedUnread(chatId, confirmed);
-                    messageCache?.markRead(chatId, confirmed);
-                    this.clearUnreadMentions(chatId, confirmed);
-                    for (const message of this.storedMessages(chatId)) {
-                        if (confirmed.has(message.messageId) && message.sender?.userId !== userId) message.read = true;
-                    }
+                    this.applyReadReceipt(chatId, confirmed, true);
                     // 仅清除已确认的重复排队项；部分确认时其余 ID 走有界补偿。
                     confirmed.forEach((id) => state.queued.delete(id));
                     inFlight = batch.filter((id) => !confirmed.has(id));
@@ -1010,6 +1071,7 @@ export const useChatStore = defineStore('chat', {
 
             const chatId = message.chatId;
             if (removedGroups.has(chatId)) return;
+            mergeReceipts(message, snapshotReceipts.get(`${chatId}:${message.messageId}`));
             if (recentReads.has(`${chatId}:${message.messageId}`)) message.read = true;
             if (!chatId) {
                 // 无会话归属的系统消息在 ws 层已单独提示
@@ -1093,6 +1155,10 @@ export const useChatStore = defineStore('chat', {
 
             // 先累计未读，只有 MessageList 确认气泡进入可见区域后才发送回执。
             chat.unreadCount = (chat.unreadCount || 0) + 1;
+            if (message.messageId) {
+                countedSinceList.add(`${chatId}:${message.messageId}`);
+                if (countedSinceList.size > this.memoryPolicy.recentIds) countedSinceList.delete(countedSinceList.values().next().value);
+            }
             if (chatId === this.currentChatId && this.readingHistory && message.messageId) {
                 this.unreadBelow.add(message.messageId);
             }
@@ -1142,12 +1208,18 @@ export const useChatStore = defineStore('chat', {
             if (!message.sender) {
                 return null;
             }
+            // 本人其他设备刚创建的会话尚未出现在列表里，不能把自己当作聊天对象。
+            const own = message.sender.userId === useUserStore().userId;
+            if (own) {
+                this.scheduleUnreadRefresh();
+                if (!message.targetUserId) return null;
+            }
             const chat = {
                 chatType: 'single',
                 chatId: message.chatId,
-                title: message.sender.username || '好友',
-                avatarUrl: message.sender.avatarUrl,
-                targetUserId: message.sender.userId,
+                title: own ? '好友' : message.sender.username || '好友',
+                avatarUrl: own ? '' : message.sender.avatarUrl,
+                targetUserId: own ? message.targetUserId : message.sender.userId,
                 targetUserNum: '',
                 groupId: '',
                 groupNum: '',
@@ -1171,7 +1243,7 @@ export const useChatStore = defineStore('chat', {
                 if (recentDeliveries.size > this.memoryPolicy.recentIds) recentDeliveries.delete(recentDeliveries.values().next().value);
             }
             messageCache?.markDelivered(chatId, ids);
-            for (const item of this.storedMessages(chatId)) {
+            for (const item of [...this.storedMessages(chatId), ...(this.historyPreviews[chatId] || [])]) {
                 if (item.type !== 'recall' && ids.has(item.messageId)) item.delivered = true;
             }
         },
@@ -1211,24 +1283,7 @@ export const useChatStore = defineStore('chat', {
             if (type === 'preference' && chat) chat.muted = payload.muted === true;
             if (type === 'pin' && chat && typeof payload.pinned === 'boolean') chat.pinned = payload.pinned;
             if (!['read', 'selfRead'].includes(type) || !Array.isArray(payload.messageIds)) return;
-            const ids = new Set();
-            for (const id of payload.messageIds) {
-                const key = `${chatId}:${id}`;
-                if (recentReads.has(key)) continue;
-                recentReads.add(key);
-                if (recentReads.size > 10000) recentReads.delete(recentReads.values().next().value);
-                ids.add(id);
-            }
-            messageCache?.markRead(chatId, ids);
-            for (const message of this.storedMessages(chatId)) {
-                if (ids.has(message.messageId)) message.read = true;
-            }
-            if (type === 'selfRead' && chat) {
-                if (chatId === this.currentChatId) ids.forEach((id) => this.unreadBelow.delete(id));
-                removeEvictedUnread(chatId, ids);
-                this.clearUnreadMentions(chatId, ids);
-                chat.unreadCount = Math.max(0, chat.unreadCount - ids.size);
-            }
+            this.applyReadReceipt(chatId, payload.messageIds, type === 'selfRead');
         },
 
         // ---- 在线状态（WS PRESENCE）----
@@ -1264,7 +1319,11 @@ export const useChatStore = defineStore('chat', {
                 await this.fetchChats(generation);
                 if (generation !== syncGeneration) return;
                 this.reconnectRevision++;
-                const chatIds = new Set(Object.keys(this.cursors));
+                const chatIds = new Set([...Object.keys(this.cursors), ...historyPageRequests.keys()]);
+                // 纯实时窗口还没有分页游标，也可能错过其他设备的回执。
+                for (const [chatId, messages] of Object.entries(this.messagesByChat)) {
+                    if (messages.some((item) => item.messageId)) chatIds.add(chatId);
+                }
                 if (this.historyWindow) chatIds.add(this.historyWindow.chatId);
                 for (const chatId of chatIds) {
                     try {
@@ -1289,13 +1348,16 @@ export const useChatStore = defineStore('chat', {
         },
 
         async syncChatSnapshot(chatId, generation) {
+            const pending = historyPageRequests.get(chatId);
+            if (pending) await pending.catch(() => {});
+            if (generation !== syncGeneration || !this.findChat(chatId)) return;
             if (messageCache) await messageCache.flush(chatId);
             const cursor = this.cursors[chatId];
             const view = this.windowFor(chatId);
             const current = () => generation === syncGeneration && this.findChat(chatId)
                 && this.cursors[chatId] === cursor && this.windowFor(chatId) === view && !historyPageRequests.has(chatId);
-            if ((!cursor && !view) || !current()) return;
             const existing = this.messagesByChat[chatId] || [];
+            if ((!cursor && !view && !existing.some((item) => item.messageId)) || !current()) return;
             const initialIds = new Set(existing.map((item) => item.messageId).filter(Boolean));
             const anchor = existing.find((item) => item.messageId)?.messageId;
             // 长时间断线后不能把缺口全部拼在内存里。最多核对一个窗口，之后沿快照游标按需补页。
@@ -1382,6 +1444,7 @@ export const useChatStore = defineStore('chat', {
                 onPage: async (id, records) => {
                     const chat = this.findChat(id);
                     if (!current() || !chat) return false;
+                    this.mergeSnapshotReceipts(id, records);
                     return chat.chatType !== 'single' || inbox.history(id, records);
                 },
                 onCommitted: (id, records) => {
@@ -1420,6 +1483,8 @@ export const useChatStore = defineStore('chat', {
                 })
                 .on('disconnected', () => {
                     syncGeneration += 1;
+                    clearTimeout(unreadRefreshTimer);
+                    unreadRefreshTimer = null;
                     this.wsStatus = false;
                     outbox?.pause();
                     messageCache?.pause();
@@ -1475,6 +1540,8 @@ export const useChatStore = defineStore('chat', {
 
         disconnectWs() {
             syncGeneration += 1;
+            clearTimeout(unreadRefreshTimer);
+            unreadRefreshTimer = null;
             recoveryPending = false;
             outbox?.close();
             outbox = null;
@@ -1496,6 +1563,8 @@ export const useChatStore = defineStore('chat', {
             readRequests.clear();
             recentReads.clear();
             recentDeliveries.clear();
+            snapshotReceipts.clear();
+            countedSinceList.clear();
             removedGroups.clear();
             this.groupRevisions = {};
             this.mentionRevisions = {};

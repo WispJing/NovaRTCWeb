@@ -2,6 +2,7 @@
 
 import { defineStore } from 'pinia';
 import * as authApi from '@/api/auth.js';
+import { getPlatform } from '@/platform/index.js';
 import { useChatStore } from '@/stores/chat.js';
 import { useContactStore } from '@/stores/contact.js';
 import {
@@ -27,7 +28,9 @@ export const useUserStore = defineStore('user', {
     actions: {
         // 登录：{userNum, password}，remember 记住账号
         async login({ userNum, password, remember }) {
-            const data = await authApi.login({ userNum, password, clientType: 'WEB' });
+            // 服务端按 clientType 互踢；桌面主窗与浏览器必须使用不同登录槽位。
+            const clientType = getPlatform().capabilities.nativeWindow ? 'DESKTOP' : 'WEB';
+            const data = await authApi.login({ userNum, password, clientType });
             this.token = data.token;
             this.userInfo = {
                 userId: data.userId,

@@ -4,12 +4,27 @@ import { PlatformError } from '../errors.js';
 function connect(owner) {
     return new Promise((resolve, reject) => {
         if (!globalThis.indexedDB) throw new PlatformError('UNSUPPORTED', '当前环境不支持收件箱');
-        const request = globalThis.indexedDB.open(`novartc-inbox:${owner}`, 1);
+        const request = globalThis.indexedDB.open(`novartc-inbox:${owner}`, 2);
         let blocked = false;
-        request.onupgradeneeded = () => {
-            const store = request.result.createObjectStore('messages', { keyPath: ['chatId', 'messageId'] });
-            store.createIndex('pending', 'queuedAt');
-            store.createIndex('confirmed', 'confirmedAt');
+        request.onupgradeneeded = ({ oldVersion }) => {
+            request.result.createObjectStore('metadata');
+            if (!oldVersion) {
+                const store = request.result.createObjectStore('messages', { keyPath: ['chatId', 'messageId'] });
+                store.createIndex('pending', 'queuedAt');
+                store.createIndex('confirmed', 'confirmedAt');
+                return;
+            }
+            // 旧 ACK 只确认账号。仅重排仍有正文的已确认收件，不碰待确认记录及撤回墓碑。
+            const store = request.transaction.objectStore('messages');
+            const confirmed = store.index('confirmed').getAll();
+            confirmed.onsuccess = () => {
+                const queuedAt = Date.now();
+                for (const entry of confirmed.result) {
+                    if (!entry.body) continue;
+                    delete entry.confirmedAt;
+                    store.put({ ...entry, queuedAt });
+                }
+            };
         };
         request.onblocked = () => {
             blocked = true;
@@ -36,18 +51,26 @@ function trimConfirmed(store) {
     };
 }
 
-function transact(db, { op, chatId, records, messageId, messageIds, limit }) {
+function transact(db, { op, chatId, records, messageId, messageIds, limit, candidate, deviceId }) {
     return new Promise((resolve, reject) => {
-        const tx = op === 'pending' ? db.transaction('messages', 'readonly')
-            : db.transaction('messages', 'readwrite', { durability: 'strict' });
+        const stores = op === 'pending' || op === 'confirm' ? ['messages', 'metadata'] : ['messages'];
+        const tx = db.transaction(stores, 'readwrite', { durability: 'strict' });
         const store = tx.objectStore('messages');
         let result;
         tx.oncomplete = () => resolve(result);
         tx.onabort = () => reject(tx.error || new PlatformError('IO_ERROR', '收件事务已中止'));
         if (op === 'pending') {
+            // 读写事务在多标签页间串行，竞争建档时只有第一个候选值会落盘。
+            result = {};
+            const metadata = tx.objectStore('metadata');
+            const identity = metadata.get('deviceId');
+            identity.onsuccess = () => {
+                if (identity.result === undefined) metadata.add(candidate, 'deviceId');
+                result.deviceId = identity.result === undefined ? candidate : identity.result;
+            };
             const request = store.index('pending').getAllKeys(undefined, limit);
             request.onsuccess = () => {
-                result = request.result.map(([chatId, messageId]) => ({ chatId, messageId }));
+                result.pending = request.result.map(([chatId, messageId]) => ({ chatId, messageId }));
             };
         } else if (op === 'recall') {
             store.put({ chatId, messageId });
@@ -60,6 +83,10 @@ function transact(db, { op, chatId, records, messageId, messageIds, limit }) {
                 };
             }
         } else if (op === 'confirm') {
+            const identity = tx.objectStore('metadata').get('deviceId');
+            identity.onsuccess = () => {
+                if (identity.result !== deviceId) tx.abort();
+            };
             const confirmedAt = Date.now();
             let remaining = messageIds.length;
             for (const id of messageIds) {

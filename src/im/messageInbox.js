@@ -81,7 +81,7 @@ export class MessageInbox {
         let network = false;
         try {
             while (this.available()) {
-                const pending = await this.storage.pending(100);
+                const { deviceId, pending } = await this.storage.pending(100);
                 if (!pending.length) return;
                 const batches = new Map();
                 for (const { chatId, messageId } of pending) {
@@ -91,10 +91,10 @@ export class MessageInbox {
                 for (const [chatId, ids] of batches) {
                     if (!this.available()) return;
                     network = true;
-                    if (await confirmDelivery(chatId, ids) !== true) throw new Error('送达确认响应无效');
+                    if (await confirmDelivery(chatId, ids, deviceId) !== true) throw new Error('送达确认响应无效');
                     network = false;
                     if (this.closed || !this.current()) return;
-                    await this.storage.confirm(chatId, ids);
+                    await this.storage.confirm(chatId, ids, deviceId);
                     this.retryMs = 1000;
                 }
             }

@@ -10,8 +10,8 @@ use tauri::WebviewWindow;
 #[serde(tag = "op", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Operation {
     Save { chat_id: String, records: Vec<Value> },
-    Pending { limit: u32 },
-    Confirm { chat_id: String, message_ids: Vec<String> },
+    Pending { limit: u32, candidate: String },
+    Confirm { chat_id: String, message_ids: Vec<String>, device_id: String },
     Recall { chat_id: String, message_id: String },
 }
 
@@ -50,8 +50,28 @@ fn execute(db: &mut Connection, owner: &str, operation: Operation) -> StoreResul
                 insert.execute(params![owner, chat_id, record["messageId"].as_str(), record.to_string(), now])?;
             }
         }
-        Operation::Pending { limit } => {
+        Operation::Pending { limit, candidate } => {
             if !(1..=100).contains(&limit) { return Err("Invalid inbox limit".into()); }
+            if candidate.len() != 36 || !candidate.bytes().enumerate().all(|(i, byte)| match i {
+                8 | 13 | 18 | 23 => byte == b'-',
+                14 => byte == b'4',
+                19 => matches!(byte, b'8' | b'9' | b'a' | b'b'),
+                _ => byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte),
+            }) { return Err("Invalid inbox device".into()); }
+            // 首次建档与旧账号 ACK 重新排队同事务，失败回滚，不重放墓碑。
+            if tx.execute(
+                "INSERT INTO inbox_device(owner,device_id) VALUES(?1,?2) ON CONFLICT(owner) DO NOTHING",
+                params![owner, candidate],
+            )? == 1 {
+                tx.execute(
+                    "UPDATE message_inbox SET queued_at=?2,confirmed_at=NULL
+                     WHERE owner=?1 AND confirmed_at IS NOT NULL AND body IS NOT NULL",
+                    params![owner, now],
+                )?;
+            }
+            let device_id: String = tx.query_row(
+                "SELECT device_id FROM inbox_device WHERE owner=?1", [owner], |row| row.get(0),
+            )?;
             let mut query = tx.prepare(
                 "SELECT chat,id FROM message_inbox WHERE owner=?1 AND queued_at IS NOT NULL
                  ORDER BY queued_at,rowid LIMIT ?2"
@@ -61,9 +81,13 @@ fn execute(db: &mut Connection, owner: &str, operation: Operation) -> StoreResul
             while let Some(row) = rows.next()? {
                 pending.push(json!({"chatId": row.get::<_, String>(0)?, "messageId": row.get::<_, String>(1)?}));
             }
-            result = Value::Array(pending);
+            result = json!({"deviceId": device_id, "pending": pending});
         }
-        Operation::Confirm { chat_id, message_ids } => {
+        Operation::Confirm { chat_id, message_ids, device_id } => {
+            let current: String = tx.query_row(
+                "SELECT device_id FROM inbox_device WHERE owner=?1", [owner], |row| row.get(0),
+            )?;
+            if current != device_id { return Err("Inbox device changed".into()); }
             let mut update = tx.prepare(
                 "UPDATE message_inbox SET queued_at=NULL,confirmed_at=?4
                  WHERE owner=?1 AND chat=?2 AND id=?3 AND queued_at IS NOT NULL"

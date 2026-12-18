@@ -53,6 +53,9 @@ fn open(app: &tauri::AppHandle) -> StoreResult<Connection> {
          );
          CREATE INDEX IF NOT EXISTS inbox_pending ON message_inbox(owner, queued_at) WHERE queued_at IS NOT NULL;
          CREATE INDEX IF NOT EXISTS inbox_confirmed ON message_inbox(owner, confirmed_at) WHERE confirmed_at IS NOT NULL;
+         CREATE TABLE IF NOT EXISTS inbox_device (
+             owner TEXT PRIMARY KEY NOT NULL, device_id TEXT NOT NULL
+         );
          CREATE TABLE IF NOT EXISTS message_outbox (
              owner TEXT NOT NULL, local_id TEXT NOT NULL, body TEXT NOT NULL, frame BLOB,
              lease_owner TEXT, lease_until INTEGER NOT NULL DEFAULT 0,

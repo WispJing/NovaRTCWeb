@@ -58,7 +58,7 @@ impl WebUpdate {
     }
 }
 
-pub fn prepare(context: &mut Context<Wry>) -> WebUpdate {
+pub fn prepare(context: &mut Context<Wry>, data_dir: &std::path::Path) -> WebUpdate {
     let shell = context.package_info().version.clone();
     let mut update = WebUpdate {
         shell_version: shell.to_string(),
@@ -76,7 +76,7 @@ pub fn prepare(context: &mut Context<Wry>) -> WebUpdate {
     };
     update.active = builtin;
     let result = Source::configured(&context.config().identifier, shell).and_then(|source| {
-        source.map(|source| Session::start(source, update.active.release_id)).transpose()
+        source.map(|source| Session::start(source, update.active.release_id, data_dir)).transpose()
     });
     match result {
         Ok(Some((session, selected))) => {

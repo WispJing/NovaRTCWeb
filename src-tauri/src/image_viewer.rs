@@ -150,7 +150,8 @@ pub async fn open_image_viewer(window: WebviewWindow, session_id: String) -> Res
         builder = builder.center();
     }
     #[cfg(target_os = "windows")]
-    let builder = builder.on_web_resource_request(crate::web_update::cache_policy);
+    let builder = builder.on_download(crate::download::on_download)
+        .on_web_resource_request(crate::web_update::cache_policy);
 
     *state.session() = Some(Session {
         id: session_id.clone(), revision: 0, applied: 0, focus: false, phase: Phase::Active,

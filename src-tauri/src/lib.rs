@@ -15,8 +15,41 @@ mod tray;
 #[cfg(target_os = "windows")]
 mod web_update;
 
+// 在创建插件、WebView 和更新会话前确定目录，不依赖快捷方式的工作目录。
+#[cfg(target_os = "windows")]
+fn prepare_data_dir() -> std::io::Result<std::path::PathBuf> {
+    use std::{env, fs, io, os::windows::fs::MetadataExt};
+    let root = env::current_exe()?.with_file_name("data");
+    let temp = root.join("temp");
+    for dir in [&root, &temp, &root.join("downloads")] {
+        fs::create_dir_all(dir)?;
+        let metadata = fs::symlink_metadata(dir)?;
+        // 不允许目录联接将数据重定向到安装目录外。
+        if !metadata.is_dir() || metadata.file_attributes() & 0x400 != 0 {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "无效的数据目录"));
+        }
+        tempfile::NamedTempFile::new_in(dir)?;
+    }
+    // 仅调整当前进程，录音插件、前端 tempDir() 和 $TEMP 权限使用同一路径。
+    env::set_var("TEMP", &temp);
+    env::set_var("TMP", &temp);
+    Ok(root)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    #[cfg(target_os = "windows")]
+    let data_dir = match prepare_data_dir() {
+        Ok(dir) => dir,
+        Err(error) => {
+            use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR};
+            let message: Vec<u16> = format!("无法初始化安装目录下的 data 文件夹，请将 NovaRTC 安装到当前用户可写的位置。\n{error}\0")
+                .encode_utf16().collect();
+            let title: Vec<u16> = "NovaRTC\0".encode_utf16().collect();
+            unsafe { MessageBoxW(std::ptr::null_mut(), message.as_ptr(), title.as_ptr(), MB_ICONERROR); }
+            return;
+        }
+    };
     let builder = tauri::Builder::default()
         .manage(message_store::MessageStore::default())
         .plugin(tauri_plugin_audio_recorder::init())
@@ -122,7 +155,10 @@ pub fn run() {
         if let Some(main) = context.config_mut().app.windows.iter_mut().find(|window| window.label == "main") {
             main.create = false;
         }
-        let update = web_update::prepare(&mut context);
+        // Tauri 的配置、消息库、缓存、日志以及所有窗口默认的 WebView2 数据均跟随此根目录。
+        context.config_mut().app.app_directories_override =
+            Some(tauri::utils::config::AppDirectoriesOverride::Root(data_dir.clone()));
+        let update = web_update::prepare(&mut context, &data_dir);
         (builder.manage(update), context)
     };
     builder.run(context)

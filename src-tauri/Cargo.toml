@@ -34,11 +34,10 @@ tokio = { version = "1", features = ["time", "sync"] }
 tauri = { version = "2", features = ["macos-private-api"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
-tauri = { version = "2", features = ["tray-icon"] }
+tauri = { version = "2.13", features = ["tray-icon"] }
 # 资源更新仅在 Windows 壳中启用，网络请求不经过 WebView。
 anyhow = "1"
 base64 = "0.22"
-dirs = "7"
 ed25519-dalek = "2.2"
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls"] }
 semver = "1"

@@ -1,6 +1,6 @@
 //! 启动时只选一次版本。首个实例负责写状态，后续实例只读稳定版，不消费试用或清理目录。
 use super::{assets::WebAssets, manifest::Source, verify, Release};
-use anyhow::{ensure, Context, Result};
+use anyhow::{ensure, Result};
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, File, OpenOptions, TryLockError},
@@ -145,9 +145,8 @@ pub struct Session {
 }
 
 impl Session {
-    pub fn start(source: Source, baseline: u64) -> Result<(Self, Option<(Release, WebAssets)>)> {
-        let root = dirs::data_local_dir().context("missing local data directory")?
-            .join(&source.app_id).join("web-resources");
+    pub fn start(source: Source, baseline: u64, data_dir: &Path) -> Result<(Self, Option<(Release, WebAssets)>)> {
+        let root = data_dir.join("web-resources");
         for dir in [root.clone(), root.join("versions"), root.join("staging")] {
             fs::create_dir_all(&dir)?;
             check_directory(&dir)?;

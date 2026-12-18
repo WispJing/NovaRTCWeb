@@ -1,4 +1,4 @@
-// 主窗 SQLite 存储。沿用历史分区键与 IPC 格式，队列跨登录串行，避免旧写入赶在新读取之后。
+// 主窗 SQLite 存储。沿用历史分区键，队列跨登录串行，避免旧写入赶在新读取之后。
 import { PlatformError } from '../errors.js';
 import { callNative } from './ipc.js';
 
@@ -20,14 +20,16 @@ export function createMessageCache() {
         return {
             async page(chat, { before, after, limit }) {
                 const page = await run(chat, {
-                    op: 'page', before: before ? String(before) : null, after: after ? String(after) : null, limit,
+                    op: 'page', before: before ? String(before) : null, after: after == null ? null : String(after), limit,
                 });
-                if (!Array.isArray(page?.records) || typeof page.head !== 'string') {
+                if (!Array.isArray(page?.records) || typeof page.head !== 'string'
+                    || !Number.isSafeInteger(page.count) || page.count < 0) {
                     throw new PlatformError('IO_ERROR', '本地消息页无效');
                 }
                 return page;
             },
-            save: (chat, records, { latest = false, after = null }) => run(chat, { op: 'save', records, latest, after }),
+            save: (chat, records, { after = null, count = 0 } = {}) => run(chat, { op: 'save', records, after, count }),
+            reset: (chat, after, count) => run(chat, { op: 'reset', after, count }),
             heads: (chats) => run('', { op: 'heads', chats }),
             markRead: (chat, ids) => run(chat, { op: 'read', ids: [...ids] }),
             markDelivered: (chat, ids) => run(chat, { op: 'delivered', ids: [...ids] }),

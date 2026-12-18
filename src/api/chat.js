@@ -43,10 +43,10 @@ export function getHistorySnapshot(chatId, beforeChatSeq, limit = 100, silent = 
     return request.post('/chat/history/snapshot', data, { silent });
 }
 
-// 无标读副作用。after 正序补新，before 倒序核对本地页，已知 ID 仅返回序号和状态。
-export function syncHistory({ chatId, beforeChatSeq, afterChatSeq, limit, knownMessageIds }, silent = false) {
+// 无标读副作用。正向尾页可核对 prefixCount；已知 ID 仅返回序号和状态。
+export function syncHistory({ chatId, beforeChatSeq, afterChatSeq, limit, knownMessageIds, verifyPrefix }, silent = false) {
     return request.post('/chat/history/sync', {
-        chatId, beforeChatSeq, afterChatSeq, limit, knownMessageIds,
+        chatId, beforeChatSeq, afterChatSeq, limit, knownMessageIds, verifyPrefix,
     }, { silent });
 }
 

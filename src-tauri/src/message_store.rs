@@ -1,5 +1,5 @@
 //! 仅主窗口可用的 SQLite 消息缓存。按服务端和用户分区，消息与正向游标同事务提交。
-use rusqlite::{params, Connection, Transaction};
+use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::sync::Mutex;
@@ -18,7 +18,8 @@ pub struct MessageStore(Mutex<Option<Connection>>);
 pub enum Operation {
     Heads { chats: Vec<String> },
     Page { before: Option<String>, after: Option<String>, limit: u32 },
-    Save { records: Vec<Value>, latest: bool, after: Option<String> },
+    Save { records: Vec<Value>, after: Option<String>, count: u64 },
+    Reset { after: String, count: u64 },
     Read { ids: Vec<String> },
     Delivered { ids: Vec<String> },
     Recall { id: String },
@@ -30,7 +31,7 @@ type StoreResult<T> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 fn open(app: &tauri::AppHandle) -> StoreResult<Connection> {
     let dir = app.path().app_local_data_dir()?;
     std::fs::create_dir_all(&dir)?;
-    let conn = Connection::open(dir.join("messages.sqlite3"))?;
+    let mut conn = Connection::open(dir.join("messages.sqlite3"))?;
     conn.execute_batch(
         "PRAGMA journal_mode=WAL;
          PRAGMA foreign_keys=ON;
@@ -58,6 +59,20 @@ fn open(app: &tauri::AppHandle) -> StoreResult<Connection> {
              PRIMARY KEY(owner, local_id)
          );"
     )?;
+    // 旧游标可能来自首屏，不能由缓存行数推算进度。以新增列为迁移标记，原子归零且保留消息。
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let migrated: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('chat_sync') WHERE name='processed')",
+        [], |row| row.get(0),
+    )?;
+    if !migrated {
+        tx.execute_batch(
+            "ALTER TABLE chat_sync ADD COLUMN processed INTEGER NOT NULL DEFAULT 0
+                 CHECK(processed BETWEEN 0 AND 9007199254740991);
+             UPDATE chat_sync SET head=0;"
+        )?;
+    }
+    tx.commit()?;
     Ok(conn)
 }
 
@@ -83,10 +98,18 @@ fn sequence(value: &str) -> StoreResult<i64> {
     Ok(seq)
 }
 
-fn save(tx: &Transaction<'_>, owner: &str, chat: &str, records: Vec<Value>, latest: bool,
-        after: Option<String>) -> StoreResult<()> {
+fn cursor(value: &str) -> StoreResult<i64> {
+    if value == "0" { return Ok(0); }
+    let seq = sequence(value)?;
+    if seq.to_string() != value { return Err("Invalid cursor".into()); }
+    Ok(seq)
+}
+
+fn save(tx: &Transaction<'_>, owner: &str, chat: &str, records: Vec<Value>,
+        after: Option<String>, count: u64) -> StoreResult<bool> {
     if records.len() > 100 { return Err("Page too large".into()); }
-    let boundary = after.as_deref().map(sequence).transpose()?;
+    let size = records.len() as u64;
+    let boundary = after.as_deref().map(cursor).transpose()?;
     let mut high = boundary.unwrap_or(0);
     let mut insert = tx.prepare(
         "INSERT INTO messages(owner,chat,id,seq,reply,body,seen) VALUES(?1,?2,?3,?4,?5,?6,?7)
@@ -117,18 +140,19 @@ fn save(tx: &Transaction<'_>, owner: &str, chat: &str, records: Vec<Value>, late
         }
         insert.execute(params![owner, chat, id, seq, reply, record.to_string(), record["read"] == true])?;
     }
-    // 首屏只负责初始化；之后即使定位、上拉或实时帧先拿到更高序号，也不能越过未提交的页。
-    if latest || boundary.is_some() {
-        tx.execute("UPDATE chat_sync SET head=?3 WHERE owner=?1 AND chat=?2 AND head=?4",
-                   params![owner, chat, high, boundary.unwrap_or(0)])?;
-    }
-    Ok(())
+    // 浏览页不推进；正向页即使覆盖已有消息，也按本页顺序处理的条数累计。
+    let Some(after) = boundary else { return Ok(true); };
+    Ok(tx.execute(
+        "UPDATE chat_sync SET head=?5, processed=processed+?6
+         WHERE owner=?1 AND chat=?2 AND head=?3 AND processed=?4",
+        params![owner, chat, after, count, high, size],
+    )? == 1)
 }
 
 fn execute(conn: &mut Connection, owner: &str, chat: &str, operation: Operation) -> StoreResult<Value> {
     let tx = conn.transaction()?;
     if matches!(&operation, Operation::Save { .. } | Operation::Recall { .. } | Operation::Read { .. }
-        | Operation::Delivered { .. }) {
+        | Operation::Delivered { .. } | Operation::Reset { .. }) {
         tx.execute("INSERT OR IGNORE INTO chat_sync(owner,chat) VALUES(?1,?2)", params![owner, chat])?;
     }
     let mut result = Value::Null;
@@ -151,7 +175,7 @@ fn execute(conn: &mut Connection, owner: &str, chat: &str, operation: Operation)
             let (sql, boundary) = if let Some(after) = after {
                 if before.is_some() { return Err("Conflicting page cursors".into()); }
                 ("SELECT body,seen,recalled FROM messages WHERE owner=?1 AND chat=?2
-                  AND seq>?3 ORDER BY seq ASC LIMIT ?4", sequence(&after)?)
+                  AND seq>?3 ORDER BY seq ASC LIMIT ?4", cursor(&after)?)
             } else {
                 let before = before.as_deref().map(sequence).transpose()?;
                 ("SELECT body,seen,recalled FROM messages WHERE owner=?1 AND chat=?2
@@ -166,14 +190,24 @@ fn execute(conn: &mut Connection, owner: &str, chat: &str, operation: Operation)
                 record["recalled"] = Value::Bool(row.get(2)?);
                 records.push(record);
             }
-            let head = tx.query_row("SELECT coalesce(max(head),0) FROM chat_sync WHERE owner=?1 AND chat=?2",
-                                    params![owner, chat], |row| row.get::<_, i64>(0))?;
-            result = json!({"records": records, "head": head.to_string()});
+            let (head, count): (i64, u64) = tx.query_row(
+                "SELECT head,processed FROM chat_sync WHERE owner=?1 AND chat=?2",
+                params![owner, chat], |row| Ok((row.get(0)?, row.get(1)?)),
+            ).optional()?.unwrap_or_default();
+            result = json!({"records": records, "head": head.to_string(), "count": count});
         }
         Operation::Remove => {
             tx.execute("DELETE FROM chat_sync WHERE owner=?1 AND chat=?2", params![owner, chat])?;
         }
-        Operation::Save { records, latest, after } => save(&tx, owner, chat, records, latest, after)?,
+        Operation::Save { records, after, count } => {
+            result = Value::Bool(save(&tx, owner, chat, records, after, count)?);
+        }
+        Operation::Reset { after, count } => {
+            result = Value::Bool(tx.execute(
+                "UPDATE chat_sync SET head=0, processed=0 WHERE owner=?1 AND chat=?2 AND head=?3 AND processed=?4",
+                params![owner, chat, cursor(&after)?, count],
+            )? == 1);
+        }
         Operation::Recall { id } => recall(&tx, owner, chat, &id)?,
         Operation::Delivered { ids } => {
             // 先到的回执无序号，不参与分页；历史页写入时保留已送达标记。
@@ -192,7 +226,8 @@ fn execute(conn: &mut Connection, owner: &str, chat: &str, operation: Operation)
             for id in ids { update.execute(params![owner, chat, id])?; }
         }
     }
-    tx.commit()?;
+    // CAS 失败时连同旧响应写入的消息一起回滚。
+    if result == false { tx.rollback()?; } else { tx.commit()?; }
     Ok(result)
 }
 

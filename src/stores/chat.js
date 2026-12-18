@@ -221,10 +221,10 @@ export const useChatStore = defineStore('chat', {
             });
             this.sortConversations();
             this.chatsLoaded = true;
-            if (recoveryPending && wsClient?.ready && Array.isArray(list)) {
+            const recovering = recoveryPending && wsClient?.ready && Array.isArray(list);
+            if (recovering) {
                 recoveryPending = false;
                 outbox?.recover();
-                if (!messageCache?.storage && inbox?.available()) this.receiveUnreadSnapshots(syncGeneration);
             }
             if (concurrentUnread && refreshAfterConcurrentUnread) {
                 // 并发增量和服务端快照可能重叠；最多补拉一次，不形成持续轮询。
@@ -234,7 +234,10 @@ export const useChatStore = defineStore('chat', {
                     }
                 }, 0);
             }
-            if (messageCache && Array.isArray(list)) await messageCache.reconcile(this.conversations);
+            if (messageCache && Array.isArray(list)) await messageCache.reconcile(this.conversations, recovering);
+            if (recovering && epoch === chatSessionEpoch && !messageCache?.storage && inbox?.available()) {
+                this.receiveUnreadSnapshots(syncGeneration);
+            }
             return true;
         },
 
@@ -1241,7 +1244,7 @@ export const useChatStore = defineStore('chat', {
 
         // ---- WebSocket ----
 
-        // 没有桌面历史缓存时，登录后也接收未打开单聊的最近一页，不切换会话、不标读。
+        // 历史存储不可用时仅降级接收最近一页，不伪造持久化进度。
         async receiveUnreadSnapshots(generation) {
             for (const chat of this.conversations) {
                 if (generation !== syncGeneration || !inbox?.available()) return;
@@ -1373,8 +1376,29 @@ export const useChatStore = defineStore('chat', {
             inbox = new MessageInbox(platform.inbox.open(socket.userId), socket, current,
                 () => Notification.warning({ message: '收件存储异常', description: '暂无法确认送达，请检查本地存储并重新连接', position: 'topRight' }));
             const storage = platform.capabilities.localMessageCache ? platform.messageCache.open(socket.userId) : null;
-            messageCache = new MessageCache(storage, (id) => !!this.findChat(id), (id, records) => {
-                if (current() && this.findChat(id)?.chatType === 'single') inbox.history(id, records);
+            messageCache = new MessageCache(storage, {
+                hasChat: (id) => !!this.findChat(id),
+                online: () => current() && socket.ready,
+                onPage: async (id, records) => {
+                    const chat = this.findChat(id);
+                    if (!current() || !chat) return false;
+                    return chat.chatType !== 'single' || inbox.history(id, records);
+                },
+                onCommitted: (id, records) => {
+                    // 仅为已显示的实时帧补序号并重排，不把全部离线页塞入内存，也不触发通知。
+                    const live = this.messagesByChat[id];
+                    if (!live?.length) return;
+                    const ids = new Set(live.filter((item) => item.messageId && !item.chatSeq).map((item) => item.messageId));
+                    const matched = records.filter((record) => ids.has(record.messageId));
+                    if (matched.length) this.mergeHistoryPage(id, matched.reverse(), false);
+                },
+                onRepair: (id) => {
+                    // 迟到消息可能落在已打开的窗口内部，复用无标读快照，不走实时通知路径。
+                    if (current() && this.cursors[id]) this.syncChatSnapshot(id, syncGeneration).catch(() => {});
+                },
+                warn: (description) => {
+                    if (current()) Notification.warning({ message: '消息补偿未完成', description, position: 'topRight' });
+                },
             });
             outbox = new MessageOutbox(platform.outbox, socket, this, current,
                 () => Notification.warning({ message: '待发消息存储异常', description: '请检查本地存储后重新连接', position: 'topRight' }));
@@ -1398,6 +1422,7 @@ export const useChatStore = defineStore('chat', {
                     syncGeneration += 1;
                     this.wsStatus = false;
                     outbox?.pause();
+                    messageCache?.pause();
                 })
                 .on('reconnectFailed', () => {
                     this.wsStatus = false;

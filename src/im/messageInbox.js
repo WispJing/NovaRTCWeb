@@ -28,29 +28,49 @@ export class MessageInbox {
         }
     }
 
-    history(chatId, records) {
-        if (this.closed || !this.current()) return;
+    // 补偿执行器须等收件和撤回事务完成再提交历史进度；普通浏览允许异步处理。
+    async history(chatId, records) {
+        if (this.closed || !this.current()) return false;
         const incoming = [];
+        const recalled = new Set();
         for (const record of records) {
             if (record.isGroup || record.chatId !== chatId) continue;
-            if (record.replySummary?.recalled) this.recall(chatId, record.replyMessageId);
-            if (record.recalled) this.recall(chatId, record.messageId);
+            if (record.replySummary?.recalled && record.replyMessageId) recalled.add(record.replyMessageId);
+            if (record.recalled) recalled.add(record.messageId);
             else if (record.senderId && record.senderId !== this.socket.userId) incoming.push(normalizeHistory(record));
         }
-        this.receive(chatId, incoming);
+        try {
+            for (const id of recalled) await this.storage.recall(chatId, id);
+            return await this.receive(chatId, incoming);
+        } catch {
+            this.storageError();
+            return false;
+        }
     }
 
-    receive(chatId, messages) {
-        if (this.closed || !this.current() || (this.socket.ready && !this.socket.deliveryAckSupported)) return;
+    async receive(chatId, messages) {
+        if (this.closed || !this.current()) return false;
+        if (this.socket.ready && !this.socket.deliveryAckSupported) return true;
         const records = messages.filter((item) => !item.isGroup && item.messageId && item.sender?.userId
             && item.sender.userId !== this.socket.userId
             && ['text', 'image', 'textAndImage', 'file', 'audio', 'video'].includes(item.type));
-        if (!records.length) return;
-        this.storage.save(chatId, records).then(() => this.schedule()).catch(() => this.storageError());
+        if (!records.length) return true;
+        try {
+            await this.storage.save(chatId, records);
+            this.schedule();
+            return true;
+        } catch {
+            this.storageError();
+            return false;
+        }
     }
 
     schedule(delay = 150) {
-        if (!this.available() || this.timer || this.running) return;
+        if (!this.available() || this.timer) return;
+        if (this.running) {
+            this.reschedule = true;
+            return;
+        }
         this.timer = setTimeout(() => this.drain(), delay);
     }
 
@@ -84,7 +104,8 @@ export class MessageInbox {
             this.retryMs = Math.min(60000, retryDelay * 2);
         } finally {
             this.running = false;
-            if (retryDelay) this.schedule(retryDelay);
+            if (retryDelay || this.reschedule) this.schedule(retryDelay);
+            this.reschedule = false;
         }
     }
 

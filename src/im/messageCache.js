@@ -53,10 +53,19 @@ export async function syncHistoryPage(chatId, { before, after, limit, silent }, 
 }
 
 export class MessageCache {
-    constructor(storage, hasChat, onPage) {
+    constructor(storage, { hasChat, onPage, online, onRepair, onCommitted, warn }) {
         this.storage = storage;
         this.hasChat = hasChat;
         this.onPage = onPage;
+        this.online = online;
+        this.onRepair = onRepair;
+        this.onCommitted = onCommitted;
+        this.warn = warn;
+        this.audits = new Set();
+        this.repairs = new Set();
+        this.wakeups = new Map();
+        this.failures = new Map();
+        this.epoch = 0;
         this.pending = new Set();
         this.inFlight = new Map();
         this.revisions = new Map();
@@ -71,7 +80,7 @@ export class MessageCache {
         } catch {
             if (this.storage) {
                 this.disableStorage();
-                console.warn('[IM] 本地消息缓存不可用，改用在线历史快照');
+                this.warn('本地历史存储不可用，已改用在线快照，请检查存储空间后重新登录');
             }
             return null;
         }
@@ -80,7 +89,17 @@ export class MessageCache {
     disableStorage() {
         this.storage?.close();
         this.storage = null;
+        this.pause();
+    }
+
+    pause() {
+        this.epoch++;
         clearTimeout(this.timer);
+        this.timer = null;
+        for (const timer of this.wakeups.values()) clearTimeout(timer);
+        this.wakeups.clear();
+        this.audits.clear();
+        this.failures.clear();
         this.pending.clear();
     }
 
@@ -91,6 +110,11 @@ export class MessageCache {
 
     remove(chatId) {
         this.revisions.set(chatId, (this.revisions.get(chatId) || 0) + 1);
+        clearTimeout(this.wakeups.get(chatId));
+        this.wakeups.delete(chatId);
+        this.failures.delete(chatId);
+        this.audits.delete(chatId);
+        this.repairs.delete(chatId);
         this.pending.delete(chatId);
         this.inFlight.delete(chatId);
         this.access((storage) => storage.remove(chatId));
@@ -117,7 +141,7 @@ export class MessageCache {
             if (!current()) return null;
             if (Array.isArray(page?.records) && (!page.chatId || page.chatId === chatId)
                 && page.records.every((record) => record?.chatId === chatId && record.messageId)) {
-                this.onPage?.(chatId, page.records);
+                this.onPage(chatId, page.records).catch(() => {});
             }
             return page;
         };
@@ -132,9 +156,9 @@ export class MessageCache {
         try {
             const page = await syncHistoryPage(chatId, options, cached);
             if (!current()) return null;
-            // 命中的不可变正文不重复写盘；初始化仍须将首屏和起始水位放在同一事务。
-            const records = local.head === '0' ? page.records : page.records.filter((item) => !cached.includes(item));
-            if (records.length) await this.access((storage) => storage.save(chatId, records, { latest: !before && !after }));
+            // 人工浏览、定位、重连快照都不能证明前缀已覆盖。
+            const records = page.records.filter((item) => !cached.includes(item));
+            if (records.length) await this.access((storage) => storage.save(chatId, records, {}));
             return online(page);
         } catch (error) {
             if (!current()) return null;
@@ -152,17 +176,28 @@ export class MessageCache {
         }
     }
 
-    async reconcile(chats) {
+    async reconcile(chats, audit = false) {
+        const epoch = this.epoch;
         const heads = await this.access((storage) => storage.heads(chats.map((chat) => chat.chatId)));
-        if (!heads || this.closed) return;
+        if (!heads || epoch !== this.epoch || !this.online()) return;
         for (const { chatId, lastChatSeq } of chats) {
-            if (lastChatSeq && lastChatSeq !== heads[chatId]) this.schedule(chatId);
+            // 迟到提交不一定改变列表末条或未读数。登录、重连时对所有会话重新核对。
+            if (audit || (lastChatSeq && lastChatSeq !== heads[chatId])) this.schedule(chatId, audit);
         }
     }
 
+    wake(chatId, delay) {
+        if (this.wakeups.has(chatId)) return;
+        this.wakeups.set(chatId, setTimeout(() => {
+            this.wakeups.delete(chatId);
+            this.schedule(chatId, true);
+        }, delay));
+    }
+
     // WS 帧没有 chatSeq。合并一小段时间内的收发确认，以服务端序号落库，绝不以客户端时间推进。
-    schedule(chatId) {
-        if (!this.storage || !this.hasChat(chatId)) return;
+    schedule(chatId, audit = false) {
+        if (!this.storage || !this.online() || !this.hasChat(chatId)) return;
+        if (audit) this.audits.add(chatId);
         this.pending.add(chatId);
         if (!this.timer && !this.running) this.timer = setTimeout(() => this.drain(), 200);
     }
@@ -176,12 +211,27 @@ export class MessageCache {
         this.running = false;
     }
 
-    // 重连时先复用正向补齐结果，再核对已展示页的撤回与已读，避免同时下载两份正文。
+    // 一次只处理一页，长会话排到队尾继续，不阻塞其他会话和展示窗口。
     flush(chatId) {
         if (this.inFlight.has(chatId)) return this.inFlight.get(chatId);
         if (!this.pending.delete(chatId)) return;
-        const task = this.advance(chatId).catch(() => {
-            // 保留最后成功提交的水位，下次 WS 消息或重连继续；不阻塞其他会话。
+        const epoch = this.epoch;
+        const revision = this.revisions.get(chatId);
+        const current = () => this.storage && this.online() && this.hasChat(chatId)
+            && this.epoch === epoch && this.revisions.get(chatId) === revision;
+        const task = this.advance(chatId, current, this.audits.delete(chatId)).then(() => {
+            if (current()) this.failures.delete(chatId);
+        }).catch(() => {
+            if (!current()) return;
+            const delay = Math.min(60000, (this.failures.get(chatId) || 1000) * 2);
+            this.failures.set(chatId, delay);
+            if (delay >= 8000 && !this.warned) {
+                this.warned = true;
+                this.warn('部分会话同步未完成，将自动重试，请检查网络和服务端版本');
+            }
+            clearTimeout(this.wakeups.get(chatId));
+            this.wakeups.delete(chatId);
+            this.wake(chatId, delay);
         }).finally(() => {
             if (this.inFlight.get(chatId) === task) this.inFlight.delete(chatId);
         });
@@ -189,31 +239,51 @@ export class MessageCache {
         return task;
     }
 
-    async advance(chatId) {
-        const revision = this.revisions.get(chatId);
-        const current = () => this.storage && this.hasChat(chatId) && this.revisions.get(chatId) === revision;
+    async advance(chatId, current, audit) {
+        if (!current()) return;
         const local = await this.access((storage) => storage.page(chatId, { limit: 1 }));
         if (!current() || !local) return;
-        if (local.head === '0') {
-            // 新账号只初始化最近一页，不遍历整个会话历史。
-            await this.page(chatId, { limit: 20, silent: true });
-            return;
-        }
-        let after = local.head;
-        while (current()) {
-            const response = await syncHistory({ chatId, afterChatSeq: after, limit: 100 }, true);
-            if (!current()) return;
-            const page = unpack(response, chatId, [], null, after, 100);
-            if (!page.records.length) {
-                // Redis 分配序号与 Mongo 落库并非同一事务。较小序号可能晚到，回看最近页补漏。
-                await this.page(chatId, { limit: 20, silent: true });
+        const { head: after, count } = local;
+        const limit = 100;
+        const cached = await this.access((storage) => storage.page(chatId, { after, limit }));
+        if (!current() || !cached) return;
+        if (cached.head !== after || cached.count !== count) return this.schedule(chatId, true);
+        const verifyPrefix = audit && BigInt(after) > BigInt(count);
+        const response = await syncHistory({ chatId, afterChatSeq: after, limit,
+            knownMessageIds: cached.records.map((item) => item.messageId), verifyPrefix }, true);
+        if (!current()) return;
+        const { records, hasMore } = unpack(response, chatId, cached.records, null, after, limit);
+        const next = records.at(-1)?.chatSeq || after;
+        const processed = count + records.length;
+        if (!Number.isSafeInteger(processed)) throw new Error('消息同步计数越界');
+        // 正序处理条数与实际提交数比较，而非与序号比较。普通跳号不会触发重扫。
+        if (!hasMore && verifyPrefix) {
+            if (typeof response.prefixCount !== 'string' || !/^\d+$/.test(response.prefixCount)) {
+                throw new Error('服务端未返回同步核对结果');
+            }
+            if (BigInt(response.prefixCount) !== BigInt(processed)) {
+                const reset = await this.access((storage) => storage.reset(chatId, after, count));
+                if (!current()) return;
+                if (reset) this.repairs.add(chatId);
+                this.schedule(chatId, true);
                 return;
             }
-            await this.access((storage) => storage.save(chatId, page.records, { after }));
-            if (!current()) return;
-            this.onPage?.(chatId, page.records);
-            if (!page.hasMore) return;
-            after = page.records.at(-1).chatSeq;
         }
+        if (records.length) {
+            // 两个库不能共享事务：先幂等提交收件与 ACK 队列，再原子提交历史页和断点。
+            if (!await this.onPage(chatId, records)) throw new Error('收件事务未提交');
+            if (!current()) return;
+            const saved = await this.access((storage) => storage.save(chatId, records, { after, count }));
+            if (!current()) return;
+            if (!saved) return this.schedule(chatId, true);
+            this.onCommitted(chatId, records);
+        }
+        if (hasMore) return this.schedule(chatId, audit);
+        // 连续正整数前缀不可能再插入更小的唯一序号；有空洞的前缀必须持续核对，不能仅回看最近一页。
+        if (BigInt(next) > BigInt(processed)) {
+            if (!verifyPrefix && !this.wakeups.has(chatId)) return this.schedule(chatId, true);
+            this.wake(chatId, 60000);
+        }
+        if (this.repairs.delete(chatId)) this.onRepair(chatId);
     }
 }

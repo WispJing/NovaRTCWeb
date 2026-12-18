@@ -5,12 +5,12 @@ mod rollback;
 mod updater;
 mod verify;
 
-pub use assets::cache_policy;
+pub use assets::{cache_policy, install};
 use manifest::{Manifest, Source};
 use rollback::Session;
 use serde::{Deserialize, Serialize};
 use std::time::{Duration, Instant};
-use tauri::{AppHandle, Context, Manager, WebviewWindow, Wry};
+use tauri::{App, AppHandle, Assets, Manager, WebviewWindow, Wry};
 
 #[derive(Clone, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -58,39 +58,42 @@ impl WebUpdate {
     }
 }
 
-pub fn prepare(context: &mut Context<Wry>, data_dir: &std::path::Path) -> WebUpdate {
-    let shell = context.package_info().version.clone();
+fn prepare(
+    app: &App<Wry>,
+    data_dir: &std::path::Path,
+    builtin_assets: &dyn Assets<Wry>,
+) -> (WebUpdate, Option<assets::WebAssets>) {
+    let shell = app.package_info().version.clone();
     let mut update = WebUpdate {
         shell_version: shell.to_string(),
         active: Release { release_id: 0, web_version: "未知".into(), description: String::new() },
         session: None,
     };
     if tauri::is_dev() {
-        return update;
+        return (update, None);
     }
     // 缺失内置基准时禁止更新，不能猜测为 0 再让历史包覆盖新壳。
-    let Some(builtin) = context.assets().get(&"web-version.json".into())
+    let Some(builtin) = builtin_assets.get(&"web-version.json".into())
         .and_then(|bytes| serde_json::from_slice::<Release>(&bytes).ok()) else {
         eprintln!("Missing embedded web version; using built-in assets only");
-        return update;
+        return (update, None);
     };
     update.active = builtin;
-    let result = Source::configured(&context.config().identifier, shell).and_then(|source| {
+    let result = Source::configured(&app.config().identifier, shell).and_then(|source| {
         source.map(|source| Session::start(source, update.active.release_id, data_dir)).transpose()
     });
     match result {
         Ok(Some((session, selected))) => {
-            if let Some((version, assets)) = selected {
-                // 无可用整包时根本不替换内置 provider，外部包也不会逐文件借用内置资源。
-                context.set_assets(Box::new(assets));
-                update.active = version;
-            }
             update.session = Some(session);
+            if let Some((version, assets)) = selected {
+                update.active = version;
+                return (update, Some(assets));
+            }
         }
         Ok(None) => {}
         Err(error) => eprintln!("Web update disabled; using built-in assets: {error}"),
     }
-    update
+    (update, None)
 }
 
 pub fn watch_trial(app: &AppHandle) {

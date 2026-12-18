@@ -50,7 +50,23 @@ pub fn run() {
             return;
         }
     };
-    let builder = tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    // 首个插件先拦截重复启动，避免创建第二个 WebView、托盘和全局快捷键。
+    #[cfg(desktop)]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _, _| {
+        #[cfg(target_os = "windows")]
+        tray::open_main(app);
+        #[cfg(not(target_os = "windows"))]
+        {
+            use tauri::Manager;
+            if let Some(window) = app.get_webview_window("main") {
+                if let Err(error) = window.show().and_then(|_| window.unminimize()).and_then(|_| window.set_focus()) {
+                    eprintln!("Open NovaRTC main window: {error}");
+                }
+            }
+        }
+    }));
+    let builder = builder
         .manage(message_store::MessageStore::default())
         .plugin(tauri_plugin_audio_recorder::init())
         .plugin(tauri_plugin_fs::init());
@@ -150,7 +166,7 @@ pub fn run() {
     let context = tauri::generate_context!();
     // Windows 主窗口需在 setup 中绑定下载回调，保留原配置但不重复创建。
     #[cfg(target_os = "windows")]
-    let (builder, context) = {
+    let context = {
         let mut context = context;
         if let Some(main) = context.config_mut().app.windows.iter_mut().find(|window| window.label == "main") {
             main.create = false;
@@ -158,8 +174,7 @@ pub fn run() {
         // Tauri 的配置、消息库、缓存、日志以及所有窗口默认的 WebView2 数据均跟随此根目录。
         context.config_mut().app.app_directories_override =
             Some(tauri::utils::config::AppDirectoriesOverride::Root(data_dir.clone()));
-        let update = web_update::prepare(&mut context, &data_dir);
-        (builder.manage(update), context)
+        web_update::install(context, data_dir)
     };
     builder.run(context)
         .expect("error while running tauri application");

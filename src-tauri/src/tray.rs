@@ -174,16 +174,21 @@ pub async fn hide_main(window: WebviewWindow) -> Result<bool, String> {
     Ok(true)
 }
 
-fn open_main(app: &AppHandle) {
+pub fn open_main(app: &AppHandle) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        let (Some(icons), Some(window)) = (app.try_state::<TrayIcons>(), app.get_webview_window("main")) else {
+        let Some(window) = app.get_webview_window("main") else {
             return;
         };
-        let _visibility = icons.visibility.lock().await;
+        // 重复启动也走此入口；托盘初始化失败时仍可唤起主窗口。
+        let icons = app.try_state::<TrayIcons>();
+        let _visibility = match &icons {
+            Some(icons) => Some(icons.visibility.lock().await),
+            None => None,
+        };
         // 恢复同一个 WebView，保留登录态、聊天连接和当前页面。
         let result = window.show().and_then(|_| {
-            if icons.hidden_to_tray.swap(false, std::sync::atomic::Ordering::Relaxed) {
+            if icons.as_ref().is_some_and(|icons| icons.hidden_to_tray.swap(false, std::sync::atomic::Ordering::Relaxed)) {
                 if let Err(error) = window.emit_to("main", "tray-main-shown", ()) {
                     eprintln!("Notify NovaRTC main window restored from tray: {error}");
                 }
@@ -191,7 +196,7 @@ fn open_main(app: &AppHandle) {
             window.unminimize()
         }).and_then(|_| window.set_focus());
         if let Err(error) = result {
-            eprintln!("Open NovaRTC from tray: {error}");
+            eprintln!("Open NovaRTC main window: {error}");
         }
     });
 }

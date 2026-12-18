@@ -1,6 +1,54 @@
 //! 只从这次进程选中的内存表取资源。Tauri 协议层保留原 URL、CSP 响应头及 IPC 来源。
-use std::{borrow::Cow, collections::HashMap};
-use tauri::{http, utils::assets::{AssetKey, AssetsIter, CspHash}, Assets, Wry};
+use std::{borrow::Cow, collections::HashMap, path::PathBuf, sync::OnceLock};
+use tauri::{http, utils::assets::{AssetKey, AssetsIter, CspHash}, App, Assets, Context, Manager, Wry};
+
+// 插件初始化后、主窗创建前才选择整包，重复启动的进程不参与更新锁竞争和试用判定。
+struct StartupAssets {
+    builtin: Box<dyn Assets<Wry>>,
+    selected: OnceLock<Option<WebAssets>>,
+    data_dir: PathBuf,
+}
+
+pub fn install(mut context: Context<Wry>, data_dir: PathBuf) -> Context<Wry> {
+    context.assets = Box::new(StartupAssets {
+        builtin: context.assets,
+        selected: OnceLock::new(),
+        data_dir,
+    });
+    context
+}
+
+impl StartupAssets {
+    fn active(&self) -> &dyn Assets<Wry> {
+        match self.selected.get() {
+            Some(Some(assets)) => assets,
+            _ => self.builtin.as_ref(),
+        }
+    }
+}
+
+impl Assets<Wry> for StartupAssets {
+    fn setup(&self, app: &App<Wry>) {
+        self.selected.get_or_init(|| {
+            self.builtin.setup(app);
+            let (update, selected) = super::prepare(app, &self.data_dir, self.builtin.as_ref());
+            app.manage(update);
+            selected
+        });
+    }
+
+    fn get(&self, key: &AssetKey) -> Option<Cow<'_, [u8]>> {
+        self.active().get(key)
+    }
+
+    fn iter(&self) -> Box<AssetsIter<'_>> {
+        self.active().iter()
+    }
+
+    fn csp_hashes(&self, key: &AssetKey) -> Box<dyn Iterator<Item = CspHash<'_>> + '_> {
+        self.active().csp_hashes(key)
+    }
+}
 
 pub struct WebAssets(pub HashMap<String, Vec<u8>>);
 

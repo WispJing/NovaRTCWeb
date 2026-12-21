@@ -1,7 +1,8 @@
 <script setup>
 // 页内面板与独立窗口共用的快照视图；由宿主提供分页、撤回和定位，不加载登录态或聊天 Store。
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
-import { Button, Checkbox, Image, Input, Notification, Select } from 'animal-island-vue';
+import { Button, Checkbox, Input, Notification, Select } from 'animal-island-vue';
+import ManagerThumbnail from './ManagerThumbnail.vue';
 import AiAvatar from '@/components/animal/AiAvatar.vue';
 import { useVirtualMessages } from './useVirtualMessages.js';
 import { pendingFeature } from '@/utils/pending.js';
@@ -12,6 +13,9 @@ const props = defineProps({
     chatId: { type: String, default: '' },
     standalone: { type: Boolean, default: false },
     loadSnapshot: { type: Function, required: true },
+    loadImage: { type: Function, required: true },
+    canUseImage: { type: Function, default: null },
+    mediaEpoch: { type: Number, default: 0 },
     locateMessage: { type: Function, default: null },
     recalledIds: { type: Array, default: () => [] },
     // 宿主增量推送的新消息，按到达顺序传入；分页与实时事件可能重叠，统一按 messageId 去重。
@@ -193,7 +197,7 @@ function exportSelected() {
 }
 
 function showImage(message) {
-    return !!message.imageUrl && (message.type === 'image' || message.type === 'textAndImage');
+    return !!message.messageId && (message.type === 'image' || message.type === 'textAndImage');
 }
 </script>
 
@@ -241,15 +245,11 @@ function showImage(message) {
                             </div>
                             <div v-if="!showImage(message) || message.text" class="message-manager__content">{{ showImage(message) ? message.text : summary(message) }}</div>
                             <div v-if="showImage(message)" class="message-manager__image">
-                                <Image
-                                    :key="message.imageUrl"
-                                    :src="message.imageUrl"
-                                    :alt="message.imageDescription || '聊天图片'"
-                                    :width="112"
-                                    :height="80"
-                                    color="default"
-                                    :preview="false"
-                                    lazy
+                                <ManagerThumbnail
+                                    :message="message"
+                                    :load-image="loadImage"
+                                    :enabled="!canUseImage || canUseImage(message)"
+                                    :media-epoch="mediaEpoch"
                                 />
                             </div>
                         </div>

@@ -11,9 +11,10 @@ export function createMessageWindow() {
         completeLocate: (sessionId, requestId, located) => callNative('complete_message_manager_locate', {
             sessionId, requestId, located,
         }),
-        subscribe: ({ onPage, onLocate, onClosed }) => listenAll({
+        subscribe: ({ onPage, onLocate, onThumbnail, onClosed }) => listenAll({
             'message-manager:page-request': onPage,
             'message-manager:locate-request': onLocate,
+            'message-manager:thumbnail-request': onThumbnail,
             'message-manager:closed': onClosed,
         }, { target: 'main' }),
     };
@@ -21,6 +22,7 @@ export function createMessageWindow() {
 
 export function createMessageWindowClient(sessionId) {
     const pending = new Map();
+    const thumbnails = new Map();
     let sequence = 0;
     let connected = false;
 
@@ -39,11 +41,14 @@ export function createMessageWindowClient(sessionId) {
             if (payload.kind === 'recalls') onRecalls(payload.messageIds);
             else if (payload.kind === 'messages' && Array.isArray(payload.records)) onMessages(payload.records);
             else if (payload.kind === 'page') settle(payload.requestId, payload.page);
+            else if (payload.kind === 'thumbnail') thumbnails.get(payload.requestId)?.receive(payload.data);
+            else if (payload.kind === 'thumbnail-invalidated') thumbnails.get(payload.requestId)?.invalidate();
             else settle(payload.requestId, null, new PlatformError('UNAVAILABLE', '历史消息加载失败'));
         }, { target: 'message-manager' });
         connected = true;
         return () => {
             connected = false;
+            thumbnails.forEach((entry) => entry.cancel());
             for (const id of pending.keys()) settle(id, null, new PlatformError('UNAVAILABLE', '窗口已关闭'));
             return unsubscribe();
         };
@@ -63,6 +68,37 @@ export function createMessageWindowClient(sessionId) {
         });
     }
 
+    // 独立窗不接收原地址。结果交付后保留轻量订阅，主窗授权变化时立即通知组件释放。
+    function loadImage({ messageId }, { signal, onInvalidate }) {
+        if (!connected || signal.aborted) return null;
+        const requestId = createWindowSessionId();
+        const request = (id) => callNative('request_message_manager_thumbnail', { sessionId, requestId, messageId: id });
+        return new Promise((resolve) => {
+            function cancel() {
+                if (!thumbnails.delete(requestId)) return;
+                signal.removeEventListener('abort', cancel);
+                resolve(null);
+                // 先等待订阅命令送达，避免快速滚动时取消先于订阅。
+                sent.then(() => request(null)).catch(() => {});
+            }
+            function receive(data) {
+                if (typeof data !== 'string' || data.length > 65536 || !/^data:image\/(webp|png);base64,/.test(data)) {
+                    return resolve(null);
+                }
+                try {
+                    const bytes = Uint8Array.from(atob(data.split(',')[1]), (char) => char.charCodeAt(0));
+                    resolve(new Blob([bytes], { type: data.slice(5, data.indexOf(';')) }));
+                } catch {
+                    resolve(null);
+                }
+            }
+            thumbnails.set(requestId, { receive, cancel, invalidate: onInvalidate });
+            signal.addEventListener('abort', cancel, { once: true });
+            const sent = request(messageId);
+            sent.catch(cancel);
+        });
+    }
+
     async function locateMessage(messageId) {
         if (!connected || typeof messageId !== 'string' || !messageId) return false;
         const located = await callNative('request_message_manager_locate', { sessionId, messageId });
@@ -72,6 +108,6 @@ export function createMessageWindowClient(sessionId) {
     return {
         show: () => callNative('show_message_manager', { sessionId }),
         close: () => callNative('close_message_manager', { sessionId }),
-        subscribe, loadPage, locateMessage,
+        subscribe, loadPage, loadImage, locateMessage,
     };
 }

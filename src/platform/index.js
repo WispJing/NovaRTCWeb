@@ -28,6 +28,7 @@ async function loadPlatform() {
         standaloneMessageWindow: !!adapter.messageWindow?.open,
         standaloneImageWindow: !!adapter.imageWindow?.open,
         localMessageCache: !!adapter.messageCache,
+        localMediaCache: !!adapter.mediaCache,
         inbox: !!adapter.inbox,
         outbox: !!adapter.outbox,
         clipboardWrite: !!adapter.clipboard,

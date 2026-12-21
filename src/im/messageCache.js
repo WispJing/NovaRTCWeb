@@ -143,7 +143,8 @@ export class MessageCache {
             if (!current()) return null;
             if (Array.isArray(page?.records) && (!page.chatId || page.chatId === chatId)
                 && page.records.every((record) => record?.chatId === chatId && record.messageId)) {
-                this.onPage(chatId, page.records).catch(() => {});
+                // 仅交回本次请求的连接版本。历史存储降级不等于聊天断线。
+                this.onPage(chatId, page.records, options.connection).catch(() => {});
             }
             return page;
         };

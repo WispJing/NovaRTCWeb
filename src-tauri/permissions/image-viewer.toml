@@ -1,13 +1,13 @@
 # 权限按真实窗口区分，命令内部再核对窗口会话和快照版本。
 [[permission]]
 identifier = "allow-image-viewer-main"
-description = "主窗探测、创建并更新图片预览窗口"
-commands.allow = ["image_viewer_supported", "open_image_viewer", "publish_image_viewer"]
+description = "主窗探测、创建、更新预览窗口并应答已授权图片请求"
+commands.allow = ["image_viewer_supported", "open_image_viewer", "publish_image_viewer", "respond_image_viewer_media"]
 
 [[permission]]
 identifier = "allow-image-viewer-client"
-description = "预览窗报告就绪及快照渲染完成"
-commands.allow = ["image_viewer_ready", "image_viewer_applied"]
+description = "预览窗报告就绪、确认快照及请求或取消当前快照中的图片"
+commands.allow = ["image_viewer_ready", "image_viewer_applied", "request_image_viewer_media", "cancel_image_viewer_media"]
 
 [[permission]]
 identifier = "allow-image-viewer-close"

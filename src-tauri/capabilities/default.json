@@ -14,14 +14,14 @@
         "core:window:allow-start-dragging",
         "core:window:allow-set-title",
         "allow-message-cache",
+        "allow-media-cache",
         "allow-web-update",
         "allow-screenshot-main",
         "audio-recorder:default",
         {
             "identifier": "fs:allow-read-file",
             "allow": [
-                { "path": "$TEMP/**" },
-                { "path": "$APPLOCALDATA/**" }
+                { "path": "$TEMP/**" }
             ]
         }
     ]

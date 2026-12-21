@@ -54,6 +54,7 @@ async function close() {
                 open
                 standalone
                 :load-snapshot="messageWindow.loadPage"
+                :load-image="messageWindow.loadImage"
                 :locate-message="messageWindow.locateMessage"
                 :recalled-ids="recalledIds"
                 :live-records="liveRecords"

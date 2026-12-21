@@ -156,7 +156,7 @@ watch(
     () => (chatStore.messagesByChat[props.chatId] || []).map((message) => message.messageId || ''),
     () => {
         if (!managerLiveCursor || managerLiveCursor.chatId !== props.chatId) return;
-        const records = readManagerLiveRecords(chatStore, managerLiveCursor, false);
+        const records = readManagerLiveRecords(chatStore, managerLiveCursor);
         if (records.length) managerLiveRecords.value = [...managerLiveRecords.value, ...records];
     },
     { flush: 'sync' },
@@ -217,8 +217,8 @@ async function send() {
         const result = await uploadFile(file, 'image');
         // 上传开始时绑定目标，切换会话后仍发往原会话，不清除新会话草稿。
         if (!isCurrentAuth(auth)) return;
-        if (messageText) chatStore.sendTextImage(messageText, result.url, chatId, replyMessageId, mentions);
-        else chatStore.sendImage(result.url, chatId, replyMessageId);
+        if (messageText) chatStore.sendTextImage(messageText, result.url, chatId, replyMessageId, mentions, file);
+        else chatStore.sendImage(result.url, chatId, replyMessageId, file);
         if (revision === draftRevision && chatId === props.chatId) {
             text.value = '';
             clearMentionDraft();
@@ -314,7 +314,7 @@ async function uploadAndSend(file, bizType, duration = 0) {
             contentType: file.type || '',
             duration,
             replyMessageId,
-        }, chatId);
+        }, chatId, file);
         if (revision === draftRevision && chatId === props.chatId && props.replyTo?.messageId === replyMessageId) {
             emit('cancel-reply');
         }
@@ -631,6 +631,9 @@ function addDraftImage(file) {
             :chat-id="chatId"
             :locate-message="locateMessage"
             :load-snapshot="loadManagerSnapshot"
+            :load-image="chatStore.getMediaBlob"
+            :can-use-image="chatStore.canUseMedia"
+            :media-epoch="chatStore.mediaEpoch"
             :recalled-ids="chatStore.recalledMessageIdsByChat[chatId]"
             :live-records="managerLiveRecords"
             @close="messageManagerOpen = false"

@@ -5,20 +5,17 @@ import { normalizeHistory } from '@/im/messageCodec.js';
 import { getPlatform } from '@/platform/index.js';
 import { getToken } from '@/utils/storage.js';
 
-function managerRecord(item, standalone, timestamp = item.timestamp) {
-    const time = Number.isFinite(timestamp) ? timestamp : null;
-    if (!standalone) return { ...item, timestamp: time };
+// 只在发布边界裁剪消息，资源定位信息始终留在主窗。
+function displayRecord(item) {
     const recalled = item.type === 'recall';
-    const hasImage = item.type === 'image' || item.type === 'textAndImage';
     return {
         messageId: item.messageId,
         type: item.type,
         text: recalled ? '' : item.text,
-        imageUrl: hasImage && /^https?:\/\//i.test(item.imageUrl || '') ? item.imageUrl : '',
         imageDescription: recalled ? '' : item.imageDescription,
         fileName: recalled ? '' : item.fileName,
         sender: item.sender ? { ...item.sender } : null,
-        timestamp: time,
+        timestamp: item.timestamp,
     };
 }
 
@@ -36,7 +33,7 @@ export function createManagerLiveCursor(chatStore, chatId) {
 }
 
 // 返回尚未同步的已确认消息（按 Store 中的先后顺序）。没有正式 ID 的发送中消息不进入管理器。
-export function readManagerLiveRecords(chatStore, cursor, standalone) {
+export function readManagerLiveRecords(chatStore, cursor) {
     const list = chatStore.messagesByChat[cursor.chatId] || [];
     if (!cursor.anchorId) {
         const confirmed = list.filter((item) => item.messageId);
@@ -79,7 +76,7 @@ export function readManagerLiveRecords(chatStore, cursor, standalone) {
         const item = list[index];
         if (!item?.messageId || cursor.deliveredIds.has(item.messageId)) continue;
         cursor.deliveredIds.add(item.messageId);
-        records.push(managerRecord(item, standalone));
+        records.push({ ...item, timestamp: Number.isFinite(item.timestamp) ? item.timestamp : null });
     }
     if (!cursor.anchorId && records.length) cursor.anchorId = records.at(-1).messageId;
     return records;
@@ -90,15 +87,31 @@ export async function loadManagerPage(chatStore, chatId, before, isCurrent) {
     // 合并撤回会更新 Store，必须先丢弃已关闭、切换账号或切换会话前的请求。
     if (!isCurrent()) return null;
     if (!page || !chatStore.findChat(chatId)) throw new Error('会话已失效');
-    const { standaloneMessageWindow } = getPlatform().capabilities;
     const records = (page.records || []).filter((record) => record.chatId === chatId).map((record) => {
         const item = chatStore.applyKnownRecall(normalizeHistory(record));
         const timestamp = record.serverTime ? item.timestamp : null;
         // 页内定位可按上界重取原页。跨窗只发送展示字段，定位上界由主窗单独保存。
-        const message = managerRecord(item, standaloneMessageWindow, timestamp);
-        return standaloneMessageWindow ? message : { ...message, pageBefore: before };
+        return { ...item, timestamp: Number.isFinite(timestamp) ? timestamp : null, pageBefore: before };
     });
     return { records, nextBeforeChatSeq: page.nextBeforeChatSeq, hasMore: !!page.hasMore };
+}
+
+// 独立窗只展示 112×80 的缩略图。以双倍尺寸重编码并保留透明通道，不跨窗传原件。
+async function thumbnail(blob, signal) {
+    if (signal.aborted) return '';
+    const bitmap = await createImageBitmap(blob);
+    try {
+        if (signal.aborted) return '';
+        const canvas = document.createElement('canvas');
+        const scale = Math.min(1, 224 / bitmap.width, 160 / bitmap.height);
+        canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+        canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+        canvas.getContext('2d').drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+        const data = canvas.toDataURL('image/webp', 0.8);
+        return data.length <= 65536 ? data : '';
+    } finally {
+        bitmap.close();
+    }
 }
 
 export function useMessageManagerWindow(chatStore, userStore, onLocate) {
@@ -107,6 +120,7 @@ export function useMessageManagerWindow(chatStore, userStore, onLocate) {
     let opening = false;
     let pendingChatId = null;
     let disposed = false;
+    let decoding = Promise.resolve();
 
     function isCurrent(session) {
         return !!session && !session.onDetached && active.value === session && userStore.token === session.token && getToken() === session.token;
@@ -115,6 +129,7 @@ export function useMessageManagerWindow(chatStore, userStore, onLocate) {
     function detach() {
         const session = active.value;
         active.value = null;
+        session?.thumbnails.forEach((cancel) => cancel());
         session?.onDetached?.();
         session?.unsubscribe?.();
         return session;
@@ -134,18 +149,75 @@ export function useMessageManagerWindow(chatStore, userStore, onLocate) {
         }
     }
 
+    function remember(session, records, before) {
+        if (!isCurrent(session)) return;
+        for (const item of records) {
+            const { messageId, imageUrl, type, chatId } = item;
+            if (typeof messageId !== 'string' || !messageId) continue;
+            session.deliveredPages.set(messageId, before);
+            if (chatId === session.chatId && (type === 'image' || type === 'textAndImage')) {
+                session.images.set(messageId, { messageId, chatId, type, imageUrl });
+            }
+        }
+    }
+
+    async function requestThumbnail({ sessionId, requestId, messageId }) {
+        const session = active.value;
+        if (!isCurrent(session) || session.id !== sessionId) return;
+        const jobs = session.thumbnails;
+        if (!messageId) return jobs.get(requestId)?.();
+        const send = (kind, data = '') => messageWindow.publish(sessionId, { kind, requestId, data }).catch(() => {});
+        if (jobs.has(requestId) || jobs.size >= 32) return send('thumbnail');
+        const controller = new AbortController();
+        const { signal } = controller;
+        let stop;
+        const cancel = () => {
+            clearTimeout(timer);
+            controller.abort();
+            stop?.();
+            jobs.delete(requestId);
+        };
+        const timer = setTimeout(cancel, 30000);
+        jobs.set(requestId, cancel);
+        // 子窗可能比发布成功回执更早请求。只接受当前会话已成功下发的消息。
+        if (!session.images.has(messageId)) await Promise.all(session.publications);
+        if (signal.aborted || !isCurrent(session)) return;
+        const item = session.images.get(messageId);
+        if (!item) {
+            cancel();
+            return send('thumbnail');
+        }
+        // 只在可见期间监听这条授权；断线、撤回、重新核对均让子窗释放旧地址并重新申请。
+        const allowed = () => chatStore.canUseMedia(item);
+        stop = watch([() => chatStore.mediaEpoch, allowed], () => {
+            cancel();
+            if (isCurrent(session)) send('thumbnail-invalidated');
+        }, { flush: 'sync' });
+        let data = '';
+        try {
+            if (allowed()) {
+                const blob = await chatStore.getMediaBlob(item, { signal });
+                if (signal.aborted || !isCurrent(session)) return;
+                // 下载共用缓存队列，额外串行化原图解码，避免大图同时占用多份位图内存。
+                const task = decoding.then(() => thumbnail(blob, signal));
+                decoding = task.then(() => {}, () => {});
+                data = await task;
+            }
+        } catch {
+            // 不向子窗泄露下载地址或内部错误。
+        }
+        clearTimeout(timer);
+        if (!signal.aborted && isCurrent(session)) send('thumbnail', allowed() ? data : '');
+    }
+
     function collectLive() {
         const session = active.value;
         if (!isCurrent(session)) return;
-        const records = readManagerLiveRecords(chatStore, session.liveCursor, true);
+        const records = readManagerLiveRecords(chatStore, session.liveCursor);
         if (!records.length) return;
         session.liveRecords.push(...records);
-        const publication = messageWindow.publish(session.id, { kind: 'messages', records }).then(() => {
-            if (!isCurrent(session)) return;
-            for (const { messageId } of records) {
-                if (typeof messageId === 'string' && messageId) session.deliveredPages.set(messageId, null);
-            }
-        }).catch(() => {});
+        const publication = messageWindow.publish(session.id, { kind: 'messages', records: records.map(displayRecord) })
+            .then(() => remember(session, records, null)).catch(() => {});
         session.publications.add(publication);
         publication.finally(() => session.publications.delete(publication));
     }
@@ -155,6 +227,7 @@ export function useMessageManagerWindow(chatStore, userStore, onLocate) {
         if (!isCurrent(session) || session.id !== sessionId || session.loading) return;
         session.loading = true;
         let message;
+        let records;
         try {
             const page = await loadManagerPage(chatStore, session.chatId, beforeChatSeq, () => isCurrent(session));
             if (!page) return;
@@ -163,7 +236,8 @@ export function useMessageManagerWindow(chatStore, userStore, onLocate) {
                 const live = session.liveRecords.filter((item) => item.messageId && !seen.has(item.messageId));
                 if (live.length) page.records = [...live.slice().reverse(), ...page.records];
             }
-            message = { kind: 'page', requestId, page: { ...page, chatTitle: session.chatTitle } };
+            records = page.records;
+            message = { kind: 'page', requestId, page: { ...page, records: records.map(displayRecord), chatTitle: session.chatTitle } };
         } catch {
             message = { kind: 'error', requestId };
         } finally {
@@ -171,11 +245,7 @@ export function useMessageManagerWindow(chatStore, userStore, onLocate) {
         }
         if (!isCurrent(session)) return;
         const publication = messageWindow.publish(session.id, message).then(() => {
-            if (message.kind !== 'page' || !isCurrent(session)) return;
-            for (const { messageId } of message.page.records) {
-                // 仅信任主窗实际发出的分页上界，不接受子窗传入任意会话或定位游标。
-                if (typeof messageId === 'string' && messageId) session.deliveredPages.set(messageId, beforeChatSeq);
-            }
+            if (message.kind === 'page') remember(session, records, beforeChatSeq);
         }).catch(() => {});
         session.publications.add(publication);
         await publication;
@@ -247,6 +317,8 @@ export function useMessageManagerWindow(chatStore, userStore, onLocate) {
             token: userStore.token,
             loading: false,
             deliveredPages: new Map(),
+            images: new Map(),
+            thumbnails: new Map(),
             publications: new Set(),
             liveCursor: createManagerLiveCursor(chatStore, chatId),
             liveRecords: [],
@@ -254,7 +326,7 @@ export function useMessageManagerWindow(chatStore, userStore, onLocate) {
         active.value = session;
         try {
             if (creating) {
-                const unsubscribe = await messageWindow.subscribe({ onPage: reply, onLocate: locate, onClosed });
+                const unsubscribe = await messageWindow.subscribe({ onPage: reply, onLocate: locate, onThumbnail: requestThumbnail, onClosed });
                 if (active.value !== session) return unsubscribe();
                 session.unsubscribe = unsubscribe;
             }

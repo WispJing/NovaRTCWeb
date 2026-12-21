@@ -1,0 +1,5 @@
+# 仅向主窗口开放受限媒体缓存，不向预览窗、消息管理器或截图窗开放文件系统。
+[[permission]]
+identifier = "allow-media-cache"
+description = "主窗口按账号读写和清理媒体缓存及消息引用"
+commands.allow = ["media_cache_supported", "media_cache_get", "media_cache_put", "media_cache"]

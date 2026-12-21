@@ -6,6 +6,7 @@
     "windows": ["message-manager"],
     "permissions": [
         "allow-message-manager-page",
+        "allow-message-manager-thumbnail",
         "allow-message-manager-locate",
         "allow-message-manager-show",
         "allow-message-manager-close",

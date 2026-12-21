@@ -7,6 +7,8 @@ use tauri::{Manager, WebviewWindow};
 
 #[cfg(desktop)]
 pub mod inbox;
+#[cfg(target_os = "windows")]
+pub mod media;
 #[cfg(desktop)]
 pub mod outbox;
 

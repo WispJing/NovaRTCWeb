@@ -1,6 +1,6 @@
 <script setup>
 // 多图缩略图条：当前项高亮并自动滚动到可视区域中央，纵向滚轮转换为横向滚动。
-// 缩略图使用原生懒加载，避免打开预览时一次性请求整段历史图片；加载失败时保留占位。
+// 按实际进入横向视口的按钮上报 key，不能提前解析整段历史图片。
 
 import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import ImageViewerIcon from './ImageViewerIcon.vue';
@@ -10,11 +10,12 @@ const props = defineProps({
     activeIndex: { type: Number, default: 0 },
 });
 
-const emit = defineEmits(['select']);
+const emit = defineEmits(['select', 'visible']);
 
 const stripRef = ref(null);
 let resizeObserver;
-const failedKeys = ref(new Set());
+let intersectionObserver;
+const failedUrls = ref(new Map());
 
 function prefersReducedMotion() {
     return typeof window.matchMedia === 'function'
@@ -34,12 +35,21 @@ async function centerActive(behavior = 'smooth') {
     });
 }
 
-function onThumbnailError(key) {
-    failedKeys.value.add(key);
-}
-
-function onThumbnailLoad(key) {
-    failedKeys.value.delete(key);
+function observeThumbnails() {
+    intersectionObserver?.disconnect();
+    const strip = stripRef.value;
+    if (!strip || typeof IntersectionObserver !== 'function') return;
+    const visible = new Set();
+    intersectionObserver = new IntersectionObserver((entries, observer) => {
+        if (observer !== intersectionObserver) return;
+        for (const entry of entries) {
+            const key = entry.target.dataset.viewerKey;
+            if (entry.isIntersecting) visible.add(key);
+            else visible.delete(key);
+        }
+        emit('visible', [...visible]);
+    }, { root: strip });
+    for (const button of strip.children) intersectionObserver.observe(button);
 }
 
 function onStripWheel(event) {
@@ -54,22 +64,28 @@ function onStripWheel(event) {
 
 onMounted(() => {
     void centerActive('auto');
+    observeThumbnails();
     if (typeof ResizeObserver === 'function') {
         resizeObserver = new ResizeObserver(() => centerActive('auto'));
         resizeObserver.observe(stripRef.value);
     }
 });
 
-onBeforeUnmount(() => resizeObserver?.disconnect());
+onBeforeUnmount(() => {
+    resizeObserver?.disconnect();
+    intersectionObserver?.disconnect();
+    intersectionObserver = null;
+});
 
 watch(() => props.activeIndex, () => {
     void centerActive('smooth');
 });
 
 watch(() => props.images, () => {
-    failedKeys.value = new Set();
+    failedUrls.value.clear();
     void centerActive('auto');
-});
+    observeThumbnails();
+}, { flush: 'post' });
 </script>
 
 <template>
@@ -86,23 +102,24 @@ watch(() => props.images, () => {
                 class="image-viewer-thumbnails__item"
                 :class="{ 'image-viewer-thumbnails__item--active': index === activeIndex }"
                 :data-viewer-thumbnail="index"
+                :data-viewer-key="image.key"
                 :aria-label="`查看第 ${index + 1} 张${image.imageDescription ? `：${image.imageDescription}` : ''}`"
                 :aria-current="index === activeIndex ? 'true' : undefined"
                 @click="emit('select', index)"
             >
                 <span class="image-viewer-thumbnails__placeholder" aria-hidden="true">
-                    <ImageViewerIcon v-if="failedKeys.has(image.key)" name="image" :size="18" />
+                    <ImageViewerIcon v-if="image.failed || failedUrls.get(image.key) === image.imageUrl" name="image" :size="18" />
                 </span>
                 <img
-                    v-if="!failedKeys.has(image.key)"
+                    v-if="image.imageUrl && failedUrls.get(image.key) !== image.imageUrl"
                     class="image-viewer-thumbnails__img"
                     :src="image.imageUrl"
                     alt=""
                     loading="lazy"
                     decoding="async"
                     draggable="false"
-                    @load="onThumbnailLoad(image.key)"
-                    @error="onThumbnailError(image.key)"
+                    @load="failedUrls.delete(image.key)"
+                    @error="failedUrls.set(image.key, $event.currentTarget.src)"
                 />
             </button>
         </div>

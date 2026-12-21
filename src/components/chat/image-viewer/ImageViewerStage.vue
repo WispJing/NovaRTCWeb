@@ -20,6 +20,7 @@ const emit = defineEmits([
     'viewport-change',
     'image-load',
     'image-state',
+    'retry',
     'wheel-zoom',
     'pan',
     'toggle-zoom',
@@ -111,18 +112,18 @@ function onWindowBlur() {
     resetGesture();
 }
 
-watch(() => props.image.key, () => {
+watch([() => props.image.key, () => props.image.failed], () => {
     attempt.value = 0;
     resetGesture();
-    setStatus('loading');
-});
+    setStatus(props.image.failed ? 'error' : 'loading');
+}, { immediate: true });
 
 function isCurrentLoad(key, loadAttempt) {
     return key === props.image.key && loadAttempt === attempt.value;
 }
 
 function handleLoad(event, key, loadAttempt) {
-    if (!isCurrentLoad(key, loadAttempt)) return;
+    if (!isCurrentLoad(key, loadAttempt) || event.currentTarget.src !== props.image.imageUrl) return;
     const image = event.currentTarget;
     if (!(image instanceof HTMLImageElement) || !image.naturalWidth || !image.naturalHeight) {
         setStatus('error');
@@ -137,7 +138,7 @@ function handleLoad(event, key, loadAttempt) {
 }
 
 function handleError(event, key, loadAttempt) {
-    if (!isCurrentLoad(key, loadAttempt)) return;
+    if (!isCurrentLoad(key, loadAttempt) || event.currentTarget.src !== props.image.imageUrl) return;
     resetGesture();
     setStatus('error');
 }
@@ -147,6 +148,7 @@ function retry() {
     resetGesture();
     attempt.value += 1;
     setStatus('loading');
+    emit('retry');
 }
 
 function reportViewport(width, height) {
@@ -315,6 +317,7 @@ function onDoubleClick(event) {
         <div class="image-viewer-stage__frame">
             <div class="image-viewer-stage__asset" :class="assetClass">
                 <img
+                    v-if="image.imageUrl"
                     :key="`${image.key}:${attempt}`"
                     class="image-viewer-stage__image"
                     :class="imageClass"

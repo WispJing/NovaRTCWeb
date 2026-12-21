@@ -127,7 +127,18 @@ pub fn run() {
                 message_store::message_cache,
                 message_store::inbox::message_inbox,
                 message_store::outbox::message_outbox,
+                #[cfg(target_os = "windows")]
+                message_store::media::media_cache_supported,
+                #[cfg(target_os = "windows")]
+                message_store::media::media_cache_get,
+                #[cfg(target_os = "windows")]
+                message_store::media::media_cache_put,
+                #[cfg(target_os = "windows")]
+                message_store::media::media_cache,
                 image_viewer::image_viewer_supported,
+                image_viewer::request_image_viewer_media,
+                image_viewer::cancel_image_viewer_media,
+                image_viewer::respond_image_viewer_media,
                 image_viewer::open_image_viewer,
                 image_viewer::image_viewer_ready,
                 image_viewer::publish_image_viewer,
@@ -137,6 +148,7 @@ pub fn run() {
                 message_manager::show_message_manager,
                 message_manager::close_message_manager,
                 message_manager::request_message_manager_page,
+                message_manager::request_message_manager_thumbnail,
                 message_manager::request_message_manager_locate,
                 message_manager::complete_message_manager_locate,
                 message_manager::publish_message_manager,

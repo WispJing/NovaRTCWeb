@@ -1,47 +1,29 @@
 // 主窗按点击时的消息位置截取图片列表。窗口会话跨聊天复用，原消息 ID 和账号只保留在主窗。
-import { onBeforeUnmount, shallowRef, watch } from 'vue';
+import { onBeforeUnmount, shallowRef, triggerRef, watch } from 'vue';
 import { Notification } from 'animal-island-vue';
 import { normalizeViewerImages } from '@/components/chat/image-viewer/imageViewerModel.js';
 import { getPlatform } from '@/platform/index.js';
 import { getToken } from '@/utils/storage.js';
 
-function isProxyImage(value) {
-    try {
-        const url = new URL(value);
-        return ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password
-            && url.origin === new URL(import.meta.env.VITE_FILE_BASE).origin
-            && url.pathname.startsWith('/api/file/object/');
-    } catch {
-        return false;
-    }
-}
-
-function makeBatch(messages, index, chatId, sequence) {
-    const entries = [];
+function makeBatch(messages, index, chatStore, sequence) {
+    const chatId = chatStore.currentChatId;
+    const entries = new Map();
     let selectedKey;
-    for (const { sourceIndex, ...image } of normalizeViewerImages(messages)) {
+    for (const { sourceIndex, ...image } of normalizeViewerImages(messages, sequence)) {
         const message = messages[sourceIndex];
         if (message.chatId !== chatId || !['image', 'textAndImage'].includes(message.type)
-            || !isProxyImage(image.imageUrl)) continue;
-        // 相同 URL 的不同消息必须能单独撤回。后续删项不会重新计算剩余图片的 key。
-        image.key = `${sequence}:${sourceIndex}`;
+            || !chatStore.canUseMedia(message)) continue;
         if (sourceIndex === index) selectedKey = image.key;
-        entries.push({ image, messageId: message.messageId, localId: message.localId });
+        const { messageId, localId, type, imageUrl } = message;
+        entries.set(image.key, { image, message: { chatId, messageId, localId, type, imageUrl } });
     }
     return selectedKey ? { chatId, entries, selectedKey } : null;
 }
 
 export function useImageViewerWindow(chatStore, userStore, inlineViewer) {
     const { capabilities, imageWindow } = getPlatform();
-    // 只有页内遮罩跟随当前会话；独立窗口可留在另一块屏幕继续看图。
-    watch(() => chatStore.currentChatId, () => inlineViewer.value?.close());
-    if (!capabilities.standaloneImageWindow) {
-        return (messages, index) => inlineViewer.value?.open(messages.map((item) =>
-            ['recall', 'system'].includes(item.type) ? null : item
-        ), index);
-    }
-
     const batch = shallowRef(null);
+    const requests = new Map();
     let session = null;
     let sequence = 0;
     let closing = Promise.resolve();
@@ -51,10 +33,16 @@ export function useImageViewerWindow(chatStore, userStore, inlineViewer) {
             && chatStore.findChat(source.chatId);
     }
 
+    function cancelRequests() {
+        for (const controller of requests.values()) controller.abort();
+        requests.clear();
+    }
+
     function release(destroy = true) {
         const current = session;
         session = null;
         batch.value = null;
+        cancelRequests();
         current?.unsubscribe?.();
         if (destroy && current?.started) {
             closing = imageWindow.close(current.id).catch(() => {
@@ -64,42 +52,91 @@ export function useImageViewerWindow(chatStore, userStore, inlineViewer) {
     }
 
     function fallback(source) {
-        if (!valid(source) || chatStore.currentChatId !== source.chatId) return;
-        const recalled = chatStore.recalledMessageIdsByChat[source.chatId] || [];
-        const images = source.entries.filter((entry) => !recalled.includes(entry.messageId)).map((entry) => entry.image);
-        const index = images.findIndex((image) => image.key === source.selectedKey);
-        if (index >= 0) inlineViewer.value?.open(images, index);
+        if (!valid(source) || chatStore.currentChatId !== source.chatId || !inlineViewer.value) return;
+        batch.value = source;
+        sync(null, true);
+    }
+
+    function authorized(source, key) {
+        const message = source?.entries.get(key)?.message;
+        return message && source === batch.value && valid(source) && chatStore.canUseMedia(message);
+    }
+
+    async function loadBlob(source, key, signal) {
+        if (!authorized(source, key)) throw new Error('图片已失效');
+        const blob = await chatStore.getMediaBlob(source.entries.get(key).message, { signal });
+        if (signal.aborted || !authorized(source, key)) throw new Error('图片已失效');
+        return blob;
+    }
+
+    async function respond(current, id, revision, key, serial) {
+        const source = batch.value;
+        if (current !== session || id !== current.id || revision !== current.revision || requests.has(serial)) return;
+        const controller = new AbortController();
+        requests.set(serial, controller);
+        let buffer;
+        try {
+            const blob = await loadBlob(source, key, controller.signal);
+            buffer = await blob.arrayBuffer();
+        } catch {
+            // 失败只返回空载荷，子窗可主动重试，不能绕过主窗改用网络地址。
+        } finally {
+            requests.delete(serial);
+        }
+        if (controller.signal.aborted || current !== session || revision !== current.revision) return;
+        // 读出字节期间也可能已被撤回；原生层再检查授权是否超时或取消。
+        await imageWindow.respond(serial, authorized(source, key) ? buffer : null).catch(() => {});
     }
 
     // 仅追踪未确认的 localId。已确认消息可能因翻页或切换聊天被回收，不能据此当作撤回。
     function sync(current, open = false) {
         const source = batch.value;
-        if (!current || current !== session) return;
-        if (!valid(source)) return release();
-        const recalled = new Set(chatStore.recalledMessageIdsByChat[source.chatId]);
+        if (!source || current !== session) return;
+        if (!valid(source)) return close();
         const live = chatStore.messagesByChat[source.chatId] || [];
-        const entries = source.entries.filter((entry) => {
-            if (!entry.messageId && entry.localId) {
-                const message = live.find((item) => item.localId === entry.localId);
-                if (!message || message.type === 'recall') return false;
-                entry.messageId = message.messageId;
+        const { entries } = source;
+        const before = entries.size;
+        let linked = false;
+        for (const [key, { message }] of entries) {
+            if (!message.messageId && message.localId) {
+                // 历史同步可能以正式记录替换待发项，只保留本人的 clientMessageId。
+                const matches = (item) => item.localId === message.localId
+                    || (item.clientMessageId === message.localId && item.sender?.userId === userStore.userId);
+                const confirmed = live.find(matches) || chatStore.windowFor(source.chatId)?.messages.find(matches);
+                if (!confirmed || confirmed.type === 'recall') {
+                    entries.delete(key);
+                    continue;
+                }
+                if (confirmed.messageId) {
+                    message.messageId = confirmed.messageId;
+                    linked = true;
+                }
             }
-            return !recalled.has(entry.messageId);
-        });
-        if (!open && entries.length === source.entries.length) return;
-        source.entries = entries;
-        if (open) current.pending = true;
-        if (!entries.length || (current.pending && !entries.some(({ image }) => image.key === source.selectedKey))) {
-            return release();
+            if (!chatStore.canUseMedia(message)) entries.delete(key);
         }
+        // 快照有意使用 shallowRef；补齐正式 ID 后要重新订阅对应消息的授权变化。
+        if (linked) triggerRef(batch);
+        if (!open && entries.size === before) return;
+        if (!entries.size || ((open || current?.pending) && !entries.has(source.selectedKey))) return close();
+        const images = Array.from(entries.values(), (entry) => entry.image);
+        if (!current) {
+            const viewer = inlineViewer.value;
+            if (!viewer?.applySnapshot({ images, selectedKey: open ? source.selectedKey : null }, () => {
+                if (batch.value === source) release();
+            })) return release();
+            viewer.loadImages((key, signal) => loadBlob(source, key, signal));
+            return;
+        }
+        if (open) current.pending = true;
         if (!current.ready) return;
 
+        cancelRequests();
         const revision = ++current.revision;
         imageWindow.publish({
             sessionId: current.id,
             revision,
             selectedKey: current.pending ? source.selectedKey : null,
-            images: entries.map((entry) => entry.image),
+            images,
         }).catch(() => {
             if (current !== session || revision !== current.revision) return;
             // 确认旧窗确已销毁后再由 closed 处理降级，避免主窗和子窗同时展示。
@@ -126,6 +163,10 @@ export function useImageViewerWindow(chatStore, userStore, inlineViewer) {
                 },
                 onApplied(id, revision) {
                     if (current === session && current.id === id && current.revision === revision) current.pending = false;
+                },
+                onMedia: (...args) => respond(current, ...args),
+                onCancel(id, serial) {
+                    if (current === session && current.id === id) requests.get(serial)?.abort();
                 },
                 onClosed({ sessionId, revision, failed }) {
                     if (current !== session || current.id !== sessionId) return;
@@ -160,14 +201,18 @@ export function useImageViewerWindow(chatStore, userStore, inlineViewer) {
         inlineViewer.value?.close();
     }
 
-    watch([() => userStore.token, () => userStore.userId, () => chatStore.mainHiddenToTray], close, { flush: 'sync' });
+    // 只有页内遮罩跟随当前会话；独立窗口可留在另一块屏幕继续看图。
+    watch(() => chatStore.currentChatId, () => inlineViewer.value?.close());
+    watch([() => userStore.token, () => userStore.userId, () => chatStore.mainHiddenToTray,
+        () => chatStore.mediaEpoch], close, { flush: 'sync' });
     watch(() => {
         const source = batch.value;
         if (!source) return null;
         const id = source.chatId;
-        return [chatStore.findChat(id), chatStore.recalledMessageIdsByChat[id],
-            source.entries.some((entry) => !entry.messageId && entry.localId)
-                ? chatStore.messagesByChat[id]?.map((item) => [item.localId, item.messageId]) : null];
+        const messages = Array.from(source.entries.values(), (entry) => entry.message);
+        return [chatStore.findChat(id), messages.map((message) => chatStore.canUseMedia(message)),
+            messages.some((message) => !message.messageId && message.localId)
+                ? chatStore.messagesByChat[id]?.map((item) => [item.localId, item.messageId, item.type]) : null];
     }, () => sync(session));
     window.addEventListener('pagehide', close);
     onBeforeUnmount(() => {
@@ -176,16 +221,19 @@ export function useImageViewerWindow(chatStore, userStore, inlineViewer) {
     });
 
     return (messages, index) => {
-        const source = makeBatch(messages, index, chatStore.currentChatId, ++sequence);
+        const source = makeBatch(messages, index, chatStore, ++sequence);
         if (!source) {
             Notification.warning({ message: '该图片已失效或地址不受支持', position: 'topRight' });
             return;
         }
         if (!valid(source)) return;
-        if (session) {
+        if (!capabilities.standaloneImageWindow) {
+            fallback(source);
+        } else if (session) {
             batch.value = source;
             sync(session, true);
         } else {
+            inlineViewer.value?.close();
             void start(source);
         }
     };

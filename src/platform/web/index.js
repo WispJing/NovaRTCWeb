@@ -2,12 +2,14 @@
 import { createAudio } from './audio.js';
 import { createInbox } from '../shared/inbox.js';
 import { openInbox } from './inbox.js';
+import { createMediaCache } from './mediaCache.js';
 import { createMessageCache } from './messageCache.js';
 import { createOutbox } from './outbox.js';
 
 export function createAdapter() {
     return {
         role: 'main', audio: createAudio(), messageCache: createMessageCache(),
+        mediaCache: createMediaCache(),
         inbox: createInbox(openInbox), outbox: createOutbox(),
     };
 }

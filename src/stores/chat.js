@@ -21,6 +21,8 @@ import { ImWebSocket } from '@/im/wsClient.js';
 import { MessageOutbox } from '@/im/messageOutbox.js';
 import { MessageReliability } from '@/im/messageReliability.js';
 import { MessageInbox } from '@/im/messageInbox.js';
+import { MediaCache } from '@/im/mediaCache.js';
+import { downloadBlob } from '@/utils/download.js';
 import { MessageCache, syncHistoryPage } from '@/im/messageCache.js';
 import {
     evictedUnread, historySequence, mergeReceipts, messageWindowActions, pageCursor, rememberEvicted, removeEvictedUnread, validHistoryPage,
@@ -38,6 +40,7 @@ import { useSettingStore } from './setting.js';
 let wsClient = null;
 let reliability = null;
 let messageCache = null;
+let mediaCache = null;
 let inbox = null;
 
 // 保留近期回执，覆盖回执先于发送确认、历史响应以及 MQ 重投的情况。
@@ -133,6 +136,9 @@ export const useChatStore = defineStore('chat', {
         messagesByChat: {},
         // 首屏缓存只作预览，不提前推进历史游标或加入标读请求。
         historyPreviews: {},
+        // 媒体授权跟随连接更新，不把二进制或本地地址带入 Pinia。
+        mediaEpoch: 0,
+        mediaReady: false,
         // 记录本次登录期间收到的撤回，防止并发历史请求或延迟 WS 消息恢复原内容。
         recalledMessageIdsByChat: {},
         cursors: {},
@@ -167,11 +173,49 @@ export const useChatStore = defineStore('chat', {
 
     actions: {
         ...messageWindowActions,
+
+        canUseMedia(message) {
+            return !!this.mediaNetworkUrl(message);
+        },
+
+        mediaNetworkUrl(message) {
+            return this.mediaReady ? mediaCache?.networkUrl(message) || '' : '';
+        },
+
+        async getMediaBlob(message, options) {
+            const cache = mediaCache;
+            const epoch = this.mediaEpoch;
+            if (!cache) throw new DOMException('登录已失效', 'AbortError');
+            const blob = await cache.getBlob(message, options);
+            if (options?.signal?.aborted || epoch !== this.mediaEpoch || cache !== mediaCache || !cache.networkUrl(message)) {
+                throw new DOMException('媒体请求已失效', 'AbortError');
+            }
+            return blob;
+        },
+
+        async downloadMedia(message) {
+            const epoch = this.mediaEpoch;
+            const blob = await this.getMediaBlob(message);
+            const url = this.mediaNetworkUrl(message);
+            if (!url || epoch !== this.mediaEpoch) throw new DOMException('下载已取消', 'AbortError');
+            downloadBlob(blob, message.fileName || new URL(url).pathname.split('/').pop() || '聊天附件');
+        },
+
+        async mediaStats() {
+            return mediaCache?.storage?.getStats() ?? null;
+        },
+
+        async clearMedia(type = '') {
+            if (!mediaCache?.storage) throw new Error('本地媒体缓存不可用');
+            await mediaCache.invalidate({ kind: 'clear', type });
+        },
+
         // ---- 会话列表 ----
 
         async fetchChats(generation = null, refreshAfterConcurrentUnread = true, silent = false) {
             // 请求期间收到的实时更新不能被较早的列表快照覆盖。
             const epoch = chatSessionEpoch;
+            const connection = syncGeneration;
             const requestSequence = ++chatListRequestSequence;
             const before = new Map(this.conversations.map((chat) => [chat.chatId, { ...chat }]));
             const removedBefore = new Set(removedGroups);
@@ -231,6 +275,11 @@ export const useChatStore = defineStore('chat', {
             countedSinceList.clear();
             if (!this.currentChat?.unreadCount) this.unreadBelow.clear();
             const recovering = recoveryPending && wsClient?.ready && Array.isArray(list);
+            if (Array.isArray(list) && wsClient?.ready && connection === syncGeneration) {
+                // 冷启动时旧会话不一定存在于内存，必须用完整会话集清理磁盘引用。
+                mediaCache?.storage?.reconcile(this.conversations.map((chat) => chat.chatId)).catch(() => {});
+                this.mediaReady = true;
+            }
             if (recovering) {
                 recoveryPending = false;
                 outbox?.recover();
@@ -335,6 +384,7 @@ export const useChatStore = defineStore('chat', {
         },
 
         clearChatHistory(chatId) {
+            mediaCache?.invalidate({ kind: 'chat', chatId });
             if (chatId === this.currentChatId) this.unreadBelow.clear();
             messageCache?.remove(chatId);
             this.cancelHistoryRequest(chatId);
@@ -348,7 +398,7 @@ export const useChatStore = defineStore('chat', {
 
         historySnapshot(chatId, before, limit, preview, silent = false) {
             return messageCache
-                ? messageCache.page(chatId, { before, limit, preview, silent })
+                ? messageCache.page(chatId, { before, limit, preview, silent, connection: syncGeneration })
                 : chatApi.getHistorySnapshot(chatId, before, limit, silent);
         },
 
@@ -480,7 +530,7 @@ export const useChatStore = defineStore('chat', {
             return this.runHistoryRequest(chatId, async (canApply) => {
                 const after = await this.pageBoundary(chatId, view.messages.at(-1), canApply);
                 if (!after || !canApply()) return false;
-                const options = { after, limit: this.historyPageSize };
+                const options = { after, limit: this.historyPageSize, connection: syncGeneration };
                 const page = messageCache ? await messageCache.page(chatId, options) : await syncHistoryPage(chatId, options);
                 if (!canApply() || !page || this.historyWindow !== view) return false;
                 this.extendHistoryWindow(view, page, true);
@@ -620,6 +670,8 @@ export const useChatStore = defineStore('chat', {
             }
             if (!message.messageId) return message;
             if (message.type === 'recall' && !recalledIds.includes(message.messageId)) {
+                // 也覆盖上次进程已提交消息墓碑、但尚未来得及清理媒体的情况。
+                mediaCache?.invalidate({ kind: 'message', chatId: message.chatId, messageId: message.messageId });
                 this.recalledMessageIdsByChat[message.chatId] = [...recalledIds, message.messageId];
             } else if (message.type !== 'recall' && !recalledIds.includes(message.messageId)) {
                 return message;
@@ -815,17 +867,17 @@ export const useChatStore = defineStore('chat', {
         },
 
         // 发送图片消息（imageUrl 为文件上传接口返回的地址）
-        async sendImage(imageUrl, chatId = this.currentChatId, replyMessageId = '') {
-            await this.sendMessage({ type: 'image', imageUrl, replyMessageId }, chatId);
+        async sendImage(imageUrl, chatId = this.currentChatId, replyMessageId = '', file) {
+            await this.sendMessage({ type: 'image', imageUrl, replyMessageId }, chatId, file);
         },
 
         // 文字和图片共用一条图文消息，沿用普通消息的确认与重试机制。
-        async sendTextImage(text, imageUrl, chatId = this.currentChatId, replyMessageId = '', mentions = {}) {
-            await this.sendMessage({ type: 'textAndImage', text, imageUrl, replyMessageId, ...mentions }, chatId);
+        async sendTextImage(text, imageUrl, chatId = this.currentChatId, replyMessageId = '', mentions = {}, file) {
+            await this.sendMessage({ type: 'textAndImage', text, imageUrl, replyMessageId, ...mentions }, chatId, file);
         },
 
         // 发送附件消息：type ∈ file/video/audio，url/name/size 来自上传结果
-        async sendAttachment({ type, url, name, size, contentType, duration, replyMessageId = '' }, chatId = this.currentChatId) {
+        async sendAttachment({ type, url, name, size, contentType, duration, replyMessageId = '' }, chatId = this.currentChatId, file) {
             await this.sendMessage({
                 type,
                 fileUrl: url,
@@ -834,11 +886,11 @@ export const useChatStore = defineStore('chat', {
                 contentType,
                 duration,
                 replyMessageId,
-            }, chatId);
+            }, chatId, file);
         },
 
         // 通用发送：先展示本地占位，原始消息帧提交到待发队列后才允许写 Socket。
-        async sendMessage(payload, chatId = this.currentChatId) {
+        async sendMessage(payload, chatId = this.currentChatId, file) {
             const chat = this.findChat(chatId);
             const userStore = useUserStore();
             if (!chat || !userStore.userInfo) {
@@ -874,6 +926,7 @@ export const useChatStore = defineStore('chat', {
                 // 已读回执为拉取式：发出时对方必然未读，重新打开会话拉历史后更新
                 read: chat.chatType === 'single' ? false : null,
             };
+            if (file) mediaCache?.stage(message, file);
             this.pushMessage(chat.chatId, message);
             this.touchConversation(chat.chatId, summaryOf(message), message.timestamp);
             // 从响应式数组取回对象，确保后续状态更新能被界面观察到。
@@ -899,11 +952,13 @@ export const useChatStore = defineStore('chat', {
             const chat = this.findChat(message.chatId);
             const userStore = useUserStore();
             if (!chat || !userStore.userInfo || message.sender.userId !== userStore.userInfo.userId) {
+                mediaCache?.discard(message.localId);
                 message.status = 'failed';
                 return;
             }
             const queue = outbox;
             if (!queue) {
+                mediaCache?.discard(message.localId);
                 message.status = 'failed';
                 Notification.warning({ message: '发送失败', description: 'IM 连接未就绪，请稍后重试', position: 'topRight' });
                 return;
@@ -932,6 +987,7 @@ export const useChatStore = defineStore('chat', {
                 await queue.enqueue(message, frame);
             } catch {
                 if (queue !== outbox) return;
+                mediaCache?.discard(message.localId);
                 message.status = 'failed';
                 Notification.error({ message: '消息未发送', description: '无法保存待发消息，请检查本地存储后重试', position: 'topRight' });
             }
@@ -967,6 +1023,8 @@ export const useChatStore = defineStore('chat', {
                         clientMessageId: row.clientMessageId, status: 'sent',
                         delivered: recentDeliveries.has(`${chatId}:${row.messageId}`) || pending.delivered,
                         read: recentReads.has(`${chatId}:${row.messageId}`) || pending.read });
+                    if (row.status === 'SENT') mediaCache?.verify(confirmed, row.clientMessageId);
+                    else mediaCache?.discard(row.clientMessageId);
                     const seq = historySequence(row.chatSeq);
                     const before = seq === null ? -1 : list.findIndex((item) => historySequence(item.chatSeq) > seq);
                     list.splice(before < 0 ? index : before, 0, confirmed);
@@ -991,11 +1049,12 @@ export const useChatStore = defineStore('chat', {
         },
 
         // 将指定消息替换为撤回占位，并在其为最后一条时更新会话摘要
-        applyRecallToList(chatId, recallMessageId, operatorId) {
+        applyRecallToList(chatId, recallMessageId, operatorId, remote = false) {
             if (this.findChat(chatId)?.chatType !== 'group') inbox?.recall(chatId, recallMessageId);
             messageCache?.recall(chatId, recallMessageId);
             const recalledIds = this.recalledMessageIdsByChat[chatId] || [];
             if (!recalledIds.includes(recallMessageId)) {
+                mediaCache?.invalidate({ kind: 'message', chatId, messageId: recallMessageId }, remote);
                 this.recalledMessageIdsByChat[chatId] = [...recalledIds, recallMessageId];
             }
             if (this.historyPreviews[chatId]) {
@@ -1062,6 +1121,7 @@ export const useChatStore = defineStore('chat', {
                         ? list.find((item) => item.localId === message.clientMessageId && !item.messageId)
                         : null;
                     if (pending) {
+                        mediaCache?.discard(pending.localId);
                         pending.messageId = message.recallMessageId;
                         outbox?.confirm(pending.localId, message.recallMessageId, true);
                     }
@@ -1095,6 +1155,7 @@ export const useChatStore = defineStore('chat', {
                 message.sender &&
                 userStore.userInfo &&
                 message.sender.userId === userStore.userInfo.userId;
+            mediaCache?.verify(message, isOwnMessage ? message.clientMessageId : null);
             if (isOwnMessage) {
                 // 没有正式 ID 的帧不是持久化确认。
                 if (!message.messageId) return;
@@ -1120,6 +1181,7 @@ export const useChatStore = defineStore('chat', {
                 const pendingIndex = message.clientMessageId
                     ? list.findIndex((item) => !item.messageId && item.localId === message.clientMessageId)
                     : candidates.length === 1 ? list.indexOf(candidates[0]) : -1;
+                if (pendingIndex >= 0 && !message.clientMessageId) mediaCache?.verify(message, list[pendingIndex].localId);
                 if (confirmedIndex >= 0) {
                     if (pendingIndex >= 0) {
                         outbox?.confirm(list[pendingIndex].localId, message.messageId);
@@ -1437,6 +1499,18 @@ export const useChatStore = defineStore('chat', {
 
             const socket = wsClient;
             const current = () => wsClient === socket && socket.userId === userStore.userId && socket.token === userStore.token;
+            const mediaStorage = platform.mediaCache?.open(socket.userId, (event) => {
+                if (!current()) return;
+                if (event.kind === 'message') this.applyRecallToList(event.chatId, event.messageId, '', true);
+                else if (event.kind === 'chat') {
+                    // 媒体广播可以立即停用展示，但聊天记录的清理由完整会话快照决定。
+                    mediaCache?.invalidate(event, true);
+                    this.fetchChats(syncGeneration, true, true).catch(() => {});
+                } else if (event.kind === 'clear') mediaCache?.invalidate(event, true);
+            });
+            mediaCache = new MediaCache(mediaStorage, (id, messageId) => current()
+                && this.mediaReady && this.wsStatus && !!this.findChat(id)
+                && !this.recalledMessageIdsByChat[id]?.includes(messageId));
             reliability = new MessageReliability(socket.token, current);
             inbox = new MessageInbox(platform.inbox.open(socket.userId), socket, current,
                 () => Notification.warning({ message: '收件存储异常', description: '暂无法确认送达，请检查本地存储并重新连接', position: 'topRight' }));
@@ -1445,9 +1519,21 @@ export const useChatStore = defineStore('chat', {
                 reliability,
                 hasChat: (id) => !!this.findChat(id),
                 online: () => current() && socket.ready,
-                onPage: async (id, records) => {
+                onPage: async (id, records, connection) => {
                     const chat = this.findChat(id);
                     if (!current() || !chat) return false;
+                    // 后台增量也可能带回撤回墓碑，但不能给整段未查看的历史发放访问许可。
+                    for (const record of records) {
+                        const recalled = record.recalled ? record.messageId : record.replySummary?.recalled && record.replyMessageId;
+                        if (recalled && !this.recalledMessageIdsByChat[id]?.includes(recalled)) {
+                            this.applyRecallToList(id, recalled, record.recalled ? record.senderId : '');
+                        }
+                        if (record.recalled && record.senderId === socket.userId) mediaCache?.discard(record.clientMessageId);
+                        if (connection === syncGeneration && socket.ready && record.content && !record.recalled
+                            && !this.recalledMessageIdsByChat[id]?.includes(record.messageId)) {
+                            mediaCache?.verify(normalizeHistory(record), record.senderId === socket.userId ? record.clientMessageId : null);
+                        }
+                    }
                     this.mergeSnapshotReceipts(id, records);
                     return chat.chatType !== 'single' || inbox.history(id, records);
                 },
@@ -1487,6 +1573,9 @@ export const useChatStore = defineStore('chat', {
                 })
                 .on('disconnected', () => {
                     syncGeneration += 1;
+                    this.mediaReady = false;
+                    this.mediaEpoch++;
+                    mediaCache?.pause();
                     clearTimeout(unreadRefreshTimer);
                     unreadRefreshTimer = null;
                     this.wsStatus = false;
@@ -1553,6 +1642,10 @@ export const useChatStore = defineStore('chat', {
             outbox = null;
             inbox?.close();
             inbox = null;
+            this.mediaReady = false;
+            this.mediaEpoch++;
+            mediaCache?.close();
+            mediaCache = null;
             messageCache?.close();
             messageCache = null;
             if (wsClient) {

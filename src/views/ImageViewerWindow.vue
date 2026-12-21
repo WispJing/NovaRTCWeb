@@ -7,11 +7,16 @@ import { getPlatform } from '@/platform/index.js';
 
 const { imageWindow } = getPlatform();
 const viewer = ref(null);
+const closing = ref(false);
 let revision = 0;
 let unsubscribe;
 let disposed = false;
 
 async function close(failed = false) {
+    // 即使原生销毁被延迟，先卸载画布并停止接收新快照。
+    closing.value = true;
+    disposed = true;
+    unsubscribe?.();
     try {
         await imageWindow.close(failed);
     } catch {
@@ -25,7 +30,11 @@ async function onUpdate(snapshot) {
     try {
         if (!viewer.value.applySnapshot(snapshot)) return close(true);
         await nextTick();
-        if (!disposed && revision === snapshot.revision) await imageWindow.applied(revision);
+        if (disposed || revision !== snapshot.revision) return;
+        await imageWindow.applied(revision);
+        if (!disposed && revision === snapshot.revision) {
+            viewer.value.loadImages((key, signal) => imageWindow.getBlob(snapshot.revision, key, signal));
+        }
     } catch {
         if (!disposed && revision === snapshot.revision) await close(true);
     }
@@ -51,5 +60,5 @@ onBeforeUnmount(() => {
     <Teleport to="body">
         <NotificationContainer />
     </Teleport>
-    <ChatImageViewer ref="viewer" standalone @close="close" />
+    <ChatImageViewer v-if="!closing" ref="viewer" standalone @close="close" />
 </template>

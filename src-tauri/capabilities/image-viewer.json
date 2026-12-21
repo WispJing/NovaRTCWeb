@@ -1,7 +1,7 @@
 {
     "$schema": "../gen/schemas/desktop-schema.json",
     "identifier": "image-viewer",
-    "description": "图片预览子窗仅接收快照、确认展示和操作标题栏",
+    "description": "图片预览子窗仅接收并确认快照、按快照键取图和操作标题栏",
     "platforms": ["windows", "macOS", "linux"],
     "windows": ["image-viewer"],
     "permissions": [

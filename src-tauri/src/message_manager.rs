@@ -238,6 +238,37 @@ pub async fn request_message_manager_page(
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+struct ThumbnailRequest {
+    session_id: String,
+    request_id: String,
+    message_id: Option<String>,
+}
+
+// 有消息 ID 表示可见，空值取消同一订阅。主窗按实际已发布的消息映射校验并回复小图。
+#[tauri::command]
+pub async fn request_message_manager_thumbnail(
+    window: WebviewWindow,
+    session_id: String,
+    request_id: String,
+    message_id: Option<String>,
+) -> Result<(), String> {
+    if window.label() != MESSAGE_MANAGER || request_id.len() != 32
+        || !request_id.bytes().all(|byte| byte.is_ascii_hexdigit())
+        || message_id.as_ref().is_some_and(|id| id.trim().is_empty() || id.len() > 128)
+    {
+        return Err("Invalid message manager thumbnail request".into());
+    }
+    let app = window.app_handle();
+    let state = app.state::<MessageManagerState>();
+    let _lifecycle = state.lifecycle.lock().await;
+    require_session(&state, &session_id)?;
+    let request = ThumbnailRequest { session_id, request_id, message_id };
+    app.emit_to(MAIN, "message-manager:thumbnail-request", request)
+        .map_err(|error| error.to_string())
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 struct LocateRequest {
     session_id: String,
     request_id: String,

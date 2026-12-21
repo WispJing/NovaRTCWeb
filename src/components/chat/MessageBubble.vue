@@ -4,12 +4,12 @@
 // 失败重试：自己发送失败的消息显示「↻ 重试」，按原内容重新组帧发送
 
 import { computed, ref } from 'vue';
-import { Image, Notification, Tooltip } from 'animal-island-vue';
+import { Button, Image, Notification, Progress, Tooltip } from 'animal-island-vue';
 import AiAvatar from '@/components/animal/AiAvatar.vue';
 import AppDialog from '@/components/common/AppDialog.vue';
+import { useMediaResource } from '@/composables/useMediaResource.js';
 import { pendingFeature } from '@/utils/pending.js';
 import { formatBytes } from '@/utils/upload.js';
-import { downloadBlob } from '@/utils/download.js';
 import { getPlatform } from '@/platform/index.js';
 import { useChatStore } from '@/stores/chat.js';
 
@@ -53,7 +53,13 @@ const textParts = computed(() => {
 const unsupported = computed(() => props.message.type === 'unknown');
 const imageOnly = computed(() => props.message.type === 'image' && props.message.imageUrl
     && !props.message.text && !props.message.forwardMessageId && !props.message.replyMessageId);
-const attachmentUrl = computed(() => props.message.imageUrl || props.message.fileUrl || '');
+const {
+    placeholder, player, canUseMedia, isImage, mediaSrc, mediaState, percent, loadedBytes,
+    loadMedia, cancelMedia, onMediaError,
+} = useMediaResource(() => props.message);
+const mediaLabel = computed(() => ({
+    image: '图片', textAndImage: '图片', video: '视频', audio: '语音', file: '文件',
+})[props.message.type]);
 const canReference = computed(() => props.message.status === 'sent' && !!props.message.messageId
     && ['text', 'image', 'textAndImage', 'video', 'audio', 'file'].includes(props.message.type));
 const replyTarget = computed(() => chatStore.findMessage(props.message.chatId, props.message.replyMessageId));
@@ -117,15 +123,13 @@ async function copyText() {
 const downloading = ref(false);
 
 async function downloadAttachment() {
-    if (downloading.value || !attachmentUrl.value) return;
+    if (downloading.value || !canUseMedia.value) return;
     downloading.value = true;
     try {
-        const url = new URL(attachmentUrl.value, window.location.href);
-        if (!['http:', 'https:'].includes(url.protocol)) throw new Error('Invalid attachment URL');
-        const response = await fetch(url, { credentials: 'omit' });
-        if (!response.ok) throw new Error('Attachment unavailable');
-        downloadBlob(await response.blob(), props.message.fileName || url.pathname.split('/').pop() || '聊天附件');
-    } catch {
+        // 用户明确另存的任务不跟随虚拟列表中的气泡卸载而取消。
+        await chatStore.downloadMedia(props.message);
+    } catch (error) {
+        if (error?.name === 'AbortError') return;
         Notification.error({ message: '附件下载失败', description: '请稍后重试', position: 'topRight' });
     } finally {
         downloading.value = false;
@@ -197,7 +201,7 @@ function pending(key) {
                             </svg>
                         </button>
                     </Tooltip>
-                    <Tooltip v-if="attachmentUrl" title="下载附件" placement="top">
+                    <Tooltip v-if="canUseMedia" title="下载附件" placement="top">
                         <button type="button" class="msg-actions__btn" aria-label="下载附件" :disabled="downloading" @click="downloadAttachment">
                             <svg class="msg-actions__icon" viewBox="0 0 24 24" aria-hidden="true">
                                 <path d="M12 4v11m-4-4 4 4 4-4M5 16v3a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-3" />
@@ -240,40 +244,62 @@ function pending(key) {
                     <!-- 文本 / 图文 -->
                     <div v-if="message.text" class="bubble__text"><span v-for="(part, index) in textParts" :key="index" :class="{ 'bubble__mention': part.mention }">{{ part.text }}</span></div>
 
+                    <div v-if="mediaLabel && !canUseMedia" class="bubble__unsupported">[{{ mediaLabel }}暂不可用]</div>
+                    <div
+                        v-else-if="mediaLabel && message.type !== 'file' && !mediaSrc"
+                        ref="placeholder"
+                        class="bubble__media"
+                        :class="{ 'bubble__image': isImage, 'bubble__video': message.type === 'video' }"
+                    >
+                        <template v-if="mediaState === 'loading'">
+                            <Progress v-if="percent !== null" class="bubble__progress" size="small" :percent="percent" />
+                            <span v-else>{{ loadedBytes ? formatBytes(loadedBytes) : '加载中…' }}</span>
+                            <Button type="text" size="small" @click="cancelMedia">取消</Button>
+                        </template>
+                        <Button v-else type="text" size="small" @click="loadMedia">
+                            {{ mediaState === 'retry' ? '重新加载' : isImage ? '加载' : '播放' }}{{ mediaLabel }}
+                        </Button>
+                    </div>
+
                     <!-- 图片 / 图文 -->
                     <button
-                        v-if="message.imageUrl"
+                        v-else-if="isImage"
                         type="button"
                         class="bubble__image"
                         aria-label="预览图片"
-                        @click="emit('previewImage')"
+                        @click="canUseMedia && emit('previewImage')"
                     >
                         <Image
-                            :src="message.imageUrl"
+                            :src="mediaSrc"
                             :alt="message.imageDescription || '图片'"
                             :preview="false"
+                            @error="onMediaError"
                         />
                     </button>
 
                     <!-- 视频消息 -->
                     <video
-                        v-if="message.type === 'video'"
+                        v-else-if="message.type === 'video'"
+                        ref="player"
                         class="bubble__video"
-                        :src="message.fileUrl"
+                        :src="mediaSrc"
                         controls
-                        preload="metadata"
+                        controlslist="nodownload"
+                        autoplay
+                        playsinline
+                        @error="onMediaError"
                     />
 
                     <!-- 语音消息 -->
-                    <div v-if="message.type === 'audio'" class="bubble__audio">
-                        <audio :src="message.fileUrl" controls />
+                    <div v-else-if="message.type === 'audio'" class="bubble__audio">
+                        <audio ref="player" :src="mediaSrc" controls controlslist="nodownload" autoplay @error="onMediaError" />
                         <span v-if="message.duration > 0" class="bubble__audio-duration">
                             {{ message.duration }}″
                         </span>
                     </div>
 
                     <!-- 文件消息 -->
-                    <div v-if="message.type === 'file'" class="bubble__file">
+                    <div v-else-if="message.type === 'file'" class="bubble__file">
                         <div class="bubble__file-icon">📄</div>
                         <div class="bubble__file-info">
                             <div class="bubble__file-name">{{ message.fileName || '文件' }}</div>
@@ -282,7 +308,7 @@ function pending(key) {
                         <button
                             class="bubble__file-download"
                             type="button"
-                            :disabled="downloading || !attachmentUrl"
+                            :disabled="downloading || !canUseMedia"
                             @click="downloadAttachment"
                         >
                             {{ downloading ? '下载中…' : '下载' }}
@@ -642,6 +668,34 @@ function pending(key) {
         max-height: 220px;
         border-radius: var(--r-sm);
         background: #000;
+    }
+
+    &__media {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        width: 220px;
+        max-width: 100%;
+        min-height: 32px;
+        color: var(--text-secondary);
+        font-size: 12px;
+        cursor: default;
+
+        &.bubble__image, &.bubble__video {
+            min-height: 148px;
+            background: var(--bg-content);
+        }
+
+        &.bubble__video {
+            width: 260px;
+        }
+    }
+
+    &__progress {
+        flex: 1;
+        min-width: 0;
+        max-width: 120px;
     }
 
     &__audio {

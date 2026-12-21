@@ -10,6 +10,11 @@ description = "消息管理窗口请求当前会话的历史消息"
 commands.allow = ["request_message_manager_page"]
 
 [[permission]]
+identifier = "allow-message-manager-thumbnail"
+description = "消息管理窗口按消息 ID 订阅或取消当前会话的可见缩略图"
+commands.allow = ["request_message_manager_thumbnail"]
+
+[[permission]]
 identifier = "allow-message-manager-locate"
 description = "消息管理窗口向主窗口请求定位当前会话的消息"
 commands.allow = ["request_message_manager_locate"]

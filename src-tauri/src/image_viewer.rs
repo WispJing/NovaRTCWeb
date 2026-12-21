@@ -1,8 +1,12 @@
-//! 全局图片预览窗：主窗持有图片快照，原生层只记录窗口会话和待确认的版本。
+//! 全局图片预览窗：主窗持有消息与资源映射，原生层只授权当前已确认快照的 key，按需中转二进制。
 use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
+use tauri::ipc::{InvokeBody, Request, Response};
 use tauri::{window::{Color, Effect, EffectsBuilder}, AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, Window, WindowEvent};
+use tokio::{sync::oneshot, time::{timeout_at, Instant}};
 
 const MAIN: &str = "main";
 const VIEWER: &str = "image-viewer";
@@ -12,6 +16,7 @@ pub struct ImageViewerState {
     lifecycle: tokio::sync::Mutex<()>,
     session: Mutex<Option<Session>>,
     destroyed: tokio::sync::Notify,
+    media_sequence: AtomicU64,
 }
 
 #[derive(PartialEq)]
@@ -27,6 +32,21 @@ struct Session {
     applied: u64,
     focus: bool,
     phase: Phase,
+    keys: HashSet<String>,
+    media: HashMap<u64, PendingMedia>,
+}
+
+struct PendingMedia {
+    request_id: String,
+    deadline: Instant,
+    reply: oneshot::Sender<Vec<u8>>,
+}
+
+impl Session {
+    fn authorized(&self, id: &str, revision: u64) -> bool {
+        self.phase == Phase::Active && self.id == id && revision > 0
+            && self.revision == revision && self.applied == revision
+    }
 }
 
 impl ImageViewerState {
@@ -40,7 +60,6 @@ impl ImageViewerState {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Image {
     key: String,
-    image_url: tauri::Url,
     image_description: String,
     width: f64,
     height: f64,
@@ -87,6 +106,7 @@ fn watch_ack(app: AppHandle, id: String, revision: u64) {
                     && (revision == 0 || current.applied < revision)
             }) else { return };
             current.phase = Phase::Failed;
+            current.media.clear();
         }
         if let Some(viewer) = app.get_webview_window(VIEWER) {
             let _ = viewer.hide();
@@ -96,8 +116,8 @@ fn watch_ack(app: AppHandle, id: String, revision: u64) {
 }
 
 #[tauri::command]
-pub fn image_viewer_supported(window: WebviewWindow) -> bool {
-    window.label() == MAIN
+pub fn image_viewer_supported(window: WebviewWindow) -> u8 {
+    if window.label() == MAIN { 2 } else { 0 }
 }
 
 #[tauri::command]
@@ -155,6 +175,7 @@ pub async fn open_image_viewer(window: WebviewWindow, session_id: String) -> Res
 
     *state.session() = Some(Session {
         id: session_id.clone(), revision: 0, applied: 0, focus: false, phase: Phase::Active,
+        keys: HashSet::new(), media: HashMap::new(),
     });
     if let Err(error) = builder.inner_size(width, height).min_inner_size(width.min(480.0), height.min(360.0)).build() {
         state.session().take();
@@ -178,12 +199,11 @@ pub async fn image_viewer_ready(window: WebviewWindow, session_id: String) -> Re
 #[tauri::command]
 pub async fn publish_image_viewer(window: WebviewWindow, snapshot: Snapshot) -> Result<(), String> {
     let app = window.app_handle();
+    let mut keys = HashSet::new();
     if window.label() != MAIN || snapshot.revision == 0 || snapshot.revision > 9_007_199_254_740_991
         || snapshot.images.is_empty() || snapshot.images.iter().any(|image| {
-            let url = &image.image_url;
-            !matches!(url.scheme(), "http" | "https") || !url.username().is_empty() || url.password().is_some()
-                || !url.path().starts_with("/api/file/object/") || image.key.is_empty()
-        }) || snapshot.selected_key.as_ref().is_some_and(|key| !snapshot.images.iter().any(|image| &image.key == key))
+            image.key.is_empty() || image.key.len() > 64 || !keys.insert(image.key.clone())
+        }) || snapshot.selected_key.as_ref().is_some_and(|key| !keys.contains(key))
     {
         return Err("Invalid image viewer snapshot".into());
     }
@@ -197,6 +217,8 @@ pub async fn publish_image_viewer(window: WebviewWindow, snapshot: Snapshot) -> 
         let current = session.as_mut().filter(|s| s.id == snapshot.session_id && s.phase == Phase::Active)
             .ok_or("Invalid image viewer session")?;
         if snapshot.revision <= current.revision { return Ok(()); }
+        current.media.clear();
+        current.keys = keys;
         current.revision = snapshot.revision;
         current.focus = snapshot.selected_key.is_some();
     }
@@ -234,6 +256,83 @@ pub async fn image_viewer_applied(window: WebviewWindow, session_id: String, rev
     app.emit_to(MAIN, "image-viewer:applied", (session_id, revision)).map_err(|error| error.to_string())
 }
 
+// 子窗只能请求已下发的 key。请求号用于子窗取消；主窗应答用原生分配的全局序号，不能重用旧授权。
+#[tauri::command]
+pub async fn request_image_viewer_media(
+    window: WebviewWindow, session_id: String, revision: u64, key: String, request_id: String,
+) -> Result<Response, String> {
+    let app = window.app_handle();
+    if window.label() != VIEWER || !main_available(app) || request_id.len() != 32 || key.len() > 64 {
+        return Err("Invalid image viewer request".into());
+    }
+    let state = app.state::<ImageViewerState>();
+    let serial = state.media_sequence.fetch_add(1, Ordering::Relaxed);
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let (reply, receiver) = oneshot::channel();
+    {
+        let mut session = state.session();
+        let current = session.as_mut().filter(|s| s.authorized(&session_id, revision) && s.keys.contains(&key))
+            .ok_or("Unauthorized image viewer request")?;
+        if current.media.len() >= 16 || current.media.values().any(|item| item.request_id == request_id) {
+            return Err("Image viewer busy".into());
+        }
+        current.media.insert(serial, PendingMedia { request_id, deadline, reply });
+    }
+    let payload = (&session_id, revision, key, serial.to_string());
+    let result = if app.emit_to(MAIN, "image-viewer:media", payload).is_ok() {
+        timeout_at(deadline, receiver).await.ok().and_then(Result::ok)
+    } else { None };
+    // 版本替换、关窗、取消都会丢弃 sender；超时主动撤销主窗的下载订阅。
+    let authorized = {
+        let mut session = state.session();
+        session.as_mut().is_some_and(|s| {
+            s.media.remove(&serial);
+            s.authorized(&session_id, revision)
+        })
+    };
+    if let Some(bytes) = result {
+        if authorized && main_available(app) && Instant::now() < deadline {
+            return Ok(Response::new(bytes));
+        }
+    } else {
+        let _ = app.emit_to(MAIN, "image-viewer:cancel", (session_id, serial.to_string()));
+    }
+    Err("Image unavailable".into())
+}
+
+#[tauri::command]
+pub fn cancel_image_viewer_media(window: WebviewWindow, session_id: String, revision: u64, request_id: String) {
+    if window.label() != VIEWER { return; }
+    let state = window.state::<ImageViewerState>();
+    let mut session = state.session();
+    if let Some(current) = session.as_mut().filter(|s| s.authorized(&session_id, revision)) {
+        current.media.retain(|_, item| item.request_id != request_id);
+    }
+}
+
+// raw IPC 帧：前 8 字节为原生序号（大端），后接原图；只有序号表示主窗取图失败。
+#[tauri::command]
+pub async fn respond_image_viewer_media(window: WebviewWindow, request: Request<'_>) -> Result<(), String> {
+    if window.label() != MAIN || !main_available(window.app_handle()) {
+        return Err("Invalid image viewer caller".into());
+    }
+    let bytes = match request.body() {
+        InvokeBody::Raw(bytes) if (8..=8 + 20 * 1024 * 1024).contains(&bytes.len()) => bytes,
+        _ => return Err("Invalid image viewer response".into()),
+    };
+    let serial = u64::from_be_bytes(bytes[..8].try_into().map_err(|_| "Invalid image serial")?);
+    let state = window.state::<ImageViewerState>();
+    let pending = state.session().as_mut().filter(|s| s.phase == Phase::Active)
+        .and_then(|s| s.media.remove(&serial)).ok_or("Image request expired")?;
+    let image = &bytes[8..];
+    if !image.is_empty() && Instant::now() < pending.deadline && matches!(image::guess_format(image),
+        Ok(image::ImageFormat::Png | image::ImageFormat::Jpeg | image::ImageFormat::Gif
+            | image::ImageFormat::WebP | image::ImageFormat::Bmp)) {
+        let _ = pending.reply.send(image.to_vec());
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn close_image_viewer(window: WebviewWindow, session_id: String, failed: Option<bool>) -> Result<(), String> {
     if !matches!(window.label(), MAIN | VIEWER) {
@@ -247,6 +346,7 @@ pub async fn close_image_viewer(window: WebviewWindow, session_id: String, faile
         let Some(current) = session.as_mut().filter(|s| s.id == session_id) else { return Ok(()) };
         if current.phase == Phase::Active {
             current.phase = if failed == Some(true) { Phase::Failed } else { Phase::Closing };
+            current.media.clear();
         }
     }
     if let Some(viewer) = app.get_webview_window(VIEWER) {
@@ -262,6 +362,7 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) {
         let state = app.state::<ImageViewerState>();
         if let Some(current) = state.session().as_mut().filter(|s| s.phase == Phase::Active) {
             current.phase = Phase::Closing;
+            current.media.clear();
         }
         return;
     }

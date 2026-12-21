@@ -1,5 +1,5 @@
 <script setup>
-// 聊天图片预览器入口：保留父组件 ref.open(images, index) / ref.close() 的调用契约。
+// 页内与独立预览共用快照：先提交占位布局，待调用方确认授权后再用 loadImages 取图。
 // 打开时只快照有效图片，负责当前索引、键盘快捷键、背景滚动锁、相邻图预加载与焦点恢复；
 // 变换、画布、顶部信息栏、缩略图与工具栏拆分在 ./image-viewer/ 下。
 
@@ -8,15 +8,15 @@ import ImageViewerTopBar from './image-viewer/ImageViewerTopBar.vue';
 import ImageViewerStage from './image-viewer/ImageViewerStage.vue';
 import ImageViewerThumbnails from './image-viewer/ImageViewerThumbnails.vue';
 import ImageViewerToolbar from './image-viewer/ImageViewerToolbar.vue';
-import { normalizeViewerImages } from './image-viewer/imageViewerModel.js';
+import { useViewerMedia } from './image-viewer/useViewerMedia.js';
 import { useImageViewerTransform } from './image-viewer/useImageViewerTransform.js';
 
 const props = defineProps({ standalone: Boolean });
 const emit = defineEmits(['close']);
 const visible = ref(false);
-/** @type {import('vue').Ref<Array<import('./image-viewer/imageViewerModel.js').ViewerImage>>} */
-const images = ref([]);
 const activeIndex = ref(0);
+const media = useViewerMedia(activeIndex);
+const { images, loadImages } = media;
 const stageSession = ref(0);
 const direction = ref(1);
 const imageState = ref('loading');
@@ -32,7 +32,7 @@ const isReady = computed(() => imageState.value === 'loaded' && !!activeImage.va
 
 let previousFocus = null;
 let savedBodyStyle = null;
-let preloaders = [];
+let onClosed;
 let snapFrame = 0;
 let keyListenerAttached = false;
 let disposed = false;
@@ -87,32 +87,13 @@ function resetForImageChange() {
     flashSnap();
 }
 
-function refreshPreloads() {
-    preloaders = [];
-    if (!visible.value) return;
-    const currentUrl = activeImage.value?.imageUrl;
-    const urls = new Set();
-    [-1, 1].forEach((offset) => {
-        const neighbor = images.value[activeIndex.value + offset];
-        if (neighbor?.imageUrl && neighbor.imageUrl !== currentUrl) {
-            urls.add(neighbor.imageUrl);
-        }
-    });
-    urls.forEach((url) => {
-        const preloader = new Image();
-        preloader.decoding = 'async';
-        preloader.src = url;
-        preloaders.push(preloader);
-    });
-}
-
 function selectImage(index) {
     if (!visible.value || !Number.isInteger(index)) return false;
     if (index < 0 || index >= images.value.length || index === activeIndex.value) return false;
     direction.value = index > activeIndex.value ? 1 : -1;
     activeIndex.value = index;
     resetForImageChange();
-    refreshPreloads();
+    media.refresh();
     return true;
 }
 
@@ -304,26 +285,9 @@ function releaseOverlayResources() {
     cancelSnapFrame();
 }
 
-/**
- * 打开预览。index 是传入集合中的原始位置；被过滤的空项不会改变选中目标。
- * @param {unknown} source
- * @param {number} [index]
- */
-function open(source, index = 0) {
-    const normalized = normalizeViewerImages(source);
-    if (!normalized.length) {
-        close();
-        return;
-    }
-
-    const requestedIndex = Number.isInteger(index) ? index : 0;
-    const matchedIndex = normalized.findIndex((image) => image.sourceIndex === requestedIndex);
-    showImages(normalized, matchedIndex < 0 ? 0 : matchedIndex);
-}
-
 function showImages(normalized, index) {
     const wasVisible = visible.value;
-    images.value = normalized;
+    media.prepare(normalized);
     activeIndex.value = index;
     direction.value = 1;
     // 连续 open 时强制重建画布，确保重开同一张图片也会重新触发加载状态与尺寸上报。
@@ -341,21 +305,21 @@ function showImages(normalized, index) {
     } else if (!rootRef.value?.contains(document.activeElement)) {
         void focusOverlay();
     }
-    refreshPreloads();
 }
 
 function close() {
     if (!visible.value) return;
-    if (props.standalone) return emit('close');
     visible.value = false;
-    images.value = [];
+    media.prepare([]);
     activeIndex.value = 0;
     direction.value = 1;
     imageState.value = 'loading';
     naturalSize.value = null;
     transform.setNaturalSize(0, 0);
-    preloaders = [];
     releaseOverlayResources();
+    onClosed?.();
+    onClosed = null;
+    if (props.standalone) return emit('close');
 
     const focusTarget = previousFocus;
     previousFocus = null;
@@ -364,21 +328,12 @@ function close() {
     }
 }
 
-/**
- * 动态更新已打开预览的图片列表：优先保持当前图片，缺失时钳制到最近的有效索引；
- * 当前图片被替换或列表清空时安全复位或关闭。
- * @param {unknown} source
- */
-function updateImages(source) {
-    if (!visible.value) return false;
-    return replaceImages(normalizeViewerImages(source));
-}
-
-// 独立窗快照已经过滤且带稳定 key，不能再次按 URL 出现顺序生成 key。
-function applySnapshot({ images, selectedKey }) {
+// 快照已经过滤且带稳定 key，不能再次按 URL 出现顺序生成 key。
+function applySnapshot({ images, selectedKey }, handleClose) {
     if (selectedKey == null) return visible.value && replaceImages(images);
     const index = images.findIndex((image) => image.key === selectedKey);
     if (index < 0) return false;
+    onClosed = handleClose;
     showImages(images, index);
     return true;
 }
@@ -394,27 +349,24 @@ function replaceImages(normalized) {
     let nextIndex = -1;
     if (current) {
         nextIndex = normalized.findIndex((image) => image.key === current.key);
-        if (nextIndex < 0 && props.standalone) {
+        if (nextIndex < 0) {
             // 同批撤回多张时，原下标可能已经越过下一张仍有效的图。
             const following = new Set(images.value.slice(previousIndex + 1).map((image) => image.key));
             nextIndex = normalized.findIndex((image) => following.has(image.key));
             if (nextIndex < 0) nextIndex = normalized.length - 1;
-        } else if (nextIndex < 0) {
-            nextIndex = normalized.findIndex((image) => image.imageUrl === current.imageUrl);
         }
     }
     if (nextIndex < 0) nextIndex = Math.min(previousIndex, normalized.length - 1);
     nextIndex = Math.max(0, nextIndex);
 
     const sameImage = !!current && normalized[nextIndex].key === current.key;
-    images.value = normalized;
+    media.prepare(normalized);
     activeIndex.value = nextIndex;
     if (!sameImage) {
-        if (props.standalone) stageSession.value += 1;
+        stageSession.value += 1;
         direction.value = nextIndex >= previousIndex ? 1 : -1;
         resetForImageChange();
     }
-    refreshPreloads();
     return true;
 }
 
@@ -428,13 +380,13 @@ function handleBackdropClick(event) {
 onBeforeUnmount(() => {
     disposed = true;
     visible.value = false;
-    images.value = [];
-    preloaders = [];
+    media.prepare([]);
+    onClosed?.();
     previousFocus = null;
     releaseOverlayResources();
 });
 
-defineExpose({ open, close, updateImages, applySnapshot });
+defineExpose({ close, applySnapshot, loadImages });
 </script>
 
 <template>
@@ -475,6 +427,7 @@ defineExpose({ open, close, updateImages, applySnapshot });
                         @viewport-change="handleViewportChange"
                         @image-load="handleImageLoad"
                         @image-state="handleImageState"
+                        @retry="media.retry"
                         @wheel-zoom="handleWheelZoom"
                         @pan="handlePan"
                         @toggle-zoom="handleToggleZoom"
@@ -487,6 +440,7 @@ defineExpose({ open, close, updateImages, applySnapshot });
                         :images="images"
                         :active-index="activeIndex"
                         @select="selectImage"
+                        @visible="media.setThumbnails"
                     />
                     <ImageViewerToolbar
                         :total="images.length"

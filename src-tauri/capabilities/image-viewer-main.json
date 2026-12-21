@@ -1,7 +1,7 @@
 {
     "$schema": "../gen/schemas/desktop-schema.json",
     "identifier": "image-viewer-main",
-    "description": "主窗口管理全局图片预览窗口并发送图片快照",
+    "description": "主窗口管理全局图片预览窗口、发送图片快照并应答取图请求",
     "platforms": ["windows", "macOS", "linux"],
     "windows": ["main"],
     "permissions": ["allow-image-viewer-main", "allow-image-viewer-close"]

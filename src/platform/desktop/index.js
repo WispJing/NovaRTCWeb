@@ -5,6 +5,7 @@ import { createInbox } from '../shared/inbox.js';
 import { callNative } from './ipc.js';
 import { createAudio } from './audio.js';
 import { createImageWindow, createImageWindowClient } from './imageWindow.js';
+import { createMediaCache } from './mediaCache.js';
 import { createMessageCache } from './messageCache.js';
 import { createOutbox } from './outbox.js';
 import { createMessageWindow, createMessageWindowClient } from './messageWindow.js';
@@ -25,6 +26,8 @@ export async function createAdapter(runtime) {
     if (role === 'image-viewer') {
         return { role, window: controls, imageWindow: createImageWindowClient(sessionId) };
     }
+    // 两个独立窗口的按需取图命令随同一版壳发布，旧壳一律用主窗内的受控视图。
+    const imageWindow = await createImageWindow();
     return {
         role,
         window: controls,
@@ -32,8 +35,9 @@ export async function createAdapter(runtime) {
         ...(runtime.os === 'windows' && import.meta.env.PROD ? { webUpdate: createWebUpdate() } : {}),
         audio: createAudio(),
         screenshot: createScreenshot(),
-        imageWindow: await createImageWindow(),
-        messageWindow: createMessageWindow(),
+        imageWindow,
+        messageWindow: imageWindow ? createMessageWindow() : null,
+        mediaCache: runtime.os === 'windows' ? await createMediaCache() : null,
         messageCache: createMessageCache(),
         inbox: createInbox((owner) => ({
             run: (operation) => callNative('message_inbox', { owner, operation }, 'IO_ERROR'),

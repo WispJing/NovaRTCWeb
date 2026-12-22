@@ -3,9 +3,9 @@ import { PlatformError, platformError } from '../errors.js';
 import { callNative } from './ipc.js';
 
 export async function createMediaCache() {
-    // 独立更新的页面可能运行在老安装包里；没有命令时只停用持久缓存。
+    // 旧壳返回 true，只有协议 2 确保加密写盘。不能在旧安装包上悄悄降级成明文缓存。
     try {
-        if (await callNative('media_cache_supported') !== true) return null;
+        if (await callNative('media_cache_supported') !== 2) return null;
     } catch {
         return null;
     }

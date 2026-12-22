@@ -250,11 +250,17 @@ function close() {
                 </div>
                 <template v-if="stats">
                     <div class="setting__sub">当前账号已缓存 {{ mediaSize(stats.total) }} · 90 天未访问自动清理</div>
+                    <div v-if="stats.legacyCount" class="setting__sub" role="status">
+                        {{ stats.legacyCount }} 项旧缓存尚未完成加密，可能仍为明文。请检查磁盘空间后重新登录，或清理缓存。
+                    </div>
+                    <div v-if="stats.keyUnavailable" class="setting__sub" role="status">
+                        当前 Windows 用户无法解锁媒体缓存，已改用在线加载。清理全部缓存后可重新生成密钥。
+                    </div>
                     <div v-for="(label, type) in mediaLabels" :key="type" class="setting__row">
                         <span>{{ label }} · {{ mediaSize(stats.byType[type]) }}</span>
                         <Button size="small" :disabled="!stats.byType[type] || clearing || readingStats" @click="clearTarget = type">清理</Button>
                     </div>
-                    <Button size="small" :disabled="!stats.total || clearing || readingStats" @click="clearTarget = ''">清理全部媒体缓存</Button>
+                    <Button size="small" :disabled="(!stats.total && !stats.keyUnavailable) || clearing || readingStats" @click="clearTarget = ''">清理全部媒体缓存</Button>
                 </template>
                 <div v-else class="setting__sub">{{ readingStats ? '正在统计缓存…' : '本地媒体缓存暂不可用，仍可在线查看。' }}</div>
             </div>

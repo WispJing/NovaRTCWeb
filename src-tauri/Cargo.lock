@@ -2884,6 +2884,7 @@ dependencies = [
  "ed25519-dalek",
  "image",
  "reqwest 0.12.28",
+ "ring",
  "rusqlite",
  "semver",
  "serde",
@@ -2900,6 +2901,7 @@ dependencies = [
  "unicode-normalization",
  "windows-sys 0.61.2",
  "xcap",
+ "zeroize",
  "zip",
 ]
 

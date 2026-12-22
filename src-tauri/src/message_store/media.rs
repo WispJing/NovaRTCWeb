@@ -1,5 +1,7 @@
 //! Windows 主窗媒体缓存。只接收代理对象标识和完整字节，不接受本地路径，也不代发网络请求。
 //! 用独立锁串行化文件与索引的两阶段操作；仅在访问 SQLite 时短暂借用消息库连接。
+mod crypto;
+use self::crypto::{Cipher, OVERHEAD};
 use super::{open, MessageStore, StoreResult};
 use rusqlite::{params, Connection, OptionalExtension, Params, Transaction};
 use serde::Deserialize;
@@ -16,6 +18,7 @@ use windows_sys::Win32::Storage::FileSystem::{
 };
 
 const MAX_FILE: usize = 20 * 1024 * 1024;
+const MAX_STORED: usize = MAX_FILE + OVERHEAD;
 const MAX_HEADER: usize = 16 * 1024;
 const CAPACITY: u64 = 5 * 1024 * 1024 * 1024;
 const EXPIRES: i64 = 90 * 24 * 60 * 60 * 1000;
@@ -23,10 +26,14 @@ const RESERVE: u64 = 32 * 1024 * 1024; // 不让缓存占用消息库、待发�
 
 // 独立懒初始化。媒体表异常时，不让消息库的 open、收件箱或历史同步一起失效。
 const SCHEMA: &str = "
+    CREATE TABLE IF NOT EXISTS media_cache_keys (
+        owner TEXT PRIMARY KEY NOT NULL, wrapped_key BLOB NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS media_cache (
         owner TEXT NOT NULL, cache_key TEXT NOT NULL, remote_path TEXT NOT NULL,
         media_type TEXT NOT NULL, file_size INTEGER NOT NULL CHECK(file_size > 0),
         content_type TEXT NOT NULL, content_hash TEXT NOT NULL,
+        cipher_version INTEGER NOT NULL DEFAULT 0,
         created_at INTEGER NOT NULL, last_access_at INTEGER NOT NULL,
         PRIMARY KEY(owner, cache_key)
     );
@@ -37,6 +44,19 @@ const SCHEMA: &str = "
         FOREIGN KEY(owner, cache_key) REFERENCES media_cache(owner, cache_key) ON DELETE CASCADE
     );
     CREATE INDEX IF NOT EXISTS media_ref_by_key ON media_message_ref(owner, cache_key);";
+
+fn initialize(db: &mut Connection) -> StoreResult<()> {
+    let tx = db.transaction()?;
+    tx.execute_batch(SCHEMA)?;
+    let versioned: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('media_cache') WHERE name='cipher_version')",
+        [], |row| row.get(0),
+    )?;
+    if !versioned {
+        tx.execute_batch("ALTER TABLE media_cache ADD COLUMN cipher_version INTEGER NOT NULL DEFAULT 0")?;
+    }
+    Ok(tx.commit()?)
+}
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -142,6 +162,30 @@ fn deleted_keys(db: &Connection, sql: &str, values: impl Params) -> StoreResult<
 }
 
 impl Cache {
+    // MEDIA_IO 已串行化本地命令。密钥只在本次原生操作中使用，DPAPI 调用不占用消息库锁。
+    fn cipher(&self, create: bool) -> StoreResult<Cipher> {
+        let wrapped = self.db(|db| Ok(db.query_row(
+            "SELECT wrapped_key FROM media_cache_keys WHERE owner=?1", [&self.owner],
+            |row| row.get::<_, Vec<u8>>(0),
+        ).optional()?))?;
+        if let Some(mut bytes) = wrapped {
+            // 解封失败可能只是当前 Windows 身份不匹配，不能覆盖原密钥或删除整批缓存。
+            return Cipher::unlock(&self.owner, &mut bytes);
+        }
+        if !create { return Err("Missing media key".into()); }
+        let (cipher, protected) = Cipher::generate(&self.owner)?;
+        self.db(|db| {
+            let inserted = db.execute(
+                "INSERT INTO media_cache_keys(owner,wrapped_key) SELECT ?1,?2 WHERE NOT EXISTS (
+                     SELECT 1 FROM media_cache WHERE owner=?1 AND cipher_version<>0)",
+                params![self.owner, &protected[..]],
+            )?;
+            if inserted != 1 { return Err("Missing key for existing media".into()); }
+            Ok(())
+        })?;
+        Ok(cipher)
+    }
+
     fn db<T>(&self, run: impl FnOnce(&mut Connection) -> StoreResult<T>) -> StoreResult<T> {
         let state = self.app.state::<MessageStore>();
         let mut db = state.0.lock().map_err(|_| "Message store unavailable")?;
@@ -223,6 +267,39 @@ impl Cache {
         })
     }
 
+    // 只转换 SQLite 明确标为旧版、且与原始摘要相符的副本。先完成密文替换，后提交版本。
+    fn migrate(&self, cipher: &Cipher, dir: &Path, key: &str, size: usize, mime: &str, hash: &str) -> StoreResult<bool> {
+        let path = dir.join(key);
+        let mut file = File::options().read(true).custom_flags(FILE_FLAG_OPEN_REPARSE_POINT).open(&path)?;
+        let meta = file.metadata()?;
+        if !regular(&meta) || (meta.len() != size as u64 && meta.len() != (size + OVERHEAD) as u64) {
+            return Ok(false);
+        }
+        let mut data = vec![0; meta.len() as usize];
+        file.read_exact(&mut data)?;
+        drop(file);
+        let encrypted_hash = if data.len() == size {
+            if digest(&data) != hash { return Ok(false); }
+            let encrypted = cipher.seal(key, mime, &data)?;
+            if available(dir)? < encrypted.len() as u64 + RESERVE { return Err("Insufficient space".into()); }
+            persist(dir, key, &encrypted)?;
+            digest(&encrypted)
+        } else {
+            // 上次原子替换已完成但索引还没提交：认证后恢复索引，不进行二次加密。
+            let encrypted_hash = digest(&data);
+            let Ok(plain) = cipher.open(key, mime, &mut data) else { return Ok(false); };
+            if plain != size || digest(&data[..plain]) != hash { return Ok(false); }
+            encrypted_hash
+        };
+        self.db(|db| {
+            let updated = db.execute("UPDATE media_cache SET cipher_version=1, file_size=?3, content_hash=?4
+                        WHERE owner=?1 AND cache_key=?2 AND cipher_version=0",
+                       params![self.owner, key, size + OVERHEAD, encrypted_hash])?;
+            if updated != 1 { return Err("Media index changed".into()); }
+            Ok(true)
+        })
+    }
+
     fn maintain(&self) -> StoreResult<()> {
         let dir = self.directory(true)?;
         let mut files = HashMap::new();
@@ -237,25 +314,38 @@ impl Cache {
                 files.insert(name, meta.len());
             }
         }
-        // 分页释放消息库锁；只核对元数据，内容摘要留在实际读取时校验。
+        // 只有旧版缓存需要读取内容。迁移过程中也按页释放消息库锁。
+        let mut cipher = None;
         let mut after = String::new();
         loop {
             let rows = self.db(|db| {
                 let mut query = db.prepare(
-                    "SELECT cache_key,file_size,last_access_at FROM media_cache
+                    "SELECT cache_key,file_size,last_access_at,cipher_version,content_type,content_hash,remote_path FROM media_cache
                      WHERE owner=?1 AND cache_key>?2 ORDER BY cache_key LIMIT 256"
                 )?;
                 let rows = query.query_map(params![self.owner, after], |row| {
-                    Ok((row.get::<_, String>(0)?, row.get::<_, u64>(1)?, row.get::<_, i64>(2)?))
+                    Ok((row.get::<_, String>(0)?, row.get::<_, u64>(1)?, row.get::<_, i64>(2)?,
+                        row.get::<_, i64>(3)?, row.get::<_, String>(4)?, row.get::<_, String>(5)?, row.get::<_, String>(6)?))
                 })?;
                 Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
             })?;
             if rows.is_empty() { break; }
             let mut stale = Vec::new();
-            for (key, size, access) in rows {
+            for (key, size, access, version, mime, hash, path) in rows {
                 after.clone_from(&key);
-                if files.remove(&key) != Some(size) || !(1..=MAX_FILE as u64).contains(&size)
-                    || access < self.now - EXPIRES {
+                let actual = files.remove(&key);
+                if actual.is_none() || !valid_key(&key) || !valid_mime(&mime) || access < self.now - EXPIRES {
+                    stale.push(key);
+                } else if version == 0 && (1..=MAX_FILE as u64).contains(&size)
+                    && key == digest(&serde_json::to_vec(&(&self.owner, path))?) {
+                    // 损坏的旧副本可淘汰；密钥、空间或临时 I/O 故障则保留旧索引，下次再试。
+                    // 单个文件不可写不能阻断其余文件转换，设置页按未转换记录数提示。
+                    if let Ok(cipher) = cipher.get_or_insert_with(|| self.cipher(true)) {
+                        if let Ok(false) = self.migrate(cipher, &dir, &key, size as usize, &mime, &hash) {
+                            stale.push(key);
+                        }
+                    }
+                } else if version != 1 || actual != Some(size) || size <= OVERHEAD as u64 || size > MAX_STORED as u64 {
                     stale.push(key);
                 }
             }
@@ -266,8 +356,8 @@ impl Cache {
     }
 
     // 读取帧：[一字节 MIME 长度][ASCII MIME][完整文件]；单个零字节表示未命中。
-    fn read_frame(&self, key: &str, size: usize, mime: &str, hash: &str) -> StoreResult<Vec<u8>> {
-        if !(1..=MAX_FILE).contains(&size) || !valid_mime(mime) { return Err("Invalid metadata".into()); }
+    fn read_frame(&self, cipher: &Cipher, key: &str, size: usize, mime: &str, hash: &str) -> StoreResult<Vec<u8>> {
+        if size <= OVERHEAD || size > MAX_STORED || !valid_mime(mime) { return Err("Invalid metadata".into()); }
         let path = self.directory(false)?.join(key);
         let mut file = File::options().read(true).custom_flags(FILE_FLAG_OPEN_REPARSE_POINT).open(path)?;
         let meta = file.metadata()?;
@@ -278,6 +368,8 @@ impl Cache {
         result[1..offset].copy_from_slice(mime.as_bytes());
         file.read_exact(&mut result[offset..])?;
         if digest(&result[offset..]) != hash { return Err("Damaged media file".into()); }
+        let plain = cipher.open(key, mime, &mut result[offset..])?;
+        result.truncate(offset + plain);
         Ok(result)
     }
 
@@ -285,13 +377,14 @@ impl Cache {
         let key = resource.key(&self.owner)?;
         let record = self.db(|db| Ok(db.query_row(
             "SELECT file_size,content_type,content_hash,last_access_at,remote_path FROM media_cache
-             WHERE owner=?1 AND cache_key=?2",
+             WHERE owner=?1 AND cache_key=?2 AND cipher_version=1",
             params![self.owner, key], |row| Ok((row.get::<_, usize>(0)?, row.get::<_, String>(1)?,
                 row.get::<_, String>(2)?, row.get::<_, i64>(3)?, row.get::<_, String>(4)?)),
         ).optional()?))?;
         let Some((size, mime, hash, access, path)) = record else { return Ok(vec![0]); };
         if access >= self.now - EXPIRES && path == resource.path {
-            if let Ok(result) = self.read_frame(&key, size, &mime, &hash) {
+            let cipher = self.cipher(false)?;
+            if let Ok(result) = self.read_frame(&cipher, &key, size, &mime, &hash) {
                 self.db(|db| {
                     let tx = db.transaction()?;
                     tx.execute("UPDATE media_cache SET last_access_at=?3 WHERE owner=?1 AND cache_key=?2",
@@ -309,18 +402,19 @@ impl Cache {
     fn put(&self, resource: Resource, mime: String, bytes: &[u8]) -> StoreResult<()> {
         let key = resource.key(&self.owner)?;
         let dir = self.directory(true)?;
-        let size = bytes.len() as u64;
+        let encrypted = self.cipher(true)?.seal(&key, &mime, bytes)?;
+        let size = encrypted.len() as u64;
         let required = size + RESERVE;
         let shortage = required.saturating_sub(available(&dir)?);
         self.evict(&key, self.excess(&key, size)?.max(shortage))?;
         if shortage > 0 && available(&dir)? < required { return Err("Insufficient space".into()); }
-        let hash = digest(bytes);
-        if let Err(err) = persist(&dir, &key, bytes) {
+        let hash = digest(&encrypted);
+        if let Err(err) = persist(&dir, &key, &encrypted) {
             // 预检后也可能被其它应用抢占；只对磁盘空间不足再回收并重试一次。
             if !matches!(err.raw_os_error(), Some(39 | 112)) { return Err(err.into()); }
             self.evict(&key, required.saturating_sub(available(&dir)?))?;
             if available(&dir)? < required { return Err(err.into()); }
-            persist(&dir, &key, bytes)?;
+            persist(&dir, &key, &encrypted)?;
         }
         // 不用 INSERT OR REPLACE：它会级联删除同一对象已有的其它消息引用。
         // 若提交失败，孤立文件下次维护回收；旧索引若仍存在，读取时会核对摘要。
@@ -328,8 +422,8 @@ impl Cache {
             let tx = db.transaction()?;
             tx.execute(
                 "INSERT INTO media_cache(owner,cache_key,remote_path,media_type,file_size,content_type,
-                                         content_hash,created_at,last_access_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?8)
-                 ON CONFLICT(owner,cache_key) DO UPDATE SET file_size=excluded.file_size,
+                                         content_hash,created_at,last_access_at,cipher_version) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?8,1)
+                 ON CONFLICT(owner,cache_key) DO UPDATE SET file_size=excluded.file_size, cipher_version=1,
                      content_type=excluded.content_type, content_hash=excluded.content_hash,
                      last_access_at=excluded.last_access_at",
                 params![self.owner, key, resource.path, resource.kind, size, mime, hash, self.now],
@@ -345,7 +439,7 @@ impl Cache {
             return Ok(Value::Null);
         }
         if matches!(operation, Operation::GetStats) {
-            return self.db(|db| {
+            let (mut stats, has_key) = self.db(|db| {
                 let mut stats = json!({"total":0,"byType":{"image":0,"video":0,"audio":0,"file":0}});
                 let mut query = db.prepare(
                     "SELECT media_type,sum(file_size) FROM media_cache WHERE owner=?1 GROUP BY media_type"
@@ -360,15 +454,31 @@ impl Cache {
                     total = total.checked_add(size).ok_or("Invalid media size")?;
                 }
                 stats["total"] = Value::from(total);
-                Ok(stats)
-            });
+                let (legacy, needs_key): (u64, bool) = db.query_row(
+                    "SELECT count(*) FILTER (WHERE cipher_version=0), count(*) FILTER (WHERE cipher_version=1)>0
+                         OR EXISTS(SELECT 1 FROM media_cache_keys WHERE owner=?1) FROM media_cache WHERE owner=?1",
+                    [&self.owner], |row| Ok((row.get(0)?, row.get(1)?)),
+                )?;
+                stats["legacyCount"] = Value::from(legacy);
+                Ok((stats, needs_key))
+            })?;
+            stats["keyUnavailable"] = Value::Bool(has_key && self.cipher(false).is_err());
+            return Ok(stats);
         }
         if let Operation::Clear { kind } = &operation {
             if !kind.is_empty() && !valid_kind(kind) { return Err("Invalid media type".into()); }
-            let keys = self.db(|db| deleted_keys(db,
-                "DELETE FROM media_cache WHERE owner=?1 AND (?2='' OR media_type=?2) RETURNING cache_key",
-                params![self.owner, kind],
-            ))?;
+            let keys = self.db(|db| {
+                let tx = db.transaction()?;
+                let keys = deleted_keys(&tx,
+                    "DELETE FROM media_cache WHERE owner=?1 AND (?2='' OR media_type=?2) RETURNING cache_key",
+                    params![self.owner, kind],
+                )?;
+                if kind.is_empty() {
+                    tx.execute("DELETE FROM media_cache_keys WHERE owner=?1", [&self.owner])?;
+                }
+                tx.commit()?;
+                Ok(keys)
+            })?;
             self.unlink(&keys);
             return Ok(Value::Null);
         }
@@ -419,7 +529,7 @@ async fn run<T: Send + 'static>(window: WebviewWindow, owner: String,
         let now = i64::try_from(SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis())?;
         let cache = Cache { app, owner, root, now };
         if !*ready {
-            cache.db(|db| Ok(db.execute_batch(SCHEMA)?))?;
+            cache.db(initialize)?;
             *ready = true;
         }
         work(&cache)
@@ -428,8 +538,8 @@ async fn run<T: Send + 'static>(window: WebviewWindow, owner: String,
 }
 
 #[tauri::command]
-pub fn media_cache_supported(window: WebviewWindow) -> bool {
-    window.label() == "main"
+pub fn media_cache_supported(window: WebviewWindow) -> u8 {
+    if window.label() == "main" { 2 } else { 0 }
 }
 
 #[tauri::command]

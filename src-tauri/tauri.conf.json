@@ -7,7 +7,10 @@
         "beforeDevCommand": "yarn dev --mode tauri",
         "devUrl": "http://localhost:3000",
         "beforeBuildCommand": "yarn build:tauri",
-        "frontendDist": "../dist"
+        "frontendDist": "../dist",
+        "windows": {
+            "staticVCRuntime": true
+        }
     },
     "app": {
         "windows": [

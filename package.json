@@ -43,7 +43,7 @@
     "vue-router": "^4.5.0"
   },
   "devDependencies": {
-    "@tauri-apps/cli": "^2.10.0",
+    "@tauri-apps/cli": "^2.13.1",
     "@vitejs/plugin-vue": "^5.2.1",
     "less": "^4.2.1",
     "protobufjs-cli": "^1.1.3",

@@ -269,6 +269,36 @@ pub async fn request_message_manager_thumbnail(
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+struct DownloadRequest {
+    session_id: String,
+    request_id: u64,
+    message_id: String,
+}
+
+// 子窗不能指定账号、会话、文件名或路径；仅转给主窗核对已下发的消息。
+#[tauri::command]
+pub async fn request_message_manager_download(
+    window: WebviewWindow,
+    session_id: String,
+    request_id: u64,
+    message_id: String,
+) -> Result<(), String> {
+    if window.label() != MESSAGE_MANAGER || request_id == 0 || request_id > 9_007_199_254_740_991
+        || message_id.trim().is_empty() || message_id.len() > 128
+    {
+        return Err("Invalid message manager download request".into());
+    }
+    let app = window.app_handle();
+    let state = app.state::<MessageManagerState>();
+    let _lifecycle = state.lifecycle.lock().await;
+    require_session(&state, &session_id)?;
+    let request = DownloadRequest { session_id, request_id, message_id };
+    app.emit_to(MAIN, "message-manager:download-request", request)
+        .map_err(|error| error.to_string())
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 struct LocateRequest {
     session_id: String,
     request_id: String,

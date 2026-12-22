@@ -8,6 +8,7 @@ import { getPlatform } from '@/platform/index.js';
 
 const { messageWindow } = getPlatform();
 const ready = ref(false);
+const connected = ref(true);
 const connectionFailed = ref(false);
 const recalledIds = ref([]);
 const liveRecords = ref([]);
@@ -18,6 +19,7 @@ onMounted(async () => {
     try {
         // 必须先订阅再挂载列表，避免首个分页请求的回复丢失。
         unsubscribe = await messageWindow.subscribe({
+            onConnection: (online) => { connected.value = online; },
             onRecalls: (ids) => { recalledIds.value = ids; },
             onMessages: (records) => { liveRecords.value = [...liveRecords.value, ...records]; },
         });
@@ -55,6 +57,8 @@ async function close() {
                 standalone
                 :load-snapshot="messageWindow.loadPage"
                 :load-image="messageWindow.loadImage"
+                :download-media="messageWindow.download"
+                :connected="connected"
                 :locate-message="messageWindow.locateMessage"
                 :recalled-ids="recalledIds"
                 :live-records="liveRecords"

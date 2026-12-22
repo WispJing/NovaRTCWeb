@@ -14,6 +14,8 @@ const props = defineProps({
     standalone: { type: Boolean, default: false },
     loadSnapshot: { type: Function, required: true },
     loadImage: { type: Function, required: true },
+    downloadMedia: { type: Function, required: true },
+    connected: { type: Boolean, default: true },
     canUseImage: { type: Function, default: null },
     mediaEpoch: { type: Number, default: 0 },
     locateMessage: { type: Function, default: null },
@@ -33,8 +35,11 @@ const loading = ref(false);
 const error = ref('');
 const chatTitle = ref('');
 const locatingId = ref('');
+const downloadingId = ref('');
+const localHistory = ref(false);
 const liveRevision = ref(0);
 let generation = 0;
+let downloadController;
 
 const types = [
     { key: 'all', label: '全部类型' }, { key: 'text', label: '文字' },
@@ -48,7 +53,7 @@ const labels = Object.fromEntries(types.map((item) => [item.key, item.label]));
 const safeRecords = computed(() => {
     const recalled = new Set(props.recalledIds);
     return records.value.map((message) => recalled.has(message.messageId)
-        ? { ...message, type: 'recall', text: '', imageUrl: '', imageDescription: '', fileName: '' }
+        ? { ...message, type: 'recall', text: '', imageUrl: '', imageDescription: '', fileName: '', fileUrl: '' }
         : message);
 });
 const senders = computed(() => {
@@ -70,6 +75,12 @@ const visible = computed(() => {
         && (!query || summary(message).toLocaleLowerCase().includes(query))
     );
 });
+const emptyHint = computed(() => {
+    if (error.value) return error.value;
+    if (!canLoad()) return '请选择会话。';
+    if (localHistory.value && !records.value.length) return '本地暂无缓存消息。';
+    return '已加载范围内没有匹配消息。';
+});
 // 只对展示作虚拟化，筛选、全选和导出仍面向完整结果集。
 const { scrollRef, listRef, rows, padding, vMeasure, onScroll } = useVirtualMessages(() => visible.value, {
     resetKey: () => [props.open, props.chatId, keyword.value, type.value, sender.value, liveRevision.value],
@@ -82,6 +93,9 @@ const allVisibleSelected = computed(() => {
 
 function reset() {
     generation += 1;
+    downloadController?.abort();
+    downloadingId.value = '';
+    localHistory.value = false;
     records.value = [];
     selected.value = [];
     chatTitle.value = '';
@@ -118,6 +132,7 @@ async function loadMore() {
             return true;
         });
         records.value = [...records.value, ...incoming];
+        if (page.offline || !props.connected) localHistory.value = true;
         chatTitle.value = page.chatTitle || '';
         cursor.value = page.nextBeforeChatSeq;
         hasMore.value = !!page.hasMore;
@@ -127,10 +142,14 @@ async function loadMore() {
         if (isCurrent()) loading.value = false;
     }
 }
-watch(() => [props.open, props.chatId], () => {
+function refresh() {
     reset();
     if (canLoad()) loadMore();
-}, { immediate: true, flush: 'sync' });
+}
+watch(() => [props.open, props.chatId], refresh, { immediate: true, flush: 'sync' });
+watch(() => props.connected, (connected) => {
+    if (!connected && canLoad()) localHistory.value = true;
+});
 function appendLiveRecords(incoming) {
     if (!Array.isArray(incoming) || !canLoad()) return;
     const seen = new Set(records.value.map((message) => message.messageId).filter(Boolean));
@@ -199,6 +218,28 @@ function exportSelected() {
 function showImage(message) {
     return !!message.messageId && (message.type === 'image' || message.type === 'textAndImage');
 }
+
+async function saveMedia(message) {
+    if (downloadingId.value || !canLoad()) return;
+    const controller = new AbortController();
+    downloadController = controller;
+    downloadingId.value = message.messageId;
+    try {
+        const result = await props.downloadMedia(message, controller.signal);
+        if (controller.signal.aborted || result === 'started') return;
+        if (result !== 'missing') throw new Error('附件不可用');
+        Notification.warning({ message: '本地没有可用的文件副本', description: '请联网后刷新消息再另存。', position: 'topRight' });
+    } catch {
+        if (!controller.signal.aborted) Notification.warning({
+            message: '无法另存文件', description: '请确认消息未被撤回，联网后刷新重试。', position: 'topRight',
+        });
+    } finally {
+        if (downloadController === controller) {
+            downloadingId.value = '';
+            downloadController = null;
+        }
+    }
+}
 </script>
 
 <template>
@@ -218,6 +259,10 @@ function showImage(message) {
                     <Checkbox size="small" :model-value="allVisibleSelected ? ['all'] : []" :options="[{ label: '全选当前结果', value: 'all' }]" :disabled="!visibleIds.length" @update:model-value="toggleVisible" />
                     <span class="message-manager__selection" title="含筛选后隐藏的已选消息">已选 {{ selected.length }} 条</span>
                     <p class="message-manager__hint">点击消息定位 · 仅导出文本摘要，不含附件及其链接</p>
+                </div>
+                <div v-if="!connected || localHistory" class="message-manager__toolbar" role="status">
+                    <span>{{ connected ? '本地记录可能不完整，请刷新核对消息。' : '当前离线，仅可读取已缓存的文件。' }}</span>
+                    <Button v-if="connected" type="text" size="small" :disabled="loading || !!downloadingId" @click="refresh">刷新</Button>
                 </div>
             </header>
             <section ref="scrollRef" class="message-manager__list" tabindex="0" aria-label="历史消息列表" :aria-busy="loading" @scroll.passive="onScroll">
@@ -254,6 +299,13 @@ function showImage(message) {
                             </div>
                         </div>
                         <button
+                            v-if="message.messageId && (showImage(message) || ['file', 'video', 'audio'].includes(message.type))"
+                            type="button"
+                            class="message-manager__locate"
+                            :disabled="!!downloadingId"
+                            @click.stop="saveMedia(message)"
+                        >{{ downloadingId === message.messageId ? '读取中…' : '另存为' }}</button>
+                        <button
                             v-if="locateMessage && message.messageId"
                             type="button"
                             class="message-manager__locate"
@@ -262,14 +314,14 @@ function showImage(message) {
                         >{{ locatingId === message.messageId ? '定位中…' : '定位' }}</button>
                     </div>
                 </div>
-                <p v-if="!visible.length && !loading" class="message-manager__empty" role="status">{{ error || (standalone || chatId ? '已加载范围内没有匹配消息。' : '请选择会话。') }}</p>
+                <p v-if="!visible.length && !loading" class="message-manager__empty" role="status">{{ emptyHint }}</p>
             </section>
             <footer class="message-manager__footer">
                 <div class="message-manager__pagination">
                     <span v-if="error && visible.length" role="status">{{ error }}</span>
                     <Button v-if="error || hasMore" size="small" :disabled="loading" @click="loadMore">{{ loading ? '加载中…' : error ? '重试加载' : '加载更早消息' }}</Button>
                     <span v-else-if="loading" role="status">加载中…</span>
-                    <span v-else-if="records.length">已加载全部历史消息</span>
+                    <span v-else-if="records.length">{{ localHistory ? '已加载本地可用记录' : '已加载全部历史消息' }}</span>
                 </div>
                 <div class="message-manager__actions">
                     <Button size="small" @click="emit('close')">取消</Button>

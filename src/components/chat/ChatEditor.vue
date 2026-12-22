@@ -18,7 +18,7 @@ import AiAttachmentPreview from '@/components/animal/AiAttachmentPreview.vue';
 import { useScreenshot } from '@/composables/useScreenshot.js';
 import { useVoiceMessage } from '@/composables/useVoiceMessage.js';
 import { getPlatform } from '@/platform/index.js';
-import { createManagerLiveCursor, loadManagerPage, readManagerLiveRecords } from '@/utils/messageManagerWindow.js';
+import { createManagerLiveCursor, readManagerLiveRecords, useManagerMedia } from '@/utils/messageManagerWindow.js';
 import { uploadFile } from '@/api/file.js';
 import {
     createUploadPolicy,
@@ -107,6 +107,7 @@ const emojiOpen = ref(false);
 const moreRef = ref(null);
 const moreTrigger = ref(null);
 const messageManagerOpen = ref(false);
+const managerMedia = capabilities.standaloneMessageWindow ? null : useManagerMedia(chatStore);
 const managerLiveRecords = ref([]);
 let managerLiveCursor = null;
 const messagePlaceholder = '输入消息，或选择、拖入、粘贴一张图片';
@@ -166,7 +167,7 @@ function loadManagerSnapshot(before, isCurrent) {
     // 禁言或断线不影响查看历史；过期请求不能把撤回结果写回新会话。
     const valid = captureChatGuard();
     const canApply = () => messageManagerOpen.value && isCurrent() && valid();
-    return canApply() ? loadManagerPage(chatStore, props.chatId, before, canApply) : null;
+    return canApply() ? managerMedia.page(props.chatId, before, canApply) : null;
 }
 
 const editorRef = ref(null);
@@ -631,9 +632,11 @@ function addDraftImage(file) {
             :chat-id="chatId"
             :locate-message="locateMessage"
             :load-snapshot="loadManagerSnapshot"
-            :load-image="chatStore.getMediaBlob"
-            :can-use-image="chatStore.canUseMedia"
-            :media-epoch="chatStore.mediaEpoch"
+            :load-image="managerMedia.load"
+            :can-use-image="managerMedia.canUse"
+            :download-media="managerMedia.download"
+            :connected="managerMedia.connected.value"
+            :media-epoch="managerMedia.revision.value"
             :recalled-ids="chatStore.recalledMessageIdsByChat[chatId]"
             :live-records="managerLiveRecords"
             @close="messageManagerOpen = false"

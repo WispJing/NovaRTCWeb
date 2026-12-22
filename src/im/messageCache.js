@@ -150,11 +150,17 @@ export class MessageCache {
         };
         const local = await this.access((storage) => storage.page(chatId, { before, after, limit }));
         if (!current()) return null;
+        const cached = local?.records || [];
+        const offlinePage = () => ({
+            chatId, records: cached, nextBeforeChatSeq: cached.at(-1)?.chatSeq,
+            hasMore: cached.length === limit, offline: true,
+        });
+        // 管理器断网时直接翻本地页，不等待 HTTP 超时，不触发收件和已读逻辑。
+        if (options.manager && (!this.online() || navigator.onLine === false)) return offlinePage();
         if (!local) {
             const page = after ? await syncHistoryPage(chatId, options) : await getHistorySnapshot(chatId, before, limit, silent);
             return online(page);
         }
-        const cached = local.records;
         if (cached.length) preview?.(cached);
         try {
             const page = await syncHistoryPage(chatId, options, cached);
@@ -171,10 +177,7 @@ export class MessageCache {
                 return online(page);
             }
             // 只在传输失败时保留本地历史。业务拒绝、权限变化和无效响应不能伪装为同步成功。
-            if (!silent && error.isAxiosError && !error.response && cached.length) {
-                return { chatId, records: cached, nextBeforeChatSeq: cached.at(-1).chatSeq,
-                    hasMore: cached.length === limit, offline: true };
-            }
+            if (error.isAxiosError && !error.response && (options.manager || (!silent && cached.length))) return offlinePage();
             throw error;
         }
     }

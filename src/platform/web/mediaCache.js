@@ -301,15 +301,18 @@ export function createMediaCache() {
             ensureOpen();
         }
 
-        function get(resource) {
-            capture(resource);
-            const { path, chatId, messageId } = resource;
+        function get(resource, referencedOnly = false) {
+            if (!referencedOnly) capture(resource);
+            const { path, chatId, messageId, type } = resource;
             return run((db) => transact(db, async (stores) => {
-                await ensureCurrent(stores, resource);
+                if (referencedOnly) ensureOpen();
+                else await ensureCurrent(stores, resource);
                 const { meta, blobs, refs } = stores;
                 const row = await read(meta.get(path));
                 ensureOpen();
                 if (!row) return null;
+                // 离线不能只按路径命中，也不能为已解除关联的消息补引用。
+                if (referencedOnly && (row.type !== type || !await read(refs.get([chatId, messageId, path])))) return null;
                 const blob = await read(blobs.get(path));
                 ensureOpen();
                 if (!(blob instanceof Blob) || !blob.size || blob.size !== row.size || row.accessed <= Date.now() - policy.maxAge) {
@@ -317,7 +320,7 @@ export function createMediaCache() {
                     return null;
                 }
                 meta.put({ ...row, accessed: Date.now() });
-                refs.put({ chatId, messageId, path });
+                if (!referencedOnly) refs.put({ chatId, messageId, path });
                 return blob;
             }));
         }

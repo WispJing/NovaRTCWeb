@@ -26,8 +26,9 @@ export async function createAdapter(runtime) {
     if (role === 'image-viewer') {
         return { role, window: controls, imageWindow: createImageWindowClient(sessionId) };
     }
-    // 两个独立窗口的按需取图命令随同一版壳发布，旧壳一律用主窗内的受控视图。
+    // Windows 旧壳不支持按消息 ID 另存，使用主窗内的受控面板。
     const imageWindow = await createImageWindow();
+    const mediaCache = runtime.os === 'windows' ? await createMediaCache() : null;
     return {
         role,
         window: controls,
@@ -36,8 +37,8 @@ export async function createAdapter(runtime) {
         audio: createAudio(),
         screenshot: createScreenshot(),
         imageWindow,
-        messageWindow: imageWindow ? createMessageWindow() : null,
-        mediaCache: runtime.os === 'windows' ? await createMediaCache() : null,
+        messageWindow: imageWindow && (runtime.os !== 'windows' || mediaCache?.supportsReferences) ? createMessageWindow() : null,
+        mediaCache,
         messageCache: createMessageCache(),
         inbox: createInbox((owner) => ({
             run: (operation) => callNative('message_inbox', { owner, operation }, 'IO_ERROR'),

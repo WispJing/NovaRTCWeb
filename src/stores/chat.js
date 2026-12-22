@@ -182,6 +182,17 @@ export const useChatStore = defineStore('chat', {
             return this.mediaReady ? mediaCache?.networkUrl(message) || '' : '';
         },
 
+        async getManagerCachedBlob(message, { signal } = {}) {
+            const cache = mediaCache;
+            const epoch = this.mediaEpoch;
+            const blob = await cache?.getReferencedBlob(message, signal);
+            if (signal?.aborted || !cache || cache !== mediaCache || epoch !== this.mediaEpoch
+                || !this.findChat(message.chatId) || this.recalledMessageIdsByChat[message.chatId]?.includes(message.messageId)) {
+                throw new DOMException('媒体请求已失效', 'AbortError');
+            }
+            return blob;
+        },
+
         async getMediaBlob(message, options) {
             const cache = mediaCache;
             const epoch = this.mediaEpoch;
@@ -400,6 +411,10 @@ export const useChatStore = defineStore('chat', {
             return messageCache
                 ? messageCache.page(chatId, { before, limit, preview, silent, connection: syncGeneration })
                 : chatApi.getHistorySnapshot(chatId, before, limit, silent);
+        },
+
+        managerSnapshot(chatId, before) {
+            return messageCache?.page(chatId, { before, limit: 50, silent: true, manager: true, connection: syncGeneration });
         },
 
         async loadHistory(chatId) {
@@ -1508,9 +1523,11 @@ export const useChatStore = defineStore('chat', {
                     this.fetchChats(syncGeneration, true, true).catch(() => {});
                 } else if (event.kind === 'clear') mediaCache?.invalidate(event, true);
             });
-            mediaCache = new MediaCache(mediaStorage, (id, messageId) => current()
-                && this.mediaReady && this.wsStatus && !!this.findChat(id)
-                && !this.recalledMessageIdsByChat[id]?.includes(messageId));
+            mediaCache = new MediaCache(
+                mediaStorage,
+                (id, messageId) => current() && !!this.findChat(id) && !this.recalledMessageIdsByChat[id]?.includes(messageId),
+                () => this.mediaReady && this.wsStatus,
+            );
             reliability = new MessageReliability(socket.token, current);
             inbox = new MessageInbox(platform.inbox.open(socket.userId), socket, current,
                 () => Notification.warning({ message: '收件存储异常', description: '暂无法确认送达，请检查本地存储并重新连接', position: 'topRight' }));

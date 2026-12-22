@@ -3,9 +3,11 @@ import { PlatformError, platformError } from '../errors.js';
 import { callNative } from './ipc.js';
 
 export async function createMediaCache() {
-    // 旧壳返回 true，只有协议 2 确保加密写盘。不能在旧安装包上悄悄降级成明文缓存。
+    // 协议 2 开始加密写盘；协议 3 才能在离线时强制核对已有消息引用。
+    let version;
     try {
-        if (await callNative('media_cache_supported') !== 2) return null;
+        version = await callNative('media_cache_supported');
+        if (![2, 3].includes(version)) return null;
     } catch {
         return null;
     }
@@ -38,8 +40,9 @@ export async function createMediaCache() {
             return run(() => callNative('media_cache', { owner, operation }, 'IO_ERROR'), true);
         }
 
-        function get({ chatId, messageId, path, type }) {
-            const resource = { chatId, messageId, path, type };
+        function get({ chatId, messageId, path, type }, referencedOnly = false) {
+            if (referencedOnly && version !== 3) return Promise.resolve(null);
+            const resource = { chatId, messageId, path, type, referencedOnly };
             return run(async () => {
                 const frame = await callNative('media_cache_get', { owner, resource }, 'IO_ERROR');
                 if (!(frame instanceof ArrayBuffer || ArrayBuffer.isView(frame)) || !frame.byteLength) {
@@ -93,5 +96,5 @@ export async function createMediaCache() {
         };
     }
 
-    return { open };
+    return { open, supportsReferences: version === 3 };
 }

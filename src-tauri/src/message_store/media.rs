@@ -66,6 +66,8 @@ pub struct Resource {
     path: String,
     #[serde(rename = "type")]
     kind: String,
+    #[serde(default)]
+    referenced_only: bool,
 }
 
 #[derive(Deserialize)]
@@ -377,8 +379,12 @@ impl Cache {
         let key = resource.key(&self.owner)?;
         let record = self.db(|db| Ok(db.query_row(
             "SELECT file_size,content_type,content_hash,last_access_at,remote_path FROM media_cache
-             WHERE owner=?1 AND cache_key=?2 AND cipher_version=1",
-            params![self.owner, key], |row| Ok((row.get::<_, usize>(0)?, row.get::<_, String>(1)?,
+             WHERE owner=?1 AND cache_key=?2 AND cipher_version=1
+               AND (NOT ?3 OR (media_type=?4 AND EXISTS (
+                   SELECT 1 FROM media_message_ref WHERE owner=?1 AND cache_key=?2 AND chat_id=?5 AND message_id=?6
+               )))",
+            params![self.owner, key, resource.referenced_only, resource.kind, resource.chat_id, resource.message_id],
+            |row| Ok((row.get::<_, usize>(0)?, row.get::<_, String>(1)?,
                 row.get::<_, String>(2)?, row.get::<_, i64>(3)?, row.get::<_, String>(4)?)),
         ).optional()?))?;
         let Some((size, mime, hash, access, path)) = record else { return Ok(vec![0]); };
@@ -389,7 +395,8 @@ impl Cache {
                     let tx = db.transaction()?;
                     tx.execute("UPDATE media_cache SET last_access_at=?3 WHERE owner=?1 AND cache_key=?2",
                                params![self.owner, key, self.now])?;
-                    resource.attach(&tx, &self.owner, &key)?;
+                    // 离线只消费原有引用，不能凭同路径其他消息的副本重新建立授权。
+                    if !resource.referenced_only { resource.attach(&tx, &self.owner, &key)?; }
                     Ok(tx.commit()?)
                 })?;
                 return Ok(result);
@@ -539,7 +546,7 @@ async fn run<T: Send + 'static>(window: WebviewWindow, owner: String,
 
 #[tauri::command]
 pub fn media_cache_supported(window: WebviewWindow) -> u8 {
-    if window.label() == "main" { 2 } else { 0 }
+    if window.label() == "main" { 3 } else { 0 }
 }
 
 #[tauri::command]

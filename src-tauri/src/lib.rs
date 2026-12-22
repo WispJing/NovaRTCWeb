@@ -149,6 +149,7 @@ pub fn run() {
                 message_manager::close_message_manager,
                 message_manager::request_message_manager_page,
                 message_manager::request_message_manager_thumbnail,
+                message_manager::request_message_manager_download,
                 message_manager::request_message_manager_locate,
                 message_manager::complete_message_manager_locate,
                 message_manager::publish_message_manager,

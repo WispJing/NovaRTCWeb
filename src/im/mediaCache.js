@@ -97,12 +97,14 @@ async function fetchComplete(url, resource, limit, signal, progress) {
 }
 
 export class MediaCache {
-    constructor(storage, allowed) {
+    constructor(storage, allowed, online) {
         this.storage = storage;
         // 只跟踪授权和暂存的增删，不能让 Vue 深度代理二进制、任务或计时器。
         this.grants = shallowReactive(new Map());
         this.uploads = shallowReactive(new Map());
         this.allowed = allowed;
+        this.online = online;
+        this.localReads = new Set();
         this.maxSize = createUploadPolicy().maxFileMB * 1024 * 1024;
         try {
             this.origin = new URL(import.meta.env.VITE_FILE_BASE || window.location.origin).origin;
@@ -115,7 +117,7 @@ export class MediaCache {
     }
 
     valid(resource) {
-        if (!resource || this.closed || !this.allowed(resource.chatId, resource.messageId)) return false;
+        if (!resource || this.closed || !this.online() || !this.allowed(resource.chatId, resource.messageId)) return false;
         const entry = resource.messageId ? this.grants.get(identity(resource)) : this.uploads.get(resource.localId);
         return entry?.chatId === resource.chatId && entry.path === resource.path && entry.type === resource.type;
     }
@@ -123,6 +125,26 @@ export class MediaCache {
     networkUrl(message) {
         const resource = resourceOf(message, this.origin);
         return this.valid(resource) ? this.origin + resource.path : '';
+    }
+
+    // 管理器离线专用：不发放在线许可，不加入可能回源的共享队列，也不使用待发原件。
+    async getReferencedBlob(message, signal) {
+        const resource = resourceOf(message, this.origin);
+        const current = () => !signal?.aborted && !this.closed && this.localReads.has(resource)
+            && this.allowed(resource.chatId, resource.messageId);
+        if (!resource?.messageId || !displayType(resource)) return null;
+        this.localReads.add(resource);
+        try {
+            if (!current()) throw cancelled();
+            const blob = await this.storage?.get(resource, true);
+            if (!current()) throw cancelled();
+            if (!blob?.size || blob.size > this.maxSize || blob.type !== displayType(resource)) return null;
+            await verifyHeader(blob);
+            if (!current()) throw cancelled();
+            return blob;
+        } finally {
+            this.localReads.delete(resource);
+        }
     }
 
     // 暂存必须早于气泡挂载。限制未确认上传占用，淘汰只影响本地复用，不影响发件箱。
@@ -294,6 +316,7 @@ export class MediaCache {
     invalidate({ kind, chatId, messageId, type }, remote = false) {
         const matches = (item) => kind === 'clear' ? !type || item.type === type
             : item.chatId === chatId && (!messageId || item.messageId === messageId);
+        for (const item of this.localReads) if (matches(item)) this.localReads.delete(item);
         for (const job of this.jobs.values()) {
             for (const client of job.clients) if (matches(client.resource)) client.finish(cancelled());
         }
@@ -309,6 +332,7 @@ export class MediaCache {
     }
 
     pause() {
+        this.localReads.clear();
         this.grants.clear();
         for (const id of this.uploads.keys()) this.discard(id);
         this.queue.length = 0;

@@ -15,6 +15,11 @@ description = "消息管理窗口按消息 ID 订阅或取消当前会话的可�
 commands.allow = ["request_message_manager_thumbnail"]
 
 [[permission]]
+identifier = "allow-message-manager-download"
+description = "消息管理窗口按消息 ID 请求主窗口另存当前会话的附件"
+commands.allow = ["request_message_manager_download"]
+
+[[permission]]
 identifier = "allow-message-manager-locate"
 description = "消息管理窗口向主窗口请求定位当前会话的消息"
 commands.allow = ["request_message_manager_locate"]

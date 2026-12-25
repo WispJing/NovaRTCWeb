@@ -14,12 +14,19 @@ import { createTaskbar } from './taskbar.js';
 import { createTray } from './tray.js';
 import { createWebUpdate } from './webUpdate.js';
 import { createWindowControls } from './window.js';
+import { createMomentsHost, createMomentsClient } from '../shared/moments.js';
 
 export async function createAdapter(runtime) {
     const win = getCurrentWindow();
     const { role, sessionId } = resolveDesktopWindow(win.label);
     if (role === 'screenshot') return { role, screenshotOverlay: createScreenshotOverlay() };
-    const controls = createWindowControls(win, { allowClose: role === 'main' });
+    const controls = createWindowControls(win, { allowClose: role === 'main' || role === 'moments' });
+    if (role === 'moments') {
+        controls.pin = (value) => win.setAlwaysOnTop(value);
+        controls.isPinned = () => win.isAlwaysOnTop();
+        const key = await callNative('moments_key', { sessionId });
+        return { role, window: controls, moments: createMomentsClient(key) };
+    }
     if (role === 'message-manager') {
         return { role, window: controls, messageWindow: createMessageWindowClient(sessionId) };
     }
@@ -32,6 +39,7 @@ export async function createAdapter(runtime) {
     return {
         role,
         window: controls,
+        moments: createMomentsHost((sessionId, close, key) => callNative('moments_window', { sessionId, close, key })),
         ...(runtime.os === 'windows' ? { tray: createTray(), taskbar: createTaskbar() } : {}),
         ...(runtime.os === 'windows' && import.meta.env.PROD ? { webUpdate: createWebUpdate() } : {}),
         audio: createAudio(),

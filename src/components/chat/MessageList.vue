@@ -8,6 +8,7 @@ import AiEmpty from '@/components/animal/AiEmpty.vue';
 import AiBadge from '@/components/animal/AiBadge.vue';
 import { formatMessageTime } from '@/utils/time.js';
 import { useChatStore } from '@/stores/chat.js';
+import { getPlatform } from '@/platform/index.js';
 
 const chatStore = useChatStore();
 
@@ -99,6 +100,7 @@ function scheduleVisibleRead() {
         if (!el?.clientHeight || !listRef.value || !props.chat?.unreadCount || !chatId
             || chatId !== chatStore.currentChatId || props.locating
             || chatStore.mainHiddenToTray || document.visibilityState !== 'visible'
+            || (!document.hasFocus() && getPlatform().moments?.connected?.())
             || chatStore.cursors[chatId]?.offline || chatStore.historyPreviews[chatId]) return;
         const viewport = el.getBoundingClientRect();
         const top = Math.max(0, viewport.top + el.clientTop);
@@ -127,10 +129,12 @@ watch([rows, () => props.locating, () => props.chat?.unreadCount, () => chatStor
 
 onMounted(() => {
     document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('focus', onVisibilityChange);
 });
 
 onBeforeUnmount(() => {
     document.removeEventListener('visibilitychange', onVisibilityChange);
+    window.removeEventListener('focus', onVisibilityChange);
     cancelAnimationFrame(readFrame);
     clearTimeout(highlightTimer);
 });

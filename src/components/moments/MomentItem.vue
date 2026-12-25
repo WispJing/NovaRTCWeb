@@ -1,0 +1,250 @@
+<script setup>
+// 动态行：展示已授权的互动，浮层仅在当前行激活时注册外部事件。
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import AiAvatar from '@/components/animal/AiAvatar.vue';
+import { Notification } from 'animal-island-vue';
+import { uuid } from '@/utils/id.js';
+import { request, mergeItems, showError } from './social.js';
+import MomentImage from './MomentImage.vue';
+
+const props = defineProps({ post: Object, user: Object, now: Number, detail: Boolean });
+const emit = defineEmits(['profile', 'preview', 'action', 'detail', 'refresh']);
+const mine = computed(() => props.post.author.id === props.user.id);
+const published = computed(() => props.post.status === 'PUBLISHED');
+const interactive = computed(() => published.value && props.post.visibility !== 'SELF');
+const optimistic = ref(null);
+const liked = computed(() => optimistic.value ?? props.post.likedByMe);
+const likeCount = computed(() => props.post.visibleLikeCount + Number(liked.value) - Number(props.post.likedByMe));
+const names = computed(() => {
+    const people = (props.post.likes || []).filter(person => person.id !== props.user.id);
+    if (liked.value) people.unshift(props.user);
+    return people.map(person => person.name).join('，');
+});
+const time = computed(() => {
+    const minutes = Math.floor((props.now - (props.post.publishedAt || props.post.createdAt)) / 60000);
+    if (minutes < 1) return '刚刚';
+    if (minutes < 60) return `${minutes} 分钟前`;
+    if (minutes < 1440) return `${Math.floor(minutes / 60)} 小时前`;
+    return `${Math.floor(minutes / 1440)} 天前`;
+});
+const parts = computed(() => (props.post.body || '').split(/(https?:\/\/[^\s<>，。！？]+|#[\p{L}\p{N}_]+#?)/gu));
+const expanded = ref(props.detail);
+const overflow = ref(false);
+const body = ref(null);
+const trigger = ref(null);
+const actions = ref(null);
+const menu = ref(false);
+const input = ref(null);
+const reply = ref(null);
+const draft = ref('');
+const sending = ref(false);
+const rows = ref([]);
+const cursor = ref(null);
+const more = ref(false);
+const loading = ref(false);
+const failed = ref(false);
+const comments = computed(() => props.detail ? rows.value : props.post.commentPreview || []);
+let generation = 0;
+let previousComment;
+let disposed = false;
+let observer;
+
+async function loadComments(reset = false) {
+    if (!reset && (loading.value || !more.value)) return;
+    const current = ++generation;
+    if (reset) {
+        rows.value = [];
+        cursor.value = null;
+    }
+    loading.value = true;
+    failed.value = false;
+    try {
+        const data = await request('comment/list', { postId: props.post.id, cursor: cursor.value, limit: 20 });
+        if (current !== generation) return;
+        rows.value = mergeItems(rows.value, data.items);
+        cursor.value = data.nextCursor;
+        more.value = data.hasMore;
+    } catch {
+        if (current === generation) failed.value = true;
+    } finally {
+        if (current === generation) loading.value = false;
+    }
+}
+
+watch(() => props.post, () => {
+    generation++;
+    if (props.detail && interactive.value) loadComments(true);
+    if (!interactive.value) {
+        rows.value = [];
+        reply.value = null;
+        draft.value = '';
+    }
+}, { immediate: true });
+
+function dismiss(event) {
+    if (event.type === 'pointerdown' && actions.value?.contains(event.target)) return;
+    if (event.type === 'keydown' && event.key !== 'Escape') return;
+    menu.value = false;
+    if (event.type === 'keydown') trigger.value?.focus();
+}
+watch(menu, (open, _, cleanup) => {
+    if (!open) return;
+    for (const type of ['pointerdown', 'keydown', 'scroll']) {
+        document.addEventListener(type, dismiss, true);
+        cleanup(() => document.removeEventListener(type, dismiss, true));
+    }
+});
+
+function action(kind, target) {
+    menu.value = false;
+    emit('action', { kind, target, post: props.post });
+}
+
+async function toggleLike() {
+    if (optimistic.value !== null) return;
+    menu.value = false;
+    trigger.value?.focus();
+    optimistic.value = !liked.value;
+    try {
+        await request('like/set', { postId: props.post.id, liked: optimistic.value });
+    } catch (error) {
+        if (!disposed) showError(error);
+        optimistic.value = null;
+    } finally {
+        if (!disposed) emit('refresh', () => { optimistic.value = null; });
+    }
+}
+
+async function comment(entry = false) {
+    if (sending.value) return;
+    menu.value = false;
+    reply.value = entry;
+    await nextTick();
+    input.value?.focus();
+}
+async function send() {
+    const text = draft.value.trim();
+    if (!text || sending.value || Array.from(text).length > 300) return;
+    const rootId = reply.value?.id || null;
+    if (previousComment?.body !== text || previousComment?.rootId !== rootId) {
+        previousComment = { postId: props.post.id, body: text, rootId, clientRequestId: uuid() };
+    }
+    sending.value = true;
+    try {
+        const result = await request('comment/create', previousComment);
+        if (disposed) return;
+        if (result.status === 'PENDING') Notification.info({ message: '评论已提交，审核通过后可见', position: 'topRight' });
+        previousComment = null;
+        draft.value = '';
+        reply.value = null;
+        emit('refresh');
+    } catch (error) {
+        if (!disposed) showError(error);
+    } finally {
+        sending.value = false;
+    }
+}
+onMounted(() => {
+    if (!body.value) return;
+    observer = new ResizeObserver(() => {
+        if (!expanded.value && body.value) overflow.value = body.value.scrollHeight > body.value.clientHeight + 1;
+    });
+    observer.observe(body.value);
+});
+onBeforeUnmount(() => {
+    disposed = true;
+    generation++;
+    observer?.disconnect();
+});
+</script>
+
+<template>
+    <article class="moment" :data-post-id="post.id">
+        <button class="avatar" :title="post.author.name" @click="emit('profile', post.author)">
+            <AiAvatar :src="post.author.avatar" :name="post.author.name" :size="40" />
+        </button>
+        <section>
+            <button class="name" @click="emit('profile', post.author)">{{ post.author.name }}</button>
+            <p v-if="!published">{{ post.status === 'PENDING' ? '待审核' : '已下架，处理原因请查看互动通知' }}</p>
+            <p v-if="post.body" ref="body" class="body" :class="{ collapsed: !expanded }"><template v-for="(part, i) in parts" :key="i"><a v-if="i % 2 && !part.startsWith('#')" :href="part" target="_blank" rel="noopener noreferrer">{{ part }}</a><span v-else :class="{ topic: i % 2 }">{{ part }}</span></template></p>
+            <button v-if="overflow" @click="expanded = !expanded">{{ expanded ? '收起' : '全文' }}</button>
+            <div v-if="published && post.media?.length" class="media" :class="{ single: post.media.length === 1, pair: [2, 4].includes(post.media.length) }">
+                <button v-for="(image, i) in post.media" :key="image.id" @click="emit('preview', i)">
+                    <MomentImage :id="image.id" :alt="`查看图片 ${i + 1}`" />
+                </button>
+            </div>
+            <a v-if="post.card" class="card" :href="/^https?:\/\//.test(post.card.url) ? post.card.url : undefined" target="_blank" rel="noopener noreferrer">
+                <img v-if="post.card.image" :src="post.card.image" alt="" />
+                <span><strong>{{ post.card.title }}</strong><br />{{ post.card.description }}</span>
+            </a>
+            <div class="meta">
+                <button v-if="published && !detail" title="查看详情" @click="emit('detail')">{{ time }} · {{ post.visibility === 'SELF' ? '仅自己可见' : '详情' }}</button>
+                <span v-else>{{ time }}</span>
+                <div ref="actions" class="actions">
+                    <button ref="trigger" class="more" aria-label="动态操作" :aria-expanded="menu" @click="menu = !menu">··</button>
+                    <div v-if="menu" class="popover">
+                        <button v-if="interactive" :disabled="optimistic !== null" @click="toggleLike">{{ liked ? '♥ 取消赞' : '♡ 赞' }}</button>
+                        <button v-if="interactive" @click="comment()">评论</button>
+                        <button @click="action('manage')">更多</button>
+                    </div>
+                </div>
+            </div>
+            <div v-if="interactive && (likeCount || post.visibleCommentCount || comments.length)" class="social">
+                <button v-if="likeCount" class="likes" @click="action('likes')">♡ {{ names }}{{ likeCount > (post.likes?.length || 0) || !names ? ` 共 ${likeCount} 人` : '' }}</button>
+                <div v-if="post.visibleCommentCount || comments.length" class="comments">
+                    <button v-if="!detail && post.visibleCommentCount > comments.length" @click="emit('detail')">查看全部 {{ post.visibleCommentCount }} 条评论</button>
+                    <p v-for="entry in comments" :key="entry.id">
+                        <span class="topic">{{ entry.author.name }}</span><template v-if="entry.replyTo"> 回复 <span class="topic">{{ entry.replyTo }}</span></template>：{{ entry.text }}
+                        <button v-if="!entry.rootId" @click="comment(entry)">回复</button>
+                        <button v-if="mine || entry.author.id === user.id" @click="action('deleteComment', entry)">删除</button>
+                        <button v-if="entry.author.id !== user.id" @click="action('reportComment', entry)">举报</button>
+                    </p>
+                    <span v-if="loading">加载中…</span>
+                    <button v-else-if="failed || more" @click="loadComments(!cursor)">{{ failed ? '重试加载评论' : '更多评论' }}</button>
+                </div>
+            </div>
+            <form v-if="interactive && reply !== null" @submit.prevent="send" @keydown.esc="!sending && (reply = null)">
+                <input ref="input" v-model="draft" :disabled="sending" :placeholder="reply ? `回复 ${reply.author.name}` : '写评论…'" aria-label="评论内容" />
+                <button :disabled="sending || !draft.trim() || Array.from(draft).length > 300">发送</button><button type="button" :disabled="sending" @click="reply = null">取消</button>
+            </form>
+            <small v-if="reply !== null && Array.from(draft).length > 300">评论最多 300 字</small>
+        </section>
+    </article>
+</template>
+
+<style scoped lang="less">
+.moment {
+    margin: 0 4%; padding: 19px 0; border-bottom: 1px solid var(--border);
+    display: grid; grid-template-columns: 40px minmax(0, 1fr); gap: 12px; align-items: start;
+    font-size: 14px; line-height: 1.65; overflow-wrap: anywhere;
+    button { cursor: pointer; border: 0; color: var(--accent-ink); background: none; font: inherit; }
+    button:disabled { color: var(--text-disabled); cursor: default; }
+    .name { font-size: 15px; font-weight: 700; }
+    .body { margin-top: 2px; white-space: pre-wrap; font-size: 15px; }
+    .collapsed { display: -webkit-box; -webkit-line-clamp: 6; -webkit-box-orient: vertical; overflow: hidden; }
+    .topic, .likes { color: var(--accent-ink); }
+    a:hover, .name:hover { text-decoration: underline; }
+}
+.media {
+    display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; max-width: 316px; margin: 8px 0;
+    button { aspect-ratio: 1; overflow: hidden; border-radius: var(--viewer-radius-sm); background: var(--bg-inset); cursor: zoom-in; }
+    &.pair { grid-template-columns: repeat(2, 1fr); max-width: 240px; }
+    &.single { display: flex; button { width: 100%; aspect-ratio: 4 / 3; } :deep(img) { object-fit: contain; } }
+}
+.meta, form, .card { display: flex; align-items: center; gap: 10px; margin-top: 8px; }
+.card, .social { background: var(--bg-composer); padding: 7px 10px; border-radius: var(--viewer-radius-sm); font-size: 13px; }
+.card img { width: 48px; height: 54px; object-fit: cover; }
+.meta { justify-content: space-between; color: var(--text-secondary); font-size: 12px; }
+.actions { position: relative; }
+.moment .more { border-radius: var(--viewer-radius-xs); background: var(--bg-inset); font: bold 18px/21px sans-serif; width: 34px; letter-spacing: 2px; }
+.popover {
+    position: absolute; right: 40px; top: 50%; transform: translateY(-50%); display: flex; align-items: center;
+    white-space: nowrap; border-radius: var(--viewer-radius-sm); background: var(--icon-header); box-shadow: var(--shadow-surface);
+    button { padding: 7px 13px; font-size: 13px; color: var(--bg-content); }
+    button + button { border-left: 1px solid var(--viewer-hairline-strong); }
+}
+.social { margin-top: 9px; }
+.likes + .comments { border-top: 1px solid var(--border); margin-top: 5px; padding-top: 5px; }
+.comments p button { margin-left: 5px; font-size: 12px; }
+form input { min-width: 0; flex: 1; border: 1px solid var(--border); background: var(--bg-content); padding: 8px; border-radius: var(--viewer-radius-sm); color: var(--text); }
+</style>

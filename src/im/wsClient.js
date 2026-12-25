@@ -6,6 +6,7 @@
 
 import {
     MessageType,
+    encodeMsgBody,
     decodeMsgBody,
     buildAuthFrame,
     buildPingFrame,
@@ -13,6 +14,7 @@ import {
     normalizeIncoming,
 } from './messageCodec.js';
 import { uuid } from '@/utils/id.js';
+import { socialConfig } from '@/config/social.js';
 
 export class ImWebSocket {
     constructor({ url, userId, token, maxReconnect = 10, authTimeoutMs = 10000, heartbeatIntervalMs = 25000 }) {
@@ -83,6 +85,13 @@ export class ImWebSocket {
         }
         this._ready = false;
         this.safeMessageRetry = false;
+    }
+
+    subscribeMoments(postIds) {
+        if (this.ready) this.send(encodeMsgBody({
+            messageType: MessageType.SOCIAL_SUBSCRIBE,
+            socialSubscription: { postIds },
+        }));
     }
 
     send(frame) {
@@ -197,6 +206,19 @@ export class ImWebSocket {
             }
             case MessageType.PONG:
                 break;
+            case MessageType.SOCIAL_EVENT: {
+                // 社交提示不参与聊天序号、已读和正文持久化，必须与当前认证账号匹配。
+                const event = msg.socialEvent;
+                const { protocol } = socialConfig();
+                if (this.ready && !msg.isGroup && !msg.groupChatInfo && msg.sender?.userId === protocol.system
+                    && msg.singleChatInfo?.user2Id === this.userId && !msg.singleChatInfo.chatId
+                    && event?.eventId && msg.messageId === protocol.messageId(event.eventId)
+                    && event.scope === event.kind && Number(event.version) > 0
+                    && protocol.events.includes(event.kind)) {
+                    this.emit(protocol.socketEvent, event);
+                }
+                break;
+            }
             case MessageType.DELIVERY_ACK:
                 if (this.ready && this.deliveryAckSupported && !msg.isGroup && msg.singleChatInfo?.user2Id === this.userId
                     && msg.deliveryAck?.chatId && msg.deliveryAck.chatId === msg.singleChatInfo.chatId

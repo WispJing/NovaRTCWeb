@@ -23,6 +23,8 @@ enum MessageType {
   FRIEND_REQUEST = 11;
   RECALL = 12;
   DELIVERY_ACK = 13;
+  SOCIAL_EVENT = 14;
+  SOCIAL_SUBSCRIBE = 15;
 }
 
 enum PresenceStatus {
@@ -96,6 +98,20 @@ message DeliveryAck {
   repeated string message_ids = 2;
 }
 
+// 仅服务端下行的朋友圈失效提示，不承载动态正文、互动人或媒体地址。
+message SocialEvent {
+  string event_id = 1;
+  string kind = 2;
+  string scope = 3;
+  int64 version = 4;
+  string post_id = 5;
+}
+
+// 客户端只声明可见卡片集合，不指定接收人或权限；空集合保留账号级通知。
+message SocialSubscription {
+  repeated string post_ids = 1;
+}
+
 message Presence {
   string user_id = 1;
   PresenceStatus status = 2;
@@ -160,6 +176,8 @@ message MsgBody {
     AudioContent audio_content = 18;
     RecallContent recall_content = 19;
     DeliveryAck delivery_ack = 26;
+    SocialEvent social_event = 27;
+    SocialSubscription social_subscription = 28;
   }
 }
 

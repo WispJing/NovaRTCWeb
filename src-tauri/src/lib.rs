@@ -5,6 +5,8 @@ mod download;
 mod image_viewer;
 #[cfg(desktop)]
 mod message_manager;
+#[cfg(desktop)]
+mod moments;
 mod message_store;
 #[cfg(desktop)]
 mod screenshot;
@@ -83,6 +85,7 @@ pub fn run() {
             .manage(screenshot::ScreenshotState::default())
             .manage(image_viewer::ImageViewerState::default())
             .manage(message_manager::MessageManagerState::default())
+            .manage(moments::Bridge::default())
             .plugin(tauri_plugin_global_shortcut::Builder::new().build())
             .setup(|app| {
                 #[cfg(target_os = "windows")]
@@ -118,6 +121,9 @@ pub fn run() {
             .on_window_event(|window, event| {
                 image_viewer::on_window_event(window, event);
                 message_manager::on_window_event(window, event);
+                if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
+                    moments::close(window.app_handle());
+                }
                 if window.label() == "main"
                     && matches!(event, tauri::WindowEvent::CloseRequested { .. } | tauri::WindowEvent::Destroyed) {
                     screenshot::on_main_closed(window.app_handle());
@@ -144,6 +150,8 @@ pub fn run() {
                 image_viewer::publish_image_viewer,
                 image_viewer::image_viewer_applied,
                 image_viewer::close_image_viewer,
+                moments::moments_window,
+                moments::moments_key,
                 message_manager::open_message_manager,
                 message_manager::show_message_manager,
                 message_manager::close_message_manager,

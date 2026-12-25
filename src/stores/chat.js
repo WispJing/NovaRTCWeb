@@ -33,6 +33,7 @@ import { getPlatform } from '@/platform/index.js';
 import { normalizeAssetUrl } from '@/utils/assetUrl.js';
 import { playNotifySound, showBrowserNotification } from '@/utils/notify.js';
 import { useUserStore } from './user.js';
+import { useSocialStore } from './social.js';
 import { useContactStore } from './contact.js';
 import { useSettingStore } from './setting.js';
 
@@ -1495,6 +1496,10 @@ export const useChatStore = defineStore('chat', {
             }
         },
 
+        subscribeMoments(postIds) {
+            wsClient?.subscribeMoments(postIds);
+        },
+
         connectWs() {
             const userStore = useUserStore();
             if (!userStore.token || !userStore.userInfo) {
@@ -1576,6 +1581,10 @@ export const useChatStore = defineStore('chat', {
             wsClient
                 .on('ready', () => {
                     this.wsStatus = true;
+                    if (current()) {
+                        socket.subscribeMoments([]);
+                        useSocialStore().reconnect();
+                    }
                     inbox?.schedule(0);
                     recoveryPending = true;
                     contactStore.fetchContacts().catch(() => {});
@@ -1618,6 +1627,9 @@ export const useChatStore = defineStore('chat', {
                     window.location.hash = '#/login';
                 })
                 .on('realtime', (event) => this.applyRealtime(event))
+                .on('social', (event) => {
+                    if (current()) useSocialStore().receive(event);
+                })
                 .on('delivery', (event) => this.applyDelivery(event))
                 .on('chat', (message) => {
                     this.handleIncoming(message);
@@ -1629,6 +1641,7 @@ export const useChatStore = defineStore('chat', {
                     contactStore.fetchFriendRequests().catch(() => {});
                     // ACCEPTED=1；双方实时刷新好友及会话，避免必须刷新页面。
                     if (event.status === 1) {
+                        if (current()) useSocialStore().reconnect();
                         contactStore.fetchContacts().catch(() => {});
                         this.fetchChats().catch(() => {});
                     }

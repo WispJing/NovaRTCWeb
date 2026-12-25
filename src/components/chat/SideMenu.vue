@@ -6,18 +6,21 @@ import { Tooltip } from 'animal-island-vue';
 import AiAvatar from '@/components/animal/AiAvatar.vue';
 import AiBadge from '@/components/animal/AiBadge.vue';
 import { useUserStore } from '@/stores/user.js';
+import { socialConfig } from '@/config/social.js';
 
 defineProps({
     activeMenu: { type: String, default: 'message' },
     unreadTotal: { type: Number, default: 0 },
     unreadDot: { type: Boolean, default: false },
     pendingCount: { type: Number, default: 0 },
+    momentsDot: Boolean,
     fullscreen: { type: Boolean, default: true },
     showLayoutToggle: { type: Boolean, default: true },
 });
 
 const emit = defineEmits(['select']);
 const userStore = useUserStore();
+const moments = socialConfig();
 const webUpdate = inject('webUpdate', null);
 const updateReady = computed(() => webUpdate?.status?.enabled && !!webUpdate.status.pending);
 const account = ref(null);
@@ -26,6 +29,7 @@ const accountTrigger = ref(null);
 const MENUS = [
     { key: 'message', label: '会话', path: 'M20 11.5a7.5 7.5 0 0 1-7.5 7.5H5l1.5-3.2A7.5 7.5 0 1 1 20 11.5ZM9 11.5h7M9 14.5h4' },
     { key: 'contact', label: '通讯录', path: 'M16 21v-2a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v2M21 21v-2a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8M13.5 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0Z' },
+    { key: moments.menuKey, label: moments.labels.sideMenu, path: 'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0ZM6 4l6 8M14 2l-2 10M21.5 9 12 12M18 20l-6-8M10 22l2-10M2.5 15l9.5-3' },
     { key: 'file', label: '文件中心', path: 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z' },
 ];
 
@@ -69,6 +73,7 @@ function select(key) {
                         :dot="unreadDot"
                     />
                     <AiBadge v-if="menu.key === 'contact'" class="side-menu__badge" :count="pendingCount" />
+                    <AiBadge v-if="menu.key === moments.menuKey && momentsDot" class="side-menu__badge" dot />
                 </button>
             </Tooltip>
         </nav>

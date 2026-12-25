@@ -45,6 +45,8 @@ export const io = $root.io = (() => {
                             values[valuesById[11] = "FRIEND_REQUEST"] = 11;
                             values[valuesById[12] = "RECALL"] = 12;
                             values[valuesById[13] = "DELIVERY_ACK"] = 13;
+                            values[valuesById[14] = "SOCIAL_EVENT"] = 14;
+                            values[valuesById[15] = "SOCIAL_SUBSCRIBE"] = 15;
                             return values;
                         })();
 
@@ -1453,6 +1455,337 @@ export const io = $root.io = (() => {
                             return DeliveryAck;
                         })();
 
+                        proto.SocialEvent = (function() {
+
+                            function SocialEvent(properties) {
+                                if (properties)
+                                    for (let keys = Object.keys(properties), i = 0; i < keys.length; ++i)
+                                        if (properties[keys[i]] != null && keys[i] !== "__proto__")
+                                            this[keys[i]] = properties[keys[i]];
+                            }
+
+                            SocialEvent.prototype.eventId = "";
+                            SocialEvent.prototype.kind = "";
+                            SocialEvent.prototype.scope = "";
+                            SocialEvent.prototype.version = $util.Long ? $util.Long.fromBits(0,0,false) : 0;
+                            SocialEvent.prototype.postId = "";
+
+                            SocialEvent.create = function create(properties) {
+                                return new SocialEvent(properties);
+                            };
+
+                            SocialEvent.encode = function encode(message, writer, q) {
+                                if (!writer)
+                                    writer = $Writer.create();
+                                if (q === undefined)
+                                    q = 0;
+                                if (q > $util.recursionLimit)
+                                    throw Error("max depth exceeded");
+                                if (message.eventId != null && Object.hasOwnProperty.call(message, "eventId"))
+                                    writer.uint32(10).string(message.eventId);
+                                if (message.kind != null && Object.hasOwnProperty.call(message, "kind"))
+                                    writer.uint32(18).string(message.kind);
+                                if (message.scope != null && Object.hasOwnProperty.call(message, "scope"))
+                                    writer.uint32(26).string(message.scope);
+                                if (message.version != null && Object.hasOwnProperty.call(message, "version"))
+                                    writer.uint32(32).int64(message.version);
+                                if (message.postId != null && Object.hasOwnProperty.call(message, "postId"))
+                                    writer.uint32(42).string(message.postId);
+                                return writer;
+                            };
+
+                            SocialEvent.encodeDelimited = function encodeDelimited(message, writer) {
+                                return this.encode(message, writer && writer.len ? writer.fork() : writer).ldelim();
+                            };
+
+                            SocialEvent.decode = function decode(reader, length, error, long) {
+                                if (!(reader instanceof $Reader))
+                                    reader = $Reader.create(reader);
+                                if (long === undefined)
+                                    long = 0;
+                                if (long > $Reader.recursionLimit)
+                                    throw Error("maximum nesting depth exceeded");
+                                let end = length === undefined ? reader.len : reader.pos + length, message = new $root.io.github.xiaotang.novartc.server.proto.SocialEvent();
+                                while (reader.pos < end) {
+                                    let tag = reader.uint32();
+                                    if (tag === error)
+                                        break;
+                                    switch (tag >>> 3) {
+                                    case 1: {
+                                            message.eventId = reader.string();
+                                            break;
+                                        }
+                                    case 2: {
+                                            message.kind = reader.string();
+                                            break;
+                                        }
+                                    case 3: {
+                                            message.scope = reader.string();
+                                            break;
+                                        }
+                                    case 4: {
+                                            message.version = reader.int64();
+                                            break;
+                                        }
+                                    case 5: {
+                                            message.postId = reader.string();
+                                            break;
+                                        }
+                                    default:
+                                        reader.skipType(tag & 7, long);
+                                        break;
+                                    }
+                                }
+                                return message;
+                            };
+
+                            SocialEvent.decodeDelimited = function decodeDelimited(reader) {
+                                if (!(reader instanceof $Reader))
+                                    reader = new $Reader(reader);
+                                return this.decode(reader, reader.uint32());
+                            };
+
+                            SocialEvent.verify = function verify(message, long) {
+                                if (typeof message !== "object" || message === null)
+                                    return "object expected";
+                                if (long === undefined)
+                                    long = 0;
+                                if (long > $util.recursionLimit)
+                                    return "maximum nesting depth exceeded";
+                                if (message.eventId != null && Object.hasOwnProperty.call(message, "eventId"))
+                                    if (!$util.isString(message.eventId))
+                                        return "eventId: string expected";
+                                if (message.kind != null && Object.hasOwnProperty.call(message, "kind"))
+                                    if (!$util.isString(message.kind))
+                                        return "kind: string expected";
+                                if (message.scope != null && Object.hasOwnProperty.call(message, "scope"))
+                                    if (!$util.isString(message.scope))
+                                        return "scope: string expected";
+                                if (message.version != null && Object.hasOwnProperty.call(message, "version"))
+                                    if (!$util.isInteger(message.version) && !(message.version && $util.isInteger(message.version.low) && $util.isInteger(message.version.high)))
+                                        return "version: integer|Long expected";
+                                if (message.postId != null && Object.hasOwnProperty.call(message, "postId"))
+                                    if (!$util.isString(message.postId))
+                                        return "postId: string expected";
+                                return null;
+                            };
+
+                            SocialEvent.fromObject = function fromObject(object, long) {
+                                if (object instanceof $root.io.github.xiaotang.novartc.server.proto.SocialEvent)
+                                    return object;
+                                if (!$util.isObject(object))
+                                    throw TypeError(".io.github.xiaotang.novartc.server.proto.SocialEvent: object expected");
+                                if (long === undefined)
+                                    long = 0;
+                                if (long > $util.recursionLimit)
+                                    throw Error("maximum nesting depth exceeded");
+                                let message = new $root.io.github.xiaotang.novartc.server.proto.SocialEvent();
+                                if (object.eventId != null)
+                                    message.eventId = String(object.eventId);
+                                if (object.kind != null)
+                                    message.kind = String(object.kind);
+                                if (object.scope != null)
+                                    message.scope = String(object.scope);
+                                if (object.version != null)
+                                    if ($util.Long)
+                                        message.version = $util.Long.fromValue(object.version, false);
+                                    else if (typeof object.version === "string")
+                                        message.version = parseInt(object.version, 10);
+                                    else if (typeof object.version === "number")
+                                        message.version = object.version;
+                                    else if (typeof object.version === "object")
+                                        message.version = new $util.LongBits(object.version.low >>> 0, object.version.high >>> 0).toNumber();
+                                if (object.postId != null)
+                                    message.postId = String(object.postId);
+                                return message;
+                            };
+
+                            SocialEvent.toObject = function toObject(message, options, q) {
+                                if (!options)
+                                    options = {};
+                                if (q === undefined)
+                                    q = 0;
+                                if (q > $util.recursionLimit)
+                                    throw Error("max depth exceeded");
+                                let object = {};
+                                if (options.defaults) {
+                                    object.eventId = "";
+                                    object.kind = "";
+                                    object.scope = "";
+                                    if ($util.Long) {
+                                        let long = new $util.Long(0, 0, false);
+                                        object.version = options.longs === String ? long.toString() : options.longs === Number ? long.toNumber() : typeof BigInt !== "undefined" && options.longs === BigInt ? long.toBigInt() : long;
+                                    } else
+                                        object.version = options.longs === String ? "0" : typeof BigInt !== "undefined" && options.longs === BigInt ? BigInt("0") : 0;
+                                    object.postId = "";
+                                }
+                                if (message.eventId != null && Object.hasOwnProperty.call(message, "eventId"))
+                                    object.eventId = message.eventId;
+                                if (message.kind != null && Object.hasOwnProperty.call(message, "kind"))
+                                    object.kind = message.kind;
+                                if (message.scope != null && Object.hasOwnProperty.call(message, "scope"))
+                                    object.scope = message.scope;
+                                if (message.version != null && Object.hasOwnProperty.call(message, "version"))
+                                    if (typeof BigInt !== "undefined" && options.longs === BigInt)
+                                        object.version = typeof message.version === "number" ? BigInt(message.version) : $util.Long.fromBits(message.version.low >>> 0, message.version.high >>> 0, false).toBigInt();
+                                    else if (typeof message.version === "number")
+                                        object.version = options.longs === String ? String(message.version) : message.version;
+                                    else
+                                        object.version = options.longs === String ? $util.Long.prototype.toString.call(message.version) : options.longs === Number ? new $util.LongBits(message.version.low >>> 0, message.version.high >>> 0).toNumber() : message.version;
+                                if (message.postId != null && Object.hasOwnProperty.call(message, "postId"))
+                                    object.postId = message.postId;
+                                return object;
+                            };
+
+                            SocialEvent.prototype.toJSON = function toJSON() {
+                                return this.constructor.toObject(this, $protobuf.util.toJSONOptions);
+                            };
+
+                            SocialEvent.getTypeUrl = function getTypeUrl(typeUrlPrefix) {
+                                if (typeUrlPrefix === undefined) {
+                                    typeUrlPrefix = "type.googleapis.com";
+                                }
+                                return typeUrlPrefix + "/io.github.xiaotang.novartc.server.proto.SocialEvent";
+                            };
+
+                            return SocialEvent;
+                        })();
+
+                        proto.SocialSubscription = (function() {
+
+                            function SocialSubscription(properties) {
+                                this.postIds = [];
+                                if (properties)
+                                    for (let keys = Object.keys(properties), i = 0; i < keys.length; ++i)
+                                        if (properties[keys[i]] != null && keys[i] !== "__proto__")
+                                            this[keys[i]] = properties[keys[i]];
+                            }
+
+                            SocialSubscription.prototype.postIds = $util.emptyArray;
+
+                            SocialSubscription.create = function create(properties) {
+                                return new SocialSubscription(properties);
+                            };
+
+                            SocialSubscription.encode = function encode(message, writer, q) {
+                                if (!writer)
+                                    writer = $Writer.create();
+                                if (q === undefined)
+                                    q = 0;
+                                if (q > $util.recursionLimit)
+                                    throw Error("max depth exceeded");
+                                if (message.postIds != null && message.postIds.length)
+                                    for (let i = 0; i < message.postIds.length; ++i)
+                                        writer.uint32(10).string(message.postIds[i]);
+                                return writer;
+                            };
+
+                            SocialSubscription.encodeDelimited = function encodeDelimited(message, writer) {
+                                return this.encode(message, writer && writer.len ? writer.fork() : writer).ldelim();
+                            };
+
+                            SocialSubscription.decode = function decode(reader, length, error, long) {
+                                if (!(reader instanceof $Reader))
+                                    reader = $Reader.create(reader);
+                                if (long === undefined)
+                                    long = 0;
+                                if (long > $Reader.recursionLimit)
+                                    throw Error("maximum nesting depth exceeded");
+                                let end = length === undefined ? reader.len : reader.pos + length, message = new $root.io.github.xiaotang.novartc.server.proto.SocialSubscription();
+                                while (reader.pos < end) {
+                                    let tag = reader.uint32();
+                                    if (tag === error)
+                                        break;
+                                    switch (tag >>> 3) {
+                                    case 1: {
+                                            if (!(message.postIds && message.postIds.length))
+                                                message.postIds = [];
+                                            message.postIds.push(reader.string());
+                                            break;
+                                        }
+                                    default:
+                                        reader.skipType(tag & 7, long);
+                                        break;
+                                    }
+                                }
+                                return message;
+                            };
+
+                            SocialSubscription.decodeDelimited = function decodeDelimited(reader) {
+                                if (!(reader instanceof $Reader))
+                                    reader = new $Reader(reader);
+                                return this.decode(reader, reader.uint32());
+                            };
+
+                            SocialSubscription.verify = function verify(message, long) {
+                                if (typeof message !== "object" || message === null)
+                                    return "object expected";
+                                if (long === undefined)
+                                    long = 0;
+                                if (long > $util.recursionLimit)
+                                    return "maximum nesting depth exceeded";
+                                if (message.postIds != null && Object.hasOwnProperty.call(message, "postIds")) {
+                                    if (!Array.isArray(message.postIds))
+                                        return "postIds: array expected";
+                                    for (let i = 0; i < message.postIds.length; ++i)
+                                        if (!$util.isString(message.postIds[i]))
+                                            return "postIds: string[] expected";
+                                }
+                                return null;
+                            };
+
+                            SocialSubscription.fromObject = function fromObject(object, long) {
+                                if (object instanceof $root.io.github.xiaotang.novartc.server.proto.SocialSubscription)
+                                    return object;
+                                if (!$util.isObject(object))
+                                    throw TypeError(".io.github.xiaotang.novartc.server.proto.SocialSubscription: object expected");
+                                if (long === undefined)
+                                    long = 0;
+                                if (long > $util.recursionLimit)
+                                    throw Error("maximum nesting depth exceeded");
+                                let message = new $root.io.github.xiaotang.novartc.server.proto.SocialSubscription();
+                                if (object.postIds) {
+                                    if (!Array.isArray(object.postIds))
+                                        throw TypeError(".io.github.xiaotang.novartc.server.proto.SocialSubscription.postIds: array expected");
+                                    message.postIds = [];
+                                    for (let i = 0; i < object.postIds.length; ++i)
+                                        message.postIds[i] = String(object.postIds[i]);
+                                }
+                                return message;
+                            };
+
+                            SocialSubscription.toObject = function toObject(message, options, q) {
+                                if (!options)
+                                    options = {};
+                                if (q === undefined)
+                                    q = 0;
+                                if (q > $util.recursionLimit)
+                                    throw Error("max depth exceeded");
+                                let object = {};
+                                if (options.arrays || options.defaults)
+                                    object.postIds = [];
+                                if (message.postIds && message.postIds.length) {
+                                    object.postIds = [];
+                                    for (let j = 0; j < message.postIds.length; ++j)
+                                        object.postIds[j] = message.postIds[j];
+                                }
+                                return object;
+                            };
+
+                            SocialSubscription.prototype.toJSON = function toJSON() {
+                                return this.constructor.toObject(this, $protobuf.util.toJSONOptions);
+                            };
+
+                            SocialSubscription.getTypeUrl = function getTypeUrl(typeUrlPrefix) {
+                                if (typeUrlPrefix === undefined) {
+                                    typeUrlPrefix = "type.googleapis.com";
+                                }
+                                return typeUrlPrefix + "/io.github.xiaotang.novartc.server.proto.SocialSubscription";
+                            };
+
+                            return SocialSubscription;
+                        })();
+
                         proto.Presence = (function() {
 
                             function Presence(properties) {
@@ -2250,11 +2583,13 @@ export const io = $root.io = (() => {
                             MsgBody.prototype.audioContent = null;
                             MsgBody.prototype.recallContent = null;
                             MsgBody.prototype.deliveryAck = null;
+                            MsgBody.prototype.socialEvent = null;
+                            MsgBody.prototype.socialSubscription = null;
 
                             let $oneOfFields;
 
                             Object.defineProperty(MsgBody.prototype, "content", {
-                                get: $util.oneOfGetter($oneOfFields = ["textContent", "imageContent", "textAndImageContent", "pongPing", "pongResponse", "authMessage", "presenceMessage", "friendRequestEvent", "fileContent", "videoContent", "audioContent", "recallContent", "deliveryAck"]),
+                                get: $util.oneOfGetter($oneOfFields = ["textContent", "imageContent", "textAndImageContent", "pongPing", "pongResponse", "authMessage", "presenceMessage", "friendRequestEvent", "fileContent", "videoContent", "audioContent", "recallContent", "deliveryAck", "socialEvent", "socialSubscription"]),
                                 set: $util.oneOfSetter($oneOfFields)
                             });
 
@@ -2323,6 +2658,10 @@ export const io = $root.io = (() => {
                                         $root.io.github.xiaotang.novartc.server.proto.MentionSpan.encode(message.mentionSpans[i], writer.uint32(202).fork(), q + 1).ldelim();
                                 if (message.deliveryAck != null && Object.hasOwnProperty.call(message, "deliveryAck"))
                                     $root.io.github.xiaotang.novartc.server.proto.DeliveryAck.encode(message.deliveryAck, writer.uint32(210).fork(), q + 1).ldelim();
+                                if (message.socialEvent != null && Object.hasOwnProperty.call(message, "socialEvent"))
+                                    $root.io.github.xiaotang.novartc.server.proto.SocialEvent.encode(message.socialEvent, writer.uint32(218).fork(), q + 1).ldelim();
+                                if (message.socialSubscription != null && Object.hasOwnProperty.call(message, "socialSubscription"))
+                                    $root.io.github.xiaotang.novartc.server.proto.SocialSubscription.encode(message.socialSubscription, writer.uint32(226).fork(), q + 1).ldelim();
                                 return writer;
                             };
 
@@ -2451,6 +2790,14 @@ export const io = $root.io = (() => {
                                             message.deliveryAck = $root.io.github.xiaotang.novartc.server.proto.DeliveryAck.decode(reader, reader.uint32(), undefined, long + 1);
                                             break;
                                         }
+                                    case 27: {
+                                            message.socialEvent = $root.io.github.xiaotang.novartc.server.proto.SocialEvent.decode(reader, reader.uint32(), undefined, long + 1);
+                                            break;
+                                        }
+                                    case 28: {
+                                            message.socialSubscription = $root.io.github.xiaotang.novartc.server.proto.SocialSubscription.decode(reader, reader.uint32(), undefined, long + 1);
+                                            break;
+                                        }
                                     default:
                                         reader.skipType(tag & 7, long);
                                         break;
@@ -2494,6 +2841,8 @@ export const io = $root.io = (() => {
                                     case 11:
                                     case 12:
                                     case 13:
+                                    case 14:
+                                    case 15:
                                         break;
                                     }
                                 if (message.sender != null && Object.hasOwnProperty.call(message, "sender")) {
@@ -2673,6 +3022,26 @@ export const io = $root.io = (() => {
                                             return "deliveryAck." + error;
                                     }
                                 }
+                                if (message.socialEvent != null && Object.hasOwnProperty.call(message, "socialEvent")) {
+                                    if (properties.content === 1)
+                                        return "content: multiple values";
+                                    properties.content = 1;
+                                    {
+                                        let error = $root.io.github.xiaotang.novartc.server.proto.SocialEvent.verify(message.socialEvent, long + 1);
+                                        if (error)
+                                            return "socialEvent." + error;
+                                    }
+                                }
+                                if (message.socialSubscription != null && Object.hasOwnProperty.call(message, "socialSubscription")) {
+                                    if (properties.content === 1)
+                                        return "content: multiple values";
+                                    properties.content = 1;
+                                    {
+                                        let error = $root.io.github.xiaotang.novartc.server.proto.SocialSubscription.verify(message.socialSubscription, long + 1);
+                                        if (error)
+                                            return "socialSubscription." + error;
+                                    }
+                                }
                                 return null;
                             };
 
@@ -2750,6 +3119,14 @@ export const io = $root.io = (() => {
                                 case "DELIVERY_ACK":
                                 case 13:
                                     message.messageType = 13;
+                                    break;
+                                case "SOCIAL_EVENT":
+                                case 14:
+                                    message.messageType = 14;
+                                    break;
+                                case "SOCIAL_SUBSCRIBE":
+                                case 15:
+                                    message.messageType = 15;
                                     break;
                                 }
                                 if (object.sender != null) {
@@ -2867,6 +3244,16 @@ export const io = $root.io = (() => {
                                     if (!$util.isObject(object.deliveryAck))
                                         throw TypeError(".io.github.xiaotang.novartc.server.proto.MsgBody.deliveryAck: object expected");
                                     message.deliveryAck = $root.io.github.xiaotang.novartc.server.proto.DeliveryAck.fromObject(object.deliveryAck, long + 1);
+                                }
+                                if (object.socialEvent != null) {
+                                    if (!$util.isObject(object.socialEvent))
+                                        throw TypeError(".io.github.xiaotang.novartc.server.proto.MsgBody.socialEvent: object expected");
+                                    message.socialEvent = $root.io.github.xiaotang.novartc.server.proto.SocialEvent.fromObject(object.socialEvent, long + 1);
+                                }
+                                if (object.socialSubscription != null) {
+                                    if (!$util.isObject(object.socialSubscription))
+                                        throw TypeError(".io.github.xiaotang.novartc.server.proto.MsgBody.socialSubscription: object expected");
+                                    message.socialSubscription = $root.io.github.xiaotang.novartc.server.proto.SocialSubscription.fromObject(object.socialSubscription, long + 1);
                                 }
                                 return message;
                             };
@@ -3001,6 +3388,16 @@ export const io = $root.io = (() => {
                                     object.deliveryAck = $root.io.github.xiaotang.novartc.server.proto.DeliveryAck.toObject(message.deliveryAck, options, q + 1);
                                     if (options.oneofs)
                                         object.content = "deliveryAck";
+                                }
+                                if (message.socialEvent != null && Object.hasOwnProperty.call(message, "socialEvent")) {
+                                    object.socialEvent = $root.io.github.xiaotang.novartc.server.proto.SocialEvent.toObject(message.socialEvent, options, q + 1);
+                                    if (options.oneofs)
+                                        object.content = "socialEvent";
+                                }
+                                if (message.socialSubscription != null && Object.hasOwnProperty.call(message, "socialSubscription")) {
+                                    object.socialSubscription = $root.io.github.xiaotang.novartc.server.proto.SocialSubscription.toObject(message.socialSubscription, options, q + 1);
+                                    if (options.oneofs)
+                                        object.content = "socialSubscription";
                                 }
                                 return object;
                             };

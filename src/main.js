@@ -9,6 +9,13 @@ import './styles/main.less';
 
 async function bootstrap() {
     const platform = await initPlatform();
+    if (platform.role === 'moments') {
+        const { socialConfig } = await import('./config/social.js');
+        document.title = socialConfig().labels.sideMenu;
+        const { default: Moments } = await import('./views/Moments.vue');
+        createApp(Moments).mount('#app');
+        return;
+    }
     if (platform.role === 'image-viewer') {
         const { default: ImageViewerWindow } = await import('./views/ImageViewerWindow.vue');
         createApp(ImageViewerWindow).mount('#app');

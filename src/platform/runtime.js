@@ -17,9 +17,11 @@ export function resolveDesktopWindow(label) {
     const sessions = params.getAll('messageManager');
     const screenshots = params.getAll('screenshot');
     const viewers = params.getAll('imageViewer');
-    const count = sessions.length + screenshots.length + viewers.length;
+    const moments = params.getAll('moments');
+    const count = sessions.length + screenshots.length + viewers.length + moments.length;
     if (label === 'main' && count === 0) return { role: 'main' };
     if (count === 1) {
+        if (label === 'moments' && /^[a-f0-9]{32}$/.test(moments[0])) return { role: label, sessionId: moments[0] };
         if (label === 'screenshot' && screenshots[0] === '1') return { role: 'screenshot' };
         const id = label === 'message-manager' ? sessions[0] : label === 'image-viewer' ? viewers[0] : null;
         if (id && /^[a-f0-9]{32}$/.test(id)) return { role: label, sessionId: id };

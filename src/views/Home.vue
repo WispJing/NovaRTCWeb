@@ -23,6 +23,8 @@ import { getPlatform } from '@/platform/index.js';
 import { useChatStore } from '@/stores/chat.js';
 import { useContactStore } from '@/stores/contact.js';
 import { useUserStore } from '@/stores/user.js';
+import { useSocialStore } from '@/stores/social.js';
+import { socialConfig } from '@/config/social.js';
 import { useSettingStore } from '@/stores/setting.js';
 import { useMessageManagerWindow } from '@/utils/messageManagerWindow.js';
 
@@ -174,7 +176,27 @@ const hasMore = computed(() => {
     return !!cursor?.hasMore;
 });
 
+const moments = getPlatform().moments;
+const momentsConfig = socialConfig();
+const social = useSocialStore();
+watch(() => userStore.userId, id => social.attach(id), { flush: 'sync', immediate: true });
+onMounted(() => {
+    if (chatStore.wsStatus) social.sync();
+    window.addEventListener(momentsConfig.syncEvent, social.sync);
+});
+onBeforeUnmount(() => {
+    window.removeEventListener(momentsConfig.syncEvent, social.sync);
+    social.attach('');
+});
+
 function handleMenu(key) {
+    if (key === momentsConfig.menuKey) {
+        const info = userStore.userInfo;
+        if (info) moments.open({ id: info.userId, name: info.username, avatar: info.avatarUrl }, social.request, chatStore.subscribeMoments).catch(() => {
+            Notification.error({ message: momentsConfig.labels.openFailed, position: momentsConfig.toastPosition });
+        });
+        return;
+    }
     if (key === 'setting') {
         settingOpen.value = true;
         return;
@@ -254,6 +276,7 @@ async function confirmLogout() {
             :unread-total="chatStore.unreadBadgeTotal"
             :unread-dot="chatStore.unreadBadgeTotal === 0 && chatStore.unreadTotal > 0"
             :pending-count="contactStore.pendingCount"
+            :moments-dot="social.dot"
             :fullscreen="fullscreen"
             :show-layout-toggle="!capabilities.nativeWindow"
             @select="handleMenu"

@@ -29,6 +29,8 @@ export function socialConfig() {
         api, event, view, operation, notice, session, audience,
         menuKey: role, syncEvent: 'focus',
         protocol: {
+            // 迁移前的十进制 ID 仍可读取；新增动态资源统一使用 uuid32。
+            validId: id => typeof id === 'string' && /^(?:[0-9a-f]{32}|[1-9]\d{0,18})$/.test(id),
             root: '/social/', mediaRoot: '/social/media/', uploadField: 'file', system: 'system',
             messageId: id => `social:${id}`, socketEvent: session.store, events: Object.values(event),
             interactionNotices: [notice.comment, notice.like, notice.reply],

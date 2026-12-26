@@ -19,7 +19,7 @@ export async function socialRequest(action, payload = {}) {
         }
         case api.media: {
             const { id, variant } = payload;
-            if (typeof id !== 'string' || !/^[1-9]\d{0,18}$/.test(id) || ![media.thumb, media.original].includes(variant)) {
+            if (!protocol.validId(id) || ![media.thumb, media.original].includes(variant)) {
                 throw new Error(labels.badImage);
             }
             const blob = await request.get(protocol.mediaRoot + id, { params: { variant }, responseType: 'blob', silent: true });

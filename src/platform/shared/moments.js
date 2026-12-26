@@ -6,7 +6,7 @@ export function momentsKey() {
 }
 
 export function createMomentsHost(control) {
-    const { bridge, limits, labels } = socialConfig();
+    const { bridge, limits, labels, protocol } = socialConfig();
     let channel;
     let session;
     let key;
@@ -32,7 +32,7 @@ export function createMomentsHost(control) {
             subscribe?.([]);
         }
         if (data.type === bridge.watch && Array.isArray(data.ids) && data.ids.length <= limits.subscriptions
-            && data.ids.every(id => typeof id === 'string' && /^[1-9]\d{0,18}$/.test(id))) subscribe?.(data.ids);
+            && data.ids.every(protocol.validId)) subscribe?.(data.ids);
         if (data.type !== bridge.request || !handler || !Number.isSafeInteger(data.id)) return;
         const result = { type: bridge.response, id: data.id };
         try {

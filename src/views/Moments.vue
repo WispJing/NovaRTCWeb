@@ -9,7 +9,8 @@ import AppDialog from '@/components/common/AppDialog.vue';
 import MomentsTitle from '@/components/moments/MomentsTitle.vue';
 import MomentItem from '@/components/moments/MomentItem.vue';
 import MomentEditor from '@/components/moments/MomentEditor.vue';
-import MomentLightbox from '@/components/moments/MomentLightbox.vue';
+import ChatImageViewer from '@/components/chat/ChatImageViewer.vue';
+import {request} from '@/components/moments/social.js';
 import MomentImage from '@/components/moments/MomentImage.vue';
 import MomentActions from '@/components/moments/MomentActions.vue';
 import { useTimeline } from '@/components/moments/useTimeline.js';
@@ -18,7 +19,7 @@ import { socialConfig } from '@/config/social.js';
 
 const {
     view, titles, empty, noticeText, reportText, labels, confirmations, editorType, operation,
-    status, audience, limits, protocol, bridge, event, toastPosition,
+  status, audience, limits, protocol, bridge, event, toastPosition, api, media,
 } = socialConfig();
 const platform = getPlatform();
 const user = ref(null);
@@ -43,6 +44,20 @@ let disconnect;
 let flushTimer;
 const touchedPosts = new Set();
 let reloadNotices = false;
+
+// 只预览当前动态的图片，原图仍通过主窗口鉴权读取，由预览组件管理 Blob 生命周期。
+function previewImage(post, index) {
+  const selectedKey = post.media[index]?.id;
+  if (!selectedKey || !viewer.value) return;
+  const images = post.media.map(({id, width, height}, i) => ({
+    key: id, width, height,
+    imageDescription: labels.image(i + 1),
+    timestamp: post.publishedAt || post.createdAt,
+  }));
+  if (viewer.value.applySnapshot({images, selectedKey})) {
+    viewer.value.loadImages(id => request(api.media, {id, variant: media.original}));
+  }
+}
 
 // 只订阅窗口附近的卡片。切页、重连和清空旧权限时替换整组，不逐帖创建连接。
 const windowKeys = computed(() => rows.value.map(row => row.key).join(','));
@@ -78,7 +93,7 @@ function clear() {
     timeline.clear();
     user.value = null;
     menu.value = false;
-    viewer.value = null;
+  viewer.value?.close();
     editor.value = '';
     action.value = null;
     expired.value = true;
@@ -100,7 +115,7 @@ function refresh() {
 
 function invalidate() {
     // 撤权优先于合并刷新；释放所有依赖旧权限的子视图及暂存数据。
-    viewer.value = null;
+  viewer.value?.close();
     action.value = null;
     touchedPosts.clear();
     reloadNotices = false;
@@ -226,7 +241,7 @@ onBeforeUnmount(clear);
                                   :refresh-post="refreshPost"
                                   @profile="navigate(view.profile, { person: $event })"
                                   @detail="navigate(view.detail, { postId: post.id })"
-                                  @action="manage" @preview="viewer = { images: post.media, index: $event }"/>
+                                  @action="manage" @preview="previewImage(post, $event)"/>
                     </div>
                   </div>
                   <template v-else-if="isFeed">
@@ -234,7 +249,7 @@ onBeforeUnmount(clear);
                                 :refresh-post="refreshPost"
                                 @profile="navigate(view.profile, { person: $event })"
                                 @detail="navigate(view.detail, { postId: post.id })"
-                                @action="manage" @preview="viewer = { images: post.media, index: $event }"/>
+                                @action="manage" @preview="previewImage(post, $event)"/>
                     </template>
                     <template v-else-if="page.kind === view.notices">
                         <button v-for="item in page.items" :key="item.id" class="row" :disabled="reading" @click="visitNotice(item)">
@@ -281,7 +296,7 @@ onBeforeUnmount(clear);
         </template>
         <footer v-else>{{ expired ? labels.expired : labels.connecting }}</footer>
         <MomentEditor v-if="editor" :cover="editor === editorType.cover" @close="editor = ''" @publish="publish" />
-        <MomentLightbox v-if="viewer" v-bind="viewer" @close="viewer = null" />
+      <ChatImageViewer ref="viewer"/>
         <MomentActions v-if="action" :user="user" :action="action" @close="action = null" @changed="changed" />
         <AppDialog v-model:open="menu" :title="labels.title" :show-footer="false">
             <div class="options">

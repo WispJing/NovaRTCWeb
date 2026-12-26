@@ -14,6 +14,7 @@ const own = post?.author.id === props.user.id;
 const kind = ref(props.action.kind);
 const reason = ref('');
 const busy = ref(false);
+const submitError = ref('');
 let disposed = false;
 
 const tip = computed(() => kind.value === operation.deleteComment && target?.rootId ? tips.deleteReply : tips[kind.value]);
@@ -22,6 +23,7 @@ const invalid = computed(() => hasReason.value && (!reason.value.trim() || Array
 
 async function submit() {
     if (invalid.value || busy.value) return;
+  submitError.value = '';
     busy.value = true;
     try {
         switch (kind.value) {
@@ -29,7 +31,11 @@ async function submit() {
                 await request(api.deletePost, { postId: post.id });
                 break;
             case operation.self:
-                await request(api.visibility, { postId: post.id, visibility: audience.self, version: post.version });
+          case operation.friends:
+            await request(api.visibility, {
+              postId: post.id, version: post.version,
+              visibility: kind.value === operation.self ? audience.self : audience.friends,
+            });
                 break;
             case operation.deleteComment:
                 await request(api.deleteComment, { commentId: target.id });
@@ -60,7 +66,10 @@ async function submit() {
         }
         if (!disposed) emit('changed', kind.value);
     } catch (error) {
-        if (!disposed) showError(error);
+      if (disposed) return;
+      if (kind.value === operation.self || kind.value === operation.friends) {
+        submitError.value = error?.message || labels.failed;
+      } else showError(error);
     } finally {
         busy.value = false;
     }
@@ -73,7 +82,13 @@ onBeforeUnmount(() => { disposed = true; });
         :danger="[operation.deletePost, operation.deleteComment, operation.block].includes(kind)" @close="emit('close')" @confirm="submit">
         <div v-if="kind === operation.manage" class="options">
             <template v-if="own">
-                <button v-if="post.status === status.published && post.visibility !== audience.self" @click="kind = operation.self">{{ labels.narrow }}</button>
+              <template v-if="post.status === status.published">
+                <button v-if="post.visibility === audience.self" @click="kind = operation.friends">{{
+                    labels.share
+                  }}
+                </button>
+                <button v-else @click="kind = operation.self">{{ labels.narrow }}</button>
+              </template>
                 <button v-if="post.status === status.hidden" @click="kind = operation.appeal">{{ confirmations[operation.appeal] }}</button>
                 <button class="danger" @click="kind = operation.deletePost">{{ labels.deletePost }}</button>
             </template>
@@ -88,6 +103,7 @@ onBeforeUnmount(() => { disposed = true; });
             <small>{{ Array.from(reason.trim()).length }} / {{ limits.reason }}</small>
         </template>
         <p v-else>{{ tip || confirmations[kind] }}</p>
+      <p v-if="submitError" class="danger" role="alert">{{ submitError }}</p>
     </AppDialog>
 </template>
 

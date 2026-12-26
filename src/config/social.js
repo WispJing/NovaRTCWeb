@@ -9,7 +9,7 @@ export function socialConfig() {
         notices: 'notices', privacy: 'privacy', reports: 'reports',
     };
     const operation = {
-        manage: 'manage', deletePost: 'deletePost', self: 'self', deleteComment: 'deleteComment',
+        manage: 'manage', deletePost: 'deletePost', self: 'self', friends: 'friends', deleteComment: 'deleteComment',
         reportComment: 'reportComment', reportPost: 'reportPost', appeal: 'appeal',
         mute: 'mute', block: 'block', unmute: 'unmute', unblock: 'unblock', likes: view.likes,
     };
@@ -67,13 +67,15 @@ export function socialConfig() {
         reportText: { REPORT: '举报', REVIEW: '审核', APPEAL: '申诉', OPEN: '待处理', PROCESSING: '处理中', RESOLVED: '已处理', REJECTED: '已驳回' },
         confirmations: {
             [operation.manage]: '动态操作', [operation.deletePost]: '删除这条动态？', [operation.self]: '改为仅自己可见？',
+            [operation.friends]: '改为好友可见？',
             [operation.deleteComment]: '删除这条评论？', [operation.reportComment]: '举报评论', [operation.reportPost]: '举报动态',
             [operation.mute]: '不看 TA 的动态？', [operation.block]: '拉黑 TA 的动态？', [operation.unmute]: '恢复显示 TA 的动态？',
             [operation.unblock]: '解除动态拉黑？', [operation.appeal]: '申请复核',
         },
         tips: {
             [operation.deletePost]: '删除后无法恢复，相关图片及互动也将不可见。',
-            [operation.self]: '已有互动会隐藏，不能再扩大这条动态的可见范围。',
+            [operation.self]: '只有你能查看这条动态和已有的点赞、评论。之后可以改回好友可见。',
+            [operation.friends]: '当前和以后新增的好友都能看到这条动态。已有点赞和评论按共同好友关系显示。',
             [operation.deleteComment]: '相关回复也会一起隐藏。', deleteReply: '删除后无法恢复。',
             [operation.mute]: '仅从好友动态隐藏，不影响主页、通知或聊天。',
             [operation.block]: '双方的动态、评论和通知将互不可见，不影响聊天。',
@@ -95,7 +97,13 @@ export function socialConfig() {
             friends: '好友可见', self: '仅自己可见', toFriends: '发布给好友', placeholder: '分享这一刻…', body: '动态正文',
             selected: '所选图片', retryUpload: '重试上传', uploading: '上传中…', remove: '移除图片', pick: '选择、拖入或粘贴图片',
             add: '＋ 图片', visibility: '可见范围', history: '以后新增的好友也能看到这条动态。', discardPrompt: '放弃这条动态？',
-            discard: '放弃', resume: '继续编辑', narrow: '改为仅自己可见', deletePost: '删除动态', mute: '不看 TA 的动态', block: '动态拉黑',
+            discard: '放弃',
+            resume: '继续编辑',
+            narrow: '改为仅自己可见',
+            share: '改为好友可见',
+            deletePost: '删除动态',
+            mute: '不看 TA 的动态',
+            block: '动态拉黑',
             reason: '原因', reasonHint: '请说明具体原因（1–500 字）', accepted: '已受理，可在「举报与申诉」查看进度',
             now: '刚刚', minutes: n => `${n} 分钟前`, hours: n => `${n} 小时前`, days: n => `${n} 天前`,
             commentPending: '评论已提交，审核通过后可见', pending: '待审核', hidden: '已下架，处理原因请查看互动通知',

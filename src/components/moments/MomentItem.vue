@@ -33,7 +33,7 @@ props.states?.set(postId, state);
 const {optimistic, expanded, overflow, reply, draft, sending} = toRefs(state);
 const mine = computed(() => props.post.author.id === props.user.id);
 const published = computed(() => props.post.status === status.published);
-const interactive = computed(() => published.value && props.post.visibility !== audience.self);
+const interactive = computed(() => published.value && props.post.visibility === audience.friends);
 const liked = computed(() => optimistic.value ?? props.post.likedByMe);
 const likeCount = computed(() => props.post.visibleLikeCount + Number(liked.value) - Number(props.post.likedByMe));
 const names = computed(() => {
@@ -88,9 +88,9 @@ async function loadComments(reset = false) {
 
 watch(() => props.post, () => {
     generation++;
-    if (props.detail && interactive.value) loadComments(true);
+  if (props.detail && published.value) loadComments(true);
+  if (!published.value) rows.value = [];
     if (!interactive.value) {
-        rows.value = [];
         reply.value = null;
         draft.value = '';
     }
@@ -200,6 +200,7 @@ onBeforeUnmount(() => {
             <div class="meta">
                 <button v-if="published && !detail" :title="labels.openDetail" @click="emit('detail')">{{ time }}</button>
                 <span v-else>{{ time }}</span>
+              <span v-if="mine && post.visibility === audience.self">{{ labels.self }}</span>
                 <div ref="actions" class="actions">
                     <button ref="trigger" class="more" :aria-label="confirmations[operation.manage]" :aria-expanded="menu" @click="menu = !menu"><svg viewBox="0 0 20 12" aria-hidden="true"><circle cx="6" cy="6" r="1.8" /><circle cx="14" cy="6" r="1.8" /></svg></button>
                     <div v-if="menu" class="popover">
@@ -209,13 +210,15 @@ onBeforeUnmount(() => {
                     </div>
                 </div>
             </div>
-            <div v-if="interactive && (likeCount || post.visibleCommentCount || comments.length)" class="social">
+          <div v-if="published && (likeCount || post.visibleCommentCount || comments.length)" class="social">
                 <button v-if="likeCount" class="likes" @click="action(operation.likes)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.8 4.9a5.5 5.5 0 0 0-7.8 0l-1 1-1-1a5.5 5.5 0 0 0-7.8 7.8l1 1L12 21l7.8-7.3 1-1a5.5 5.5 0 0 0 0-7.8Z" /></svg><span>{{ names }}{{ likeCount > (post.likes?.length || 0) || !names ? labels.count(likeCount) : '' }}</span></button>
                 <div v-if="post.visibleCommentCount || comments.length" class="comments">
                     <button v-if="!detail && post.visibleCommentCount > comments.length" @click="emit('detail')">{{ labels.allComments(post.visibleCommentCount) }}</button>
                     <p v-for="entry in comments" :key="entry.id">
                         <span class="topic">{{ entry.author.name }}</span><template v-if="entry.replyTo"> {{ labels.reply }} <span class="topic">{{ entry.replyTo }}</span></template>：{{ entry.text }}
-                        <button v-if="!entry.rootId" class="comment-action" @click="comment(entry)">{{ labels.reply }}</button>
+                      <button v-if="interactive && !entry.rootId" class="comment-action" @click="comment(entry)">
+                        {{ labels.reply }}
+                      </button>
                         <button v-if="mine || entry.author.id === user.id" class="comment-action" @click="action(operation.deleteComment, entry)">{{ labels.delete }}</button>
                         <button v-if="entry.author.id !== user.id" class="comment-action" @click="action(operation.reportComment, entry)">{{ labels.report }}</button>
                     </p>

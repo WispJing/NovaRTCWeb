@@ -39,6 +39,7 @@ export function socialConfig() {
         bridge: {
             role, keyPattern: /^[a-f0-9]{32}$/, nativeKey: 'moments_key', nativeWindow: 'moments_window',
             profile: view.profile, close: 'close', social: session.store, sync: 'SYNC',
+            preview: 'preview', closePreview: 'closePreview',
             ready: 'ready', bye: 'bye', watch: 'watch', request: 'request', response: 'response',
             channel: key => `moments-${key}`, handshake: id => `moments-ready-${id}`,
             hello: 'moments:hello', popupReady: 'moments:ready', key: 'moments:key',

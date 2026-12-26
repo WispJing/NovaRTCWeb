@@ -10,7 +10,7 @@ import MomentsTitle from '@/components/moments/MomentsTitle.vue';
 import MomentItem from '@/components/moments/MomentItem.vue';
 import MomentEditor from '@/components/moments/MomentEditor.vue';
 import ChatImageViewer from '@/components/chat/ChatImageViewer.vue';
-import {request} from '@/components/moments/social.js';
+import {request, showError} from '@/components/moments/social.js';
 import MomentImage from '@/components/moments/MomentImage.vue';
 import MomentActions from '@/components/moments/MomentActions.vue';
 import { useTimeline } from '@/components/moments/useTimeline.js';
@@ -45,17 +45,25 @@ let flushTimer;
 const touchedPosts = new Set();
 let reloadNotices = false;
 
-// 只预览当前动态的图片，原图仍通过主窗口鉴权读取，由预览组件管理 Blob 生命周期。
-function previewImage(post, index) {
+// 主窗负责独立预览；只有最新一次点击可以在不支持独立窗口时回退到本页。
+let previewSequence = 0;
+
+async function previewImage(post, index) {
   const selectedKey = post.media[index]?.id;
   if (!selectedKey || !viewer.value) return;
+  const sequence = ++previewSequence;
+  const timestamp = post.publishedAt || post.createdAt;
   const images = post.media.map(({id, width, height}, i) => ({
-    key: id, width, height,
-    imageDescription: labels.image(i + 1),
-    timestamp: post.publishedAt || post.createdAt,
+    key: id, width, height, imageDescription: labels.image(i + 1), timestamp,
   }));
-  if (viewer.value.applySnapshot({images, selectedKey})) {
-    viewer.value.loadImages(id => request(api.media, {id, variant: media.original}));
+  try {
+    const handled = await request(bridge.preview, {ids: images.map(image => image.key), index, timestamp});
+    if (handled || sequence !== previewSequence) return;
+    if (viewer.value?.applySnapshot({images, selectedKey})) {
+      viewer.value.loadImages(id => request(api.media, {id, variant: media.original}));
+    }
+  } catch (error) {
+    if (sequence === previewSequence) showError(error);
   }
 }
 
@@ -93,6 +101,7 @@ function clear() {
     timeline.clear();
     user.value = null;
     menu.value = false;
+  previewSequence++;
   viewer.value?.close();
     editor.value = '';
     action.value = null;
@@ -113,9 +122,16 @@ function refresh() {
     timeline.syncUnread();
 }
 
+function closePreview() {
+  previewSequence++;
+  viewer.value?.close();
+  request(bridge.closePreview).catch(() => {
+  });
+}
+
 function invalidate() {
     // 撤权优先于合并刷新；释放所有依赖旧权限的子视图及暂存数据。
-  viewer.value?.close();
+  closePreview();
     action.value = null;
     touchedPosts.clear();
     reloadNotices = false;
@@ -190,6 +206,7 @@ function changed(kind) {
     else if (kind === operation.appeal || [operation.reportPost, operation.reportComment].includes(kind)) {
         if (page.value.kind === view.reports) refresh();
     } else if (kind === operation.deletePost || kind === operation.block || kind === operation.mute) {
+      closePreview();
         open();
         timeline.syncUnread();
     } else invalidate();

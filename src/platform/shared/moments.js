@@ -6,28 +6,32 @@ export function momentsKey() {
 }
 
 export function createMomentsHost(control) {
-    const { bridge, limits, labels, protocol } = socialConfig();
+    const {bridge, limits, labels, protocol, event} = socialConfig();
     let channel;
     let session;
     let key;
     let profile;
     let handler;
     let subscribe;
+    let preview;
     let connection;
 
     function publish(message) {
+        if (message.type === bridge.social && [event.invalidate, bridge.sync].includes(message.kind)) preview?.close();
         if (connection) channel?.postMessage({ ...message, connection });
     }
 
     async function receive({ data, target }) {
         if (channel !== target || !data || typeof data.connection !== 'string') return;
         if (data.type === bridge.ready) {
+            if (connection !== data.connection) preview?.close();
             connection = data.connection;
             publish({ type: bridge.profile, user: profile });
             return;
         }
         if (data.connection !== connection) return;
         if (data.type === bridge.bye) {
+            preview?.close();
             connection = null;
             subscribe?.([]);
         }
@@ -36,7 +40,9 @@ export function createMomentsHost(control) {
         if (data.type !== bridge.request || !handler || !Number.isSafeInteger(data.id)) return;
         const result = { type: bridge.response, id: data.id };
         try {
-            result.value = await handler(data.action, data.payload);
+            if (data.action === bridge.preview) result.value = await preview.open(data.payload);
+            else if (data.action === bridge.closePreview) preview.close();
+            else result.value = await handler(data.action, data.payload);
         } catch (error) {
             // 绝不能把包含 Authorization 的 AxiosError、请求配置或响应头传到子窗口。
             result.error = { code: error.response?.status ?? error.code, message: error.message || labels.failed };
@@ -53,14 +59,18 @@ export function createMomentsHost(control) {
         connection = null;
         profile = null;
         handler = null;
+        preview?.close();
+        preview = null;
         subscribe?.([]);
         subscribe = null;
         Promise.resolve(control(session, true, key)).catch(() => {});
     }
-    async function open(user, onRequest, onSubscribe) {
+
+    async function open(user, onRequest, onSubscribe, imagePreview) {
         profile = { id: user.id, name: user.name, avatar: user.avatar };
         handler = onRequest;
         subscribe = onSubscribe;
+        preview = imagePreview;
         if (!channel) {
             session = momentsKey();
             key = momentsKey();

@@ -4,6 +4,8 @@ import { Notification } from 'animal-island-vue';
 import { normalizeViewerImages } from '@/components/chat/image-viewer/imageViewerModel.js';
 import { getPlatform } from '@/platform/index.js';
 import { getToken } from '@/utils/storage.js';
+import {socialConfig} from '@/config/social.js';
+import {useSocialStore} from '@/stores/social.js';
 
 function makeBatch(messages, index, chatStore, sequence) {
     const chatId = chatStore.currentChatId;
@@ -21,7 +23,9 @@ function makeBatch(messages, index, chatStore, sequence) {
 }
 
 export function useImageViewerWindow(chatStore, userStore, inlineViewer) {
-    const { capabilities, imageWindow } = getPlatform();
+    const {capabilities, imageWindow, moments} = getPlatform();
+    const social = useSocialStore();
+    const {api, media, protocol, limits, labels} = socialConfig();
     const batch = shallowRef(null);
     const requests = new Map();
     let session = null;
@@ -30,7 +34,8 @@ export function useImageViewerWindow(chatStore, userStore, inlineViewer) {
 
     function valid(source) {
         return source && !chatStore.mainHiddenToTray && userStore.token && userStore.token === getToken()
-            && chatStore.findChat(source.chatId);
+            && (source.moment ? moments.connected() && source.epoch === social.epoch && social.owner === userStore.userId
+                : chatStore.findChat(source.chatId));
     }
 
     function cancelRequests() {
@@ -40,6 +45,7 @@ export function useImageViewerWindow(chatStore, userStore, inlineViewer) {
 
     function release(destroy = true) {
         const current = session;
+        if (destroy) batch.value?.settle?.(true);
         session = null;
         batch.value = null;
         cancelRequests();
@@ -52,19 +58,24 @@ export function useImageViewerWindow(chatStore, userStore, inlineViewer) {
     }
 
     function fallback(source) {
+        if (source?.moment) return source.settle(!valid(source));
         if (!valid(source) || chatStore.currentChatId !== source.chatId || !inlineViewer.value) return;
         batch.value = source;
         sync(null, true);
     }
 
     function authorized(source, key) {
+        if (source?.moment) return source === batch.value && valid(source) && source.entries.has(key);
         const message = source?.entries.get(key)?.message;
         return message && source === batch.value && valid(source) && chatStore.canUseMedia(message);
     }
 
     async function loadBlob(source, key, signal) {
         if (!authorized(source, key)) throw new Error('图片已失效');
-        const blob = await chatStore.getMediaBlob(source.entries.get(key).message, { signal });
+        const entry = source.entries.get(key);
+        const blob = source.moment
+            ? await social.request(api.media, {id: entry.id, variant: media.original})
+            : await chatStore.getMediaBlob(entry.message, {signal});
         if (signal.aborted || !authorized(source, key)) throw new Error('图片已失效');
         return blob;
     }
@@ -89,13 +100,9 @@ export function useImageViewerWindow(chatStore, userStore, inlineViewer) {
     }
 
     // 仅追踪未确认的 localId。已确认消息可能因翻页或切换聊天被回收，不能据此当作撤回。
-    function sync(current, open = false) {
-        const source = batch.value;
-        if (!source || current !== session) return;
-        if (!valid(source)) return close();
+    function syncMessages(source) {
         const live = chatStore.messagesByChat[source.chatId] || [];
         const { entries } = source;
-        const before = entries.size;
         let linked = false;
         for (const [key, { message }] of entries) {
             if (!message.messageId && message.localId) {
@@ -116,6 +123,15 @@ export function useImageViewerWindow(chatStore, userStore, inlineViewer) {
         }
         // 快照有意使用 shallowRef；补齐正式 ID 后要重新订阅对应消息的授权变化。
         if (linked) triggerRef(batch);
+    }
+
+    function sync(current, open = false) {
+        const source = batch.value;
+        if (!source || current !== session) return;
+        if (!valid(source)) return close();
+        const {entries} = source;
+        const before = entries.size;
+        if (!source.moment) syncMessages(source);
         if (!open && entries.size === before) return;
         if (!entries.size || ((open || current?.pending) && !entries.has(source.selectedKey))) return close();
         const images = Array.from(entries.values(), (entry) => entry.image);
@@ -162,7 +178,10 @@ export function useImageViewerWindow(chatStore, userStore, inlineViewer) {
                     sync(current, true);
                 },
                 onApplied(id, revision) {
-                    if (current === session && current.id === id && current.revision === revision) current.pending = false;
+                    if (current === session && current.id === id && current.revision === revision) {
+                        current.pending = false;
+                        batch.value?.settle?.(true);
+                    }
                 },
                 onMedia: (...args) => respond(current, ...args),
                 onCancel(id, serial) {
@@ -176,6 +195,7 @@ export function useImageViewerWindow(chatStore, userStore, inlineViewer) {
                     if (failed) fallback(latest);
                     // 关闭后、通知到达前又点了图。只重放旧窗口未接收的新点击，不重开用户刚关掉的图。
                     else if (current.revision > revision && valid(latest)) void start(latest);
+                    else latest?.settle?.(true);
                 },
             });
             if (current !== session) return unsubscribe();
@@ -207,7 +227,7 @@ export function useImageViewerWindow(chatStore, userStore, inlineViewer) {
         () => chatStore.mediaEpoch], close, { flush: 'sync' });
     watch(() => {
         const source = batch.value;
-        if (!source) return null;
+        if (!source || source.moment) return null;
         const id = source.chatId;
         const messages = Array.from(source.entries.values(), (entry) => entry.message);
         return [chatStore.findChat(id), messages.map((message) => chatStore.canUseMedia(message)),
@@ -220,21 +240,52 @@ export function useImageViewerWindow(chatStore, userStore, inlineViewer) {
         close();
     });
 
-    return (messages, index) => {
-        const source = makeBatch(messages, index, chatStore, ++sequence);
-        if (!source) {
-            Notification.warning({ message: '该图片已失效或地址不受支持', position: 'topRight' });
-            return;
-        }
-        if (!valid(source)) return;
+    function open(source) {
+        if (!valid(source)) return source.settle?.(true);
         if (!capabilities.standaloneImageWindow) {
             fallback(source);
         } else if (session) {
+            batch.value?.settle?.(true);
             batch.value = source;
             sync(session, true);
         } else {
             inlineViewer.value?.close();
             void start(source);
         }
+    }
+
+    function previewImage(messages, index) {
+        const source = makeBatch(messages, index, chatStore, ++sequence);
+        if (!source) {
+            Notification.warning({message: '该图片已失效或地址不受支持', position: 'topRight'});
+            return;
+        }
+        open(source);
+    }
+
+    // 动态窗只传媒体 ID。与聊天共用窗口和序号，子窗仅收到不含资源地址的快照。
+    const momentPreview = {
+        open({ids, index, timestamp}) {
+            if (!Array.isArray(ids) || ids.length > limits.images || !ids.every(protocol.validId)
+                || !Number.isInteger(index) || !ids[index]) throw new Error(labels.badImage);
+            if (!capabilities.standaloneImageWindow) return false;
+            const serial = ++sequence;
+            const entries = new Map(ids.map((id, i) => {
+                const key = `${serial}:${i}`;
+                const image = {
+                    key, imageDescription: labels.image(i + 1), width: 0, height: 0, fileSize: 0,
+                    timestamp: Number.isSafeInteger(timestamp) && timestamp > 0 ? timestamp : 0,
+                };
+                return [key, {id, image}];
+            }));
+            // 仅开窗失败时返回 false，让发起点击的动态窗降级，不在主聊天页弹遮罩。
+            return new Promise(settle => open({
+                moment: true, epoch: social.epoch, entries, selectedKey: `${serial}:${index}`, settle,
+            }));
+        },
+        close() {
+            if (batch.value?.moment) close();
+        },
     };
+    return {previewImage, momentPreview};
 }

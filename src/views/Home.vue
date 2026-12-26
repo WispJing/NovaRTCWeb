@@ -35,7 +35,7 @@ const contactStore = useContactStore();
 const userStore = useUserStore();
 const settingStore = useSettingStore();
 const inlineViewer = ref(null);
-const previewImage = useImageViewerWindow(chatStore, userStore, inlineViewer);
+const {previewImage, momentPreview} = useImageViewerWindow(chatStore, userStore, inlineViewer);
 const messageManagerWindow = capabilities.standaloneMessageWindow
     ? useMessageManagerWindow(chatStore, userStore, locateChatMessage)
     : null;
@@ -192,7 +192,11 @@ onBeforeUnmount(() => {
 function handleMenu(key) {
     if (key === momentsConfig.menuKey) {
         const info = userStore.userInfo;
-        if (info) moments.open({ id: info.userId, name: info.username, avatar: info.avatarUrl }, social.request, chatStore.subscribeMoments).catch(() => {
+      if (info) moments.open({
+        id: info.userId,
+        name: info.username,
+        avatar: info.avatarUrl
+      }, social.request, chatStore.subscribeMoments, momentPreview).catch(() => {
             Notification.error({ message: momentsConfig.labels.openFailed, position: momentsConfig.toastPosition });
         });
         return;

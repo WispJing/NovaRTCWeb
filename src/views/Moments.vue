@@ -32,6 +32,7 @@ const action = ref(null);
 const expired = ref(false);
 const timeline = useTimeline(user, scroller, sentinel);
 const { page, isFeed, unread, reading, updates, cover, open, back, load, readNotices, refreshPost } = timeline;
+const {active: virtualFeed, listRef, rows, padding, vMeasure, onScroll} = timeline.virtual;
 const owner = computed(() => page.value?.person || user.value);
 const personal = computed(() => owner.value?.id === user.value?.id);
 const title = computed(() => page.value?.kind === view.profile && !personal.value
@@ -44,7 +45,8 @@ const touchedPosts = new Set();
 let reloadNotices = false;
 
 // 只订阅窗口附近的卡片。切页、重连和清空旧权限时替换整组，不逐帖创建连接。
-watch(() => [page.value, page.value?.items.length], (_, __, cleanup) => {
+const windowKeys = computed(() => rows.value.map(row => row.key).join(','));
+watch([page, () => page.value?.listKey, () => page.value?.items.length, windowKeys], (_, __, cleanup) => {
     if (!user.value) return;
     if (!isFeed.value || !page.value.items.length) {
         platform.moments.watchPosts(page.value?.kind === view.likes ? [page.value.postId] : []);
@@ -209,7 +211,7 @@ onBeforeUnmount(clear);
                 <button v-if="page.kind === view.notices && page.items.some(item => !item.read)" :disabled="reading" @click="readNotices(page.items)">{{ labels.markRead }}</button>
             </div>
             <button v-else-if="updates" class="updates" @click="refresh">{{ labels.updates }}</button>
-            <main ref="scroller">
+          <main ref="scroller" :class="{ virtual: virtualFeed }" @scroll.passive="onScroll">
                 <div class="column">
                     <div v-if="[view.friends, view.profile].includes(page.kind)" class="cover">
                         <button class="landscape" :disabled="!personal" :title="personal ? labels.setCover : labels.cover" @click="editor = editorType.cover">
@@ -218,10 +220,21 @@ onBeforeUnmount(clear);
                         </button>
                         <button class="owner" @click="navigate(view.profile, { person: owner })"><strong>{{ owner.name }}</strong><AiAvatar :src="owner.avatar" :name="owner.name" :size="60" /></button>
                     </div>
-                    <template v-if="isFeed">
-                        <MomentItem v-for="post in page.items" :key="`${page.kind}:${post.id}`" :post="post" :user="user" :now="now" :detail="page.kind === view.detail"
-                            @profile="navigate(view.profile, { person: $event })" @detail="navigate(view.detail, { postId: post.id })"
-                            @action="manage" @refresh="refreshPost(post.id, $event)" @preview="viewer = { images: post.media, index: $event }" />
+                  <div v-if="virtualFeed" ref="listRef" :key="page.listKey" :style="padding">
+                    <div v-for="{ item: post, key, index } in rows" :key="key" v-measure="index">
+                      <MomentItem :post="post" :user="user" :now="now" :states="page.cardStates"
+                                  :refresh-post="refreshPost"
+                                  @profile="navigate(view.profile, { person: $event })"
+                                  @detail="navigate(view.detail, { postId: post.id })"
+                                  @action="manage" @preview="viewer = { images: post.media, index: $event }"/>
+                    </div>
+                  </div>
+                  <template v-else-if="isFeed">
+                    <MomentItem v-for="post in page.items" :key="post.id" :post="post" :user="user" :now="now" detail
+                                :refresh-post="refreshPost"
+                                @profile="navigate(view.profile, { person: $event })"
+                                @detail="navigate(view.detail, { postId: post.id })"
+                                @action="manage" @preview="viewer = { images: post.media, index: $event }"/>
                     </template>
                     <template v-else-if="page.kind === view.notices">
                         <button v-for="item in page.items" :key="item.id" class="row" :disabled="reading" @click="visitNotice(item)">
@@ -285,6 +298,12 @@ onBeforeUnmount(clear);
 <style scoped lang="less">
 .moments { height: 100%; display: flex; flex-direction: column; background: var(--bg-social-surface); }
 main { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+
+// 让列表 offsetTop 相对滚动容器计算，封面高度计入坐标；只让虚拟列表补偿高度变化。
+main.virtual {
+  position: relative;
+  overflow-anchor: none;
+}
 .column { max-width: 600px; margin: auto; }
 .cover { position: relative; aspect-ratio: 8 / 3; margin-bottom: 24px; }
 .cover button, footer button, button.row, .row button, .subhead button, .options button, .updates { cursor: pointer; background: none; border: none; color: var(--accent-ink); font: inherit; }

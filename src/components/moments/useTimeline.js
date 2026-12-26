@@ -1,11 +1,13 @@
 // 窗口内导航与游标分页。每一页保存独立滚动位置；权限失效时连同返回栈一起丢弃。
-import { computed, nextTick, onBeforeUnmount, ref } from 'vue';
+import {computed, markRaw, nextTick, onBeforeUnmount, ref} from 'vue';
 import { mergeItems, request, showError } from './social.js';
 import { socialConfig } from '@/config/social.js';
+import {useVirtualMoments} from './useVirtualMoments.js';
 
 export function useTimeline(user, scroller, sentinel) {
     const { api, view, scene, labels, limits, audience } = socialConfig();
     const page = ref(null);
+    const virtual = useVirtualMoments(page, scroller);
     const stack = [];
     const unread = ref(0);
     const updates = ref(false);
@@ -18,12 +20,18 @@ export function useTimeline(user, scroller, sentinel) {
     let version = 0;
     let observer;
 
+    function dropStack() {
+        for (const cached of stack) cached.cardStates.clear();
+        stack.length = 0;
+    }
+
     function clear() {
         version++;
         countRequest++;
         coverRequest++;
         observer?.disconnect();
-        stack.length = 0;
+        dropStack();
+        page.value?.cardStates.clear();
         page.value = null;
         cover.value = null;
         unread.value = 0;
@@ -115,7 +123,13 @@ export function useTimeline(user, scroller, sentinel) {
             current.cursor = data.nextCursor;
             current.more = !!data.hasMore && !!data.nextCursor && cursor !== data.nextCursor;
             if (reset && current.kind === view.friends) updates.value = false;
-            if (reset && !keepPosition) scroller.value?.scrollTo(0, 0);
+            if (reset && !keepPosition) {
+                const retained = new Set(current.items.map(item => item.id));
+                for (const id of current.cardStates.keys()) if (!retained.has(id)) current.cardStates.delete(id);
+                current.anchor = null;
+                current.listKey = Symbol();
+                scroller.value?.scrollTo(0, 0);
+            }
         } catch (error) {
             if (current.request !== requestNo || current !== page.value) return;
             current.retryReset = reset;
@@ -137,12 +151,17 @@ export function useTimeline(user, scroller, sentinel) {
             old.request++;
             old.loading = false;
             old.scrollTop = scroller.value?.scrollTop || 0;
+            old.anchor = virtual.captureAnchor();
             old.focus = document.activeElement?.closest('[data-post-id]')?.dataset.postId;
             if (!replace && kind !== view.friends) stack.push(old);
+            else old.cardStates.clear();
         }
-        if (kind === view.friends) stack.length = 0;
-        if (stack.length > 8) stack.shift();
-        page.value = { kind, ...args, request: 0, items: [], more: false, loading: false, error: '' };
+        if (kind === view.friends) dropStack();
+        if (stack.length > 8) stack.shift().cardStates.clear();
+        page.value = {
+            kind, ...args, request: 0, items: [], more: false, loading: false, error: '',
+            listKey: Symbol(), cardStates: markRaw(new Map()),
+        };
         scroller.value?.scrollTo(0, 0);
         getCover();
         load(true);
@@ -152,6 +171,7 @@ export function useTimeline(user, scroller, sentinel) {
         if (!stack.length) return open();
         observer?.disconnect();
         const previous = stack.pop();
+        page.value.cardStates.clear();
         page.value = previous;
         getCover();
         if (!previous.items.length) load(true);
@@ -160,13 +180,13 @@ export function useTimeline(user, scroller, sentinel) {
         if (previous.focus) {
             scroller.value?.querySelector(`[data-post-id="${CSS.escape(previous.focus)}"] .name`)?.focus({ preventScroll: true });
         }
-        scroller.value?.scrollTo(0, previous.scrollTop);
+        if (!virtual.active.value) scroller.value?.scrollTo(0, previous.scrollTop);
         observe();
     }
 
     function invalidate() {
         version++;
-        stack.length = 0;
+        dropStack();
         if (!page.value) return;
         const { kind, person, postId } = page.value;
         open(kind, { person, postId }, true);
@@ -187,13 +207,17 @@ export function useTimeline(user, scroller, sentinel) {
                 if (p[`post:${id}`] !== token) continue;
                 const index = p.items.findIndex(item => item.id === id);
                 if (index === -1) continue;
-                if (p.kind === view.friends && post.visibility === audience.self) p.items.splice(index, 1);
-                else p.items[index] = post;
+                if (p.kind === view.friends && post.visibility === audience.self) {
+                    p.cardStates.delete(id);
+                    p.items.splice(index, 1);
+                } else p.items[index] = post;
             }
         } catch (error) {
             if (version !== currentVersion) return;
             for (const p of pages) {
-                if (p[`post:${id}`] === token) p.items = p.items.filter(item => item.id !== id);
+                if (p[`post:${id}`] !== token) continue;
+                p.cardStates.delete(id);
+                p.items = p.items.filter(item => item.id !== id);
             }
             showError(error);
         } finally {
@@ -201,5 +225,22 @@ export function useTimeline(user, scroller, sentinel) {
         }
     }
 
-    return { page, isFeed, unread, reading, updates, cover, open, back, clear, load, invalidate, getCover, readNotices, syncUnread, refreshPost };
+    return {
+        page,
+        virtual,
+        isFeed,
+        unread,
+        reading,
+        updates,
+        cover,
+        open,
+        back,
+        clear,
+        load,
+        invalidate,
+        getCover,
+        readNotices,
+        syncUnread,
+        refreshPost
+    };
 }

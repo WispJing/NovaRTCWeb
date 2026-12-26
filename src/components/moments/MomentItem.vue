@@ -1,6 +1,6 @@
 <script setup>
 // 动态行：展示已授权的互动，浮层仅在当前行激活时注册外部事件。
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import {computed, nextTick, onBeforeUnmount, onMounted, ref, shallowReactive, toRefs, watch} from 'vue';
 import AiAvatar from '@/components/animal/AiAvatar.vue';
 import { Notification } from 'animal-island-vue';
 import { uuid } from '@/utils/id.js';
@@ -9,12 +9,31 @@ import MomentImage from './MomentImage.vue';
 import { socialConfig } from '@/config/social.js';
 
 const { api, labels, limits, status, audience, operation, confirmations, toastPosition } = socialConfig();
-const props = defineProps({ post: Object, user: Object, now: Number, detail: Boolean });
-const emit = defineEmits(['profile', 'preview', 'action', 'detail', 'refresh']);
+const props = defineProps({
+  post: Object,
+  user: Object,
+  now: Number,
+  detail: Boolean,
+  states: Map,
+  refreshPost: Function
+});
+const emit = defineEmits(['profile', 'preview', 'action', 'detail']);
+// 虚拟行卸载时只保留交互状态，不保留 DOM、图片或观察器。发送中的请求也沿用同一份状态。
+const postId = props.post.id;
+const state = props.states?.get(postId) ?? shallowReactive({
+  optimistic: null,
+  expanded: props.detail,
+  overflow: false,
+  reply: null,
+  draft: '',
+  sending: false,
+  previousComment: null,
+});
+props.states?.set(postId, state);
+const {optimistic, expanded, overflow, reply, draft, sending} = toRefs(state);
 const mine = computed(() => props.post.author.id === props.user.id);
 const published = computed(() => props.post.status === status.published);
 const interactive = computed(() => published.value && props.post.visibility !== audience.self);
-const optimistic = ref(null);
 const liked = computed(() => optimistic.value ?? props.post.likedByMe);
 const likeCount = computed(() => props.post.visibleLikeCount + Number(liked.value) - Number(props.post.likedByMe));
 const names = computed(() => {
@@ -30,16 +49,11 @@ const time = computed(() => {
     return labels.days(Math.floor(minutes / 1440));
 });
 const parts = computed(() => (props.post.body || '').split(/(https?:\/\/[^\s<>，。！？]+|#[\p{L}\p{N}_]+#?)/gu));
-const expanded = ref(props.detail);
-const overflow = ref(false);
 const body = ref(null);
 const trigger = ref(null);
 const actions = ref(null);
 const menu = ref(false);
 const input = ref(null);
-const reply = ref(null);
-const draft = ref('');
-const sending = ref(false);
 const rows = ref([]);
 const cursor = ref(null);
 const more = ref(false);
@@ -47,7 +61,6 @@ const loading = ref(false);
 const failed = ref(false);
 const comments = computed(() => props.detail ? rows.value : props.post.commentPreview || []);
 let generation = 0;
-let previousComment;
 let disposed = false;
 let observer;
 
@@ -113,7 +126,9 @@ async function toggleLike() {
         if (!disposed) showError(error);
         optimistic.value = null;
     } finally {
-        if (!disposed) emit('refresh', () => { optimistic.value = null; });
+      if (!disposed || props.states?.get(postId) === state) props.refreshPost(postId, () => {
+        optimistic.value = null;
+      });
     }
 }
 
@@ -128,18 +143,18 @@ async function send() {
     const text = draft.value.trim();
     if (!text || sending.value || Array.from(text).length > limits.comment) return;
     const rootId = reply.value?.id || null;
-    if (previousComment?.body !== text || previousComment?.rootId !== rootId) {
-        previousComment = { postId: props.post.id, body: text, rootId, clientRequestId: uuid() };
+  if (state.previousComment?.body !== text || state.previousComment?.rootId !== rootId) {
+    state.previousComment = {postId, body: text, rootId, clientRequestId: uuid()};
     }
     sending.value = true;
     try {
-        const result = await request(api.comment, previousComment);
-        if (disposed) return;
+      const result = await request(api.comment, state.previousComment);
+      if (disposed && props.states?.get(postId) !== state) return;
         if (result.status === status.pending) Notification.info({ message: labels.commentPending, position: toastPosition });
-        previousComment = null;
+      state.previousComment = null;
         draft.value = '';
         reply.value = null;
-        emit('refresh');
+      props.refreshPost(postId);
     } catch (error) {
         if (!disposed) showError(error);
     } finally {
@@ -157,6 +172,9 @@ onBeforeUnmount(() => {
     disposed = true;
     generation++;
     observer?.disconnect();
+  if (!expanded.value && !draft.value && reply.value === null && !sending.value && optimistic.value === null && !state.previousComment) {
+    props.states?.delete(postId);
+  }
 });
 </script>
 

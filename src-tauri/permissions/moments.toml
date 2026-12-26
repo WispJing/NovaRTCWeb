@@ -1,9 +1,9 @@
 [[permission]]
 identifier = "allow-moments-window"
-description = "主窗口打开、唤起或关闭朋友圈"
+description = "主窗口打开、唤起或关闭动态窗口"
 commands.allow = ["moments_window"]
 
 [[permission]]
 identifier = "allow-moments-key"
-description = "朋友圈子窗口获取本次会话的专用通信频道"
+description = "动态子窗口获取本次会话的专用通信频道"
 commands.allow = ["moments_key"]

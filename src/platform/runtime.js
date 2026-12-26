@@ -1,5 +1,6 @@
 // 宿主探测与连接配置。原生桥不等于桌面窗口，普通网页也不根据 URL 选择子窗口。
 import { PlatformError } from './errors.js';
+import { socialConfig } from '@/config/social.js';
 
 export function detectRuntime() {
     if (!('__TAURI_INTERNALS__' in window)) return { host: 'web' };
@@ -17,11 +18,12 @@ export function resolveDesktopWindow(label) {
     const sessions = params.getAll('messageManager');
     const screenshots = params.getAll('screenshot');
     const viewers = params.getAll('imageViewer');
-    const moments = params.getAll('moments');
+    const { bridge } = socialConfig();
+    const moments = params.getAll(bridge.role);
     const count = sessions.length + screenshots.length + viewers.length + moments.length;
     if (label === 'main' && count === 0) return { role: 'main' };
     if (count === 1) {
-        if (label === 'moments' && /^[a-f0-9]{32}$/.test(moments[0])) return { role: label, sessionId: moments[0] };
+        if (label === bridge.role && bridge.keyPattern.test(moments[0])) return { role: label, sessionId: moments[0] };
         if (label === 'screenshot' && screenshots[0] === '1') return { role: 'screenshot' };
         const id = label === 'message-manager' ? sessions[0] : label === 'image-viewer' ? viewers[0] : null;
         if (id && /^[a-f0-9]{32}$/.test(id)) return { role: label, sessionId: id };

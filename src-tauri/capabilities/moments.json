@@ -1,7 +1,7 @@
 {
     "$schema": "../gen/schemas/desktop-schema.json",
     "identifier": "moments",
-    "description": "朋友圈仅授权自定义标题栏操作及缩放状态监听",
+    "description": "动态窗口仅授权专用频道、自定义标题栏操作及缩放状态监听",
     "platforms": ["windows", "macOS", "linux"],
     "windows": ["moments"],
     "permissions": [

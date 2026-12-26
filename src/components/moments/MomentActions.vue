@@ -4,7 +4,9 @@ import { computed, ref, onBeforeUnmount } from 'vue';
 import { Notification } from 'animal-island-vue';
 import AppDialog from '@/components/common/AppDialog.vue';
 import { request, showError } from './social.js';
+import { socialConfig } from '@/config/social.js';
 
+const { api, operation, confirmations, tips, targetType, audience, status, preference, labels, limits, toastPosition } = socialConfig();
 const props = defineProps({ action: Object, user: Object });
 const emit = defineEmits(['close', 'changed']);
 const { post, target } = props.action;
@@ -14,57 +16,44 @@ const reason = ref('');
 const busy = ref(false);
 let disposed = false;
 
-const titles = {
-    manage: '动态操作', deletePost: '删除这条动态？', self: '改为仅自己可见？',
-    deleteComment: '删除这条评论？', reportComment: '举报评论', reportPost: '举报动态',
-    mute: '不看 TA 的动态？', block: '拉黑 TA 的动态？', unmute: '恢复显示 TA 的动态？',
-    unblock: '解除动态拉黑？', appeal: '申请复核',
-};
-const tips = {
-    deletePost: '删除后无法恢复，相关图片及互动也将不可见。',
-    self: '已有互动会隐藏，不能再扩大这条动态的可见范围。',
-    deleteComment: target?.rootId ? '删除后无法恢复。' : '相关回复也会一起隐藏。',
-    mute: '仅从好友动态隐藏，不影响主页、通知或聊天。',
-    block: '双方的动态、评论和通知将互不可见，不影响聊天。',
-    unblock: '解除后仍按各自的动态权限展示。',
-};
-const hasReason = computed(() => ['reportPost', 'reportComment', 'appeal'].includes(kind.value));
-const invalid = computed(() => hasReason.value && (!reason.value.trim() || Array.from(reason.value.trim()).length > 500));
+const tip = computed(() => kind.value === operation.deleteComment && target?.rootId ? tips.deleteReply : tips[kind.value]);
+const hasReason = computed(() => [operation.reportPost, operation.reportComment, operation.appeal].includes(kind.value));
+const invalid = computed(() => hasReason.value && (!reason.value.trim() || Array.from(reason.value.trim()).length > limits.reason));
 
 async function submit() {
     if (invalid.value || busy.value) return;
     busy.value = true;
     try {
         switch (kind.value) {
-            case 'deletePost':
-                await request('post/delete', { postId: post.id });
+            case operation.deletePost:
+                await request(api.deletePost, { postId: post.id });
                 break;
-            case 'self':
-                await request('post/visibility', { postId: post.id, visibility: 'SELF', version: post.version });
+            case operation.self:
+                await request(api.visibility, { postId: post.id, visibility: audience.self, version: post.version });
                 break;
-            case 'deleteComment':
-                await request('comment/delete', { commentId: target.id });
+            case operation.deleteComment:
+                await request(api.deleteComment, { commentId: target.id });
                 break;
-            case 'appeal':
-            case 'reportComment':
-            case 'reportPost': {
-                const appeal = kind.value === 'appeal';
-                await request(appeal ? 'report/appeal' : 'report/create', {
-                    targetType: target?.targetType || (kind.value === 'reportComment' ? 'COMMENT' : 'POST'),
+            case operation.appeal:
+            case operation.reportComment:
+            case operation.reportPost: {
+                const appeal = kind.value === operation.appeal;
+                await request(appeal ? api.appeal : api.report, {
+                    targetType: target?.targetType || (kind.value === operation.reportComment ? targetType.comment : targetType.post),
                     targetId: target?.targetId || target?.id || post.id,
                     reason: reason.value.trim(),
                 });
-                if (!disposed) Notification.success({ message: '已受理，可在「举报与申诉」查看进度', position: 'topRight' });
+                if (!disposed) Notification.success({ message: labels.accepted, position: toastPosition });
                 break;
             }
-            case 'mute':
-            case 'unmute':
-            case 'block':
-            case 'unblock':
-                await request('preference/set', {
+            case operation.mute:
+            case operation.unmute:
+            case operation.block:
+            case operation.unblock:
+                await request(api.preference, {
                     targetUserId: post?.author.id || target.user.id,
-                    kind: kind.value.endsWith('mute') ? 'MUTE' : 'BLOCK',
-                    enabled: !kind.value.startsWith('un'),
+                    kind: [operation.mute, operation.unmute].includes(kind.value) ? preference.mute : preference.block,
+                    enabled: [operation.mute, operation.block].includes(kind.value),
                 });
                 break;
             default: return;
@@ -80,25 +69,25 @@ onBeforeUnmount(() => { disposed = true; });
 </script>
 
 <template>
-    <AppDialog open :title="titles[kind]" :show-footer="kind !== 'manage'" :loading="busy" :confirm-disabled="invalid"
-        :danger="['deletePost', 'deleteComment', 'block'].includes(kind)" @close="emit('close')" @confirm="submit">
-        <div v-if="kind === 'manage'" class="options">
+    <AppDialog open :title="confirmations[kind]" :show-footer="kind !== operation.manage" :loading="busy" :confirm-disabled="invalid"
+        :danger="[operation.deletePost, operation.deleteComment, operation.block].includes(kind)" @close="emit('close')" @confirm="submit">
+        <div v-if="kind === operation.manage" class="options">
             <template v-if="own">
-                <button v-if="post.status === 'PUBLISHED' && post.visibility !== 'SELF'" @click="kind = 'self'">改为仅自己可见</button>
-                <button v-if="post.status === 'HIDDEN'" @click="kind = 'appeal'">申请复核</button>
-                <button class="danger" @click="kind = 'deletePost'">删除动态</button>
+                <button v-if="post.status === status.published && post.visibility !== audience.self" @click="kind = operation.self">{{ labels.narrow }}</button>
+                <button v-if="post.status === status.hidden" @click="kind = operation.appeal">{{ confirmations[operation.appeal] }}</button>
+                <button class="danger" @click="kind = operation.deletePost">{{ labels.deletePost }}</button>
             </template>
             <template v-else>
-                <button @click="kind = 'mute'">不看 TA 的动态</button>
-                <button @click="kind = 'block'">动态拉黑</button>
-                <button class="danger" @click="kind = 'reportPost'">举报动态</button>
+                <button @click="kind = operation.mute">{{ labels.mute }}</button>
+                <button @click="kind = operation.block">{{ labels.block }}</button>
+                <button class="danger" @click="kind = operation.reportPost">{{ confirmations[operation.reportPost] }}</button>
             </template>
         </div>
         <template v-else-if="hasReason">
-            <textarea v-model="reason" :disabled="busy" rows="4" aria-label="原因" placeholder="请说明具体原因（1–500 字）" />
-            <small>{{ Array.from(reason.trim()).length }} / 500</small>
+            <textarea v-model="reason" :disabled="busy" rows="4" :aria-label="labels.reason" :placeholder="labels.reasonHint" />
+            <small>{{ Array.from(reason.trim()).length }} / {{ limits.reason }}</small>
         </template>
-        <p v-else>{{ tips[kind] || titles[kind] }}</p>
+        <p v-else>{{ tip || confirmations[kind] }}</p>
     </AppDialog>
 </template>
 

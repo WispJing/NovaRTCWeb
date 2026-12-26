@@ -6,12 +6,14 @@ import { Notification } from 'animal-island-vue';
 import { uuid } from '@/utils/id.js';
 import { request, mergeItems, showError } from './social.js';
 import MomentImage from './MomentImage.vue';
+import { socialConfig } from '@/config/social.js';
 
+const { api, labels, limits, status, audience, operation, confirmations, toastPosition } = socialConfig();
 const props = defineProps({ post: Object, user: Object, now: Number, detail: Boolean });
 const emit = defineEmits(['profile', 'preview', 'action', 'detail', 'refresh']);
 const mine = computed(() => props.post.author.id === props.user.id);
-const published = computed(() => props.post.status === 'PUBLISHED');
-const interactive = computed(() => published.value && props.post.visibility !== 'SELF');
+const published = computed(() => props.post.status === status.published);
+const interactive = computed(() => published.value && props.post.visibility !== audience.self);
 const optimistic = ref(null);
 const liked = computed(() => optimistic.value ?? props.post.likedByMe);
 const likeCount = computed(() => props.post.visibleLikeCount + Number(liked.value) - Number(props.post.likedByMe));
@@ -22,10 +24,10 @@ const names = computed(() => {
 });
 const time = computed(() => {
     const minutes = Math.floor((props.now - (props.post.publishedAt || props.post.createdAt)) / 60000);
-    if (minutes < 1) return '刚刚';
-    if (minutes < 60) return `${minutes} 分钟前`;
-    if (minutes < 1440) return `${Math.floor(minutes / 60)} 小时前`;
-    return `${Math.floor(minutes / 1440)} 天前`;
+    if (minutes < 1) return labels.now;
+    if (minutes < 60) return labels.minutes(minutes);
+    if (minutes < 1440) return labels.hours(Math.floor(minutes / 60));
+    return labels.days(Math.floor(minutes / 1440));
 });
 const parts = computed(() => (props.post.body || '').split(/(https?:\/\/[^\s<>，。！？]+|#[\p{L}\p{N}_]+#?)/gu));
 const expanded = ref(props.detail);
@@ -59,7 +61,7 @@ async function loadComments(reset = false) {
     loading.value = true;
     failed.value = false;
     try {
-        const data = await request('comment/list', { postId: props.post.id, cursor: cursor.value, limit: 20 });
+        const data = await request(api.comments, { postId: props.post.id, cursor: cursor.value, limit: limits.page });
         if (current !== generation) return;
         rows.value = mergeItems(rows.value, data.items);
         cursor.value = data.nextCursor;
@@ -106,7 +108,7 @@ async function toggleLike() {
     trigger.value?.focus();
     optimistic.value = !liked.value;
     try {
-        await request('like/set', { postId: props.post.id, liked: optimistic.value });
+        await request(api.like, { postId: props.post.id, liked: optimistic.value });
     } catch (error) {
         if (!disposed) showError(error);
         optimistic.value = null;
@@ -124,16 +126,16 @@ async function comment(entry = false) {
 }
 async function send() {
     const text = draft.value.trim();
-    if (!text || sending.value || Array.from(text).length > 300) return;
+    if (!text || sending.value || Array.from(text).length > limits.comment) return;
     const rootId = reply.value?.id || null;
     if (previousComment?.body !== text || previousComment?.rootId !== rootId) {
         previousComment = { postId: props.post.id, body: text, rootId, clientRequestId: uuid() };
     }
     sending.value = true;
     try {
-        const result = await request('comment/create', previousComment);
+        const result = await request(api.comment, previousComment);
         if (disposed) return;
-        if (result.status === 'PENDING') Notification.info({ message: '评论已提交，审核通过后可见', position: 'topRight' });
+        if (result.status === status.pending) Notification.info({ message: labels.commentPending, position: toastPosition });
         previousComment = null;
         draft.value = '';
         reply.value = null;
@@ -165,12 +167,12 @@ onBeforeUnmount(() => {
         </button>
         <section>
             <button class="name" @click="emit('profile', post.author)">{{ post.author.name }}</button>
-            <p v-if="!published">{{ post.status === 'PENDING' ? '待审核' : '已下架，处理原因请查看互动通知' }}</p>
+            <p v-if="!published">{{ post.status === status.pending ? labels.pending : labels.hidden }}</p>
             <p v-if="post.body" ref="body" class="body" :class="{ collapsed: !expanded }"><template v-for="(part, i) in parts" :key="i"><a v-if="i % 2 && !part.startsWith('#')" :href="part" target="_blank" rel="noopener noreferrer">{{ part }}</a><span v-else :class="{ topic: i % 2 }">{{ part }}</span></template></p>
-            <button v-if="overflow" @click="expanded = !expanded">{{ expanded ? '收起' : '全文' }}</button>
+            <button v-if="overflow" @click="expanded = !expanded">{{ expanded ? labels.collapse : labels.expand }}</button>
             <div v-if="published && post.media?.length" class="media" :class="{ single: post.media.length === 1, pair: [2, 4].includes(post.media.length) }">
                 <button v-for="(image, i) in post.media" :key="image.id" @click="emit('preview', i)">
-                    <MomentImage :id="image.id" :alt="`查看图片 ${i + 1}`" />
+                    <MomentImage :id="image.id" :alt="labels.viewImage(i + 1)" />
                 </button>
             </div>
             <a v-if="post.card" class="card" :href="/^https?:\/\//.test(post.card.url) ? post.card.url : undefined" target="_blank" rel="noopener noreferrer">
@@ -178,36 +180,36 @@ onBeforeUnmount(() => {
                 <span><strong>{{ post.card.title }}</strong><br />{{ post.card.description }}</span>
             </a>
             <div class="meta">
-                <button v-if="published && !detail" title="查看详情" @click="emit('detail')">{{ time }} · {{ post.visibility === 'SELF' ? '仅自己可见' : '详情' }}</button>
+                <button v-if="published && !detail" :title="labels.openDetail" @click="emit('detail')">{{ time }} · {{ post.visibility === audience.self ? labels.self : labels.detail }}</button>
                 <span v-else>{{ time }}</span>
                 <div ref="actions" class="actions">
-                    <button ref="trigger" class="more" aria-label="动态操作" :aria-expanded="menu" @click="menu = !menu">··</button>
+                    <button ref="trigger" class="more" :aria-label="confirmations[operation.manage]" :aria-expanded="menu" @click="menu = !menu">··</button>
                     <div v-if="menu" class="popover">
-                        <button v-if="interactive" :disabled="optimistic !== null" @click="toggleLike">{{ liked ? '♥ 取消赞' : '♡ 赞' }}</button>
-                        <button v-if="interactive" @click="comment()">评论</button>
-                        <button @click="action('manage')">更多</button>
+                        <button v-if="interactive" :disabled="optimistic !== null" @click="toggleLike">{{ liked ? labels.unlike : labels.like }}</button>
+                        <button v-if="interactive" @click="comment()">{{ labels.comment }}</button>
+                        <button @click="action(operation.manage)">{{ labels.actions }}</button>
                     </div>
                 </div>
             </div>
             <div v-if="interactive && (likeCount || post.visibleCommentCount || comments.length)" class="social">
-                <button v-if="likeCount" class="likes" @click="action('likes')">♡ {{ names }}{{ likeCount > (post.likes?.length || 0) || !names ? ` 共 ${likeCount} 人` : '' }}</button>
+                <button v-if="likeCount" class="likes" @click="action(operation.likes)">♡ {{ names }}{{ likeCount > (post.likes?.length || 0) || !names ? labels.count(likeCount) : '' }}</button>
                 <div v-if="post.visibleCommentCount || comments.length" class="comments">
-                    <button v-if="!detail && post.visibleCommentCount > comments.length" @click="emit('detail')">查看全部 {{ post.visibleCommentCount }} 条评论</button>
+                    <button v-if="!detail && post.visibleCommentCount > comments.length" @click="emit('detail')">{{ labels.allComments(post.visibleCommentCount) }}</button>
                     <p v-for="entry in comments" :key="entry.id">
-                        <span class="topic">{{ entry.author.name }}</span><template v-if="entry.replyTo"> 回复 <span class="topic">{{ entry.replyTo }}</span></template>：{{ entry.text }}
-                        <button v-if="!entry.rootId" @click="comment(entry)">回复</button>
-                        <button v-if="mine || entry.author.id === user.id" @click="action('deleteComment', entry)">删除</button>
-                        <button v-if="entry.author.id !== user.id" @click="action('reportComment', entry)">举报</button>
+                        <span class="topic">{{ entry.author.name }}</span><template v-if="entry.replyTo"> {{ labels.reply }} <span class="topic">{{ entry.replyTo }}</span></template>：{{ entry.text }}
+                        <button v-if="!entry.rootId" @click="comment(entry)">{{ labels.reply }}</button>
+                        <button v-if="mine || entry.author.id === user.id" @click="action(operation.deleteComment, entry)">{{ labels.delete }}</button>
+                        <button v-if="entry.author.id !== user.id" @click="action(operation.reportComment, entry)">{{ labels.report }}</button>
                     </p>
-                    <span v-if="loading">加载中…</span>
-                    <button v-else-if="failed || more" @click="loadComments(!cursor)">{{ failed ? '重试加载评论' : '更多评论' }}</button>
+                    <span v-if="loading">{{ labels.loading }}</span>
+                    <button v-else-if="failed || more" @click="loadComments(!cursor)">{{ failed ? labels.retryComments : labels.moreComments }}</button>
                 </div>
             </div>
             <form v-if="interactive && reply !== null" @submit.prevent="send" @keydown.esc="!sending && (reply = null)">
-                <input ref="input" v-model="draft" :disabled="sending" :placeholder="reply ? `回复 ${reply.author.name}` : '写评论…'" aria-label="评论内容" />
-                <button :disabled="sending || !draft.trim() || Array.from(draft).length > 300">发送</button><button type="button" :disabled="sending" @click="reply = null">取消</button>
+                <input ref="input" v-model="draft" :disabled="sending" :placeholder="reply ? labels.replyTo(reply.author.name) : labels.writeComment" :aria-label="labels.commentBody" />
+                <button :disabled="sending || !draft.trim() || Array.from(draft).length > limits.comment">{{ labels.send }}</button><button type="button" :disabled="sending" @click="reply = null">{{ labels.cancel }}</button>
             </form>
-            <small v-if="reply !== null && Array.from(draft).length > 300">评论最多 300 字</small>
+            <small v-if="reply !== null && Array.from(draft).length > limits.comment">{{ labels.commentLimit }}</small>
         </section>
     </article>
 </template>

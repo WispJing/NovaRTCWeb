@@ -34,6 +34,7 @@ import { normalizeAssetUrl } from '@/utils/assetUrl.js';
 import { playNotifySound, showBrowserNotification } from '@/utils/notify.js';
 import { useUserStore } from './user.js';
 import { useSocialStore } from './social.js';
+import { socialConfig } from '@/config/social.js';
 import { useContactStore } from './contact.js';
 import { useSettingStore } from './setting.js';
 
@@ -1627,7 +1628,7 @@ export const useChatStore = defineStore('chat', {
                     window.location.hash = '#/login';
                 })
                 .on('realtime', (event) => this.applyRealtime(event))
-                .on('social', (event) => {
+                .on(socialConfig().protocol.socketEvent, (event) => {
                     if (current()) useSocialStore().receive(event);
                 })
                 .on('delivery', (event) => this.applyDelivery(event))

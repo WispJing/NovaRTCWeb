@@ -23,16 +23,25 @@ export function socialConfig() {
     };
     const audience = { friends: 'FRIENDS', self: 'SELF' };
     const session = { store: 'social', changed: '登录状态已变更', seenKey: id => `moments-seen:${id}` };
+    const title = '动态';
+    const role = 'moments';
     instance = {
         api, event, view, operation, notice, session, audience,
-        menuKey: 'moments', syncEvent: 'focus',
+        menuKey: role, syncEvent: 'focus',
         protocol: {
             root: '/social/', mediaRoot: '/social/media/', uploadField: 'file', system: 'system',
             messageId: id => `social:${id}`, socketEvent: session.store, events: Object.values(event),
             interactionNotices: [notice.comment, notice.like, notice.reply],
         },
         media: { original: 'original', thumb: 'thumb', accept: 'image/jpeg,image/png,image/webp', type: /^image\/(jpeg|png|webp)$/ },
-        bridge: { profile: 'profile', close: 'close', social: session.store, sync: 'SYNC' },
+        bridge: {
+            role, keyPattern: /^[a-f0-9]{32}$/, nativeKey: 'moments_key', nativeWindow: 'moments_window',
+            profile: view.profile, close: 'close', social: session.store, sync: 'SYNC',
+            ready: 'ready', bye: 'bye', watch: 'watch', request: 'request', response: 'response',
+            channel: key => `moments-${key}`, handshake: id => `moments-ready-${id}`,
+            hello: 'moments:hello', popupReady: 'moments:ready', key: 'moments:key',
+            connectTimeout: 8000, requestTimeout: 35000, uploadTimeout: 125000,
+        },
         scene: { friends: audience.friends, profile: 'PROFILE' },
         editorType: { cover: 'cover', post: 'post' },
         status: { published: 'PUBLISHED', pending: 'PENDING', hidden: 'HIDDEN' },
@@ -68,8 +77,9 @@ export function socialConfig() {
             [operation.unblock]: '解除后仍按各自的动态权限展示。',
         },
         labels: {
-            sideMenu: '动态', openFailed: '无法打开动态窗口，请允许弹窗或更新桌面客户端后重试',
-            title: '动态', menu: '互动通知与隐私设置', refresh: '刷新', publish: '发动态', pin: '置顶', unpin: '取消置顶',
+            sideMenu: title, openFailed: '无法打开动态窗口，请允许弹窗或更新桌面客户端后重试',
+            reopen: '请重新打开动态', closed: '窗口已关闭', timeout: '操作超时，请重试', blocked: '弹窗被拦截',
+            title, menu: '互动通知与隐私设置', refresh: '刷新', publish: '发动态', pin: '置顶', unpin: '取消置顶',
             pinFailed: '无法更新置顶状态', noHost: '未连接到主窗口', expired: '会话已结束，请从聊天主窗口重新打开',
             connecting: '正在连接主窗口…', back: '‹ 返回', markRead: '已读本页', updates: '↑ 有新动态，点击查看',
             cover: '个人封面', defaultCover: '默认封面', setCover: '更换封面', profile: name => `${name} 的动态`,

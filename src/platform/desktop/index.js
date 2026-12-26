@@ -15,16 +15,18 @@ import { createTray } from './tray.js';
 import { createWebUpdate } from './webUpdate.js';
 import { createWindowControls } from './window.js';
 import { createMomentsHost, createMomentsClient } from '../shared/moments.js';
+import { socialConfig } from '@/config/social.js';
 
 export async function createAdapter(runtime) {
     const win = getCurrentWindow();
     const { role, sessionId } = resolveDesktopWindow(win.label);
     if (role === 'screenshot') return { role, screenshotOverlay: createScreenshotOverlay() };
-    const controls = createWindowControls(win, { allowClose: role === 'main' || role === 'moments' });
-    if (role === 'moments') {
+    const { bridge } = socialConfig();
+    const controls = createWindowControls(win, { allowClose: role === 'main' || role === bridge.role });
+    if (role === bridge.role) {
         controls.pin = (value) => win.setAlwaysOnTop(value);
         controls.isPinned = () => win.isAlwaysOnTop();
-        const key = await callNative('moments_key', { sessionId });
+        const key = await callNative(bridge.nativeKey, { sessionId });
         return { role, window: controls, moments: createMomentsClient(key) };
     }
     if (role === 'message-manager') {
@@ -39,7 +41,7 @@ export async function createAdapter(runtime) {
     return {
         role,
         window: controls,
-        moments: createMomentsHost((sessionId, close, key) => callNative('moments_window', { sessionId, close, key })),
+        moments: createMomentsHost((sessionId, close, key) => callNative(bridge.nativeWindow, { sessionId, close, key })),
         ...(runtime.os === 'windows' ? { tray: createTray(), taskbar: createTaskbar() } : {}),
         ...(runtime.os === 'windows' && import.meta.env.PROD ? { webUpdate: createWebUpdate() } : {}),
         audio: createAudio(),

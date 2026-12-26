@@ -2,6 +2,7 @@
 import { createApp, nextTick } from 'vue';
 import { createPinia } from 'pinia';
 import { initPlatform } from '@/platform/index.js';
+import { socialConfig } from '@/config/social.js';
 
 // animal-island-vue 官方要求：入口统一引入一次样式（含字体）
 import 'animal-island-vue/style';
@@ -9,9 +10,8 @@ import './styles/main.less';
 
 async function bootstrap() {
     const platform = await initPlatform();
-    if (platform.role === 'moments') {
-        const { socialConfig } = await import('./config/social.js');
-        document.title = socialConfig().labels.sideMenu;
+    if (platform.role === socialConfig().bridge.role) {
+        document.title = socialConfig().labels.title;
         const { default: Moments } = await import('./views/Moments.vue');
         createApp(Moments).mount('#app');
         return;

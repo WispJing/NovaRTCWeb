@@ -1,7 +1,7 @@
 {
     "$schema": "../gen/schemas/desktop-schema.json",
     "identifier": "moments-main",
-    "description": "仅桌面主窗口可打开和关闭独立朋友圈窗口",
+    "description": "仅桌面主窗口可打开和关闭独立动态窗口",
     "platforms": ["windows", "macOS", "linux"],
     "windows": ["main"],
     "permissions": ["allow-moments-window"]

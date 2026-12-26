@@ -14,7 +14,12 @@ import MomentImage from '@/components/moments/MomentImage.vue';
 import MomentActions from '@/components/moments/MomentActions.vue';
 import { useTimeline } from '@/components/moments/useTimeline.js';
 import landscape from '@/components/moments/hills.svg';
+import { socialConfig } from '@/config/social.js';
 
+const {
+    view, titles, empty, noticeText, reportText, labels, confirmations, editorType, operation,
+    status, audience, limits, protocol, bridge, event, toastPosition,
+} = socialConfig();
 const platform = getPlatform();
 const user = ref(null);
 const now = ref(Date.now());
@@ -29,11 +34,8 @@ const timeline = useTimeline(user, scroller, sentinel);
 const { page, isFeed, unread, reading, updates, cover, open, back, load, readNotices, refreshPost } = timeline;
 const owner = computed(() => page.value?.person || user.value);
 const personal = computed(() => owner.value?.id === user.value?.id);
-const titles = { notices: '互动通知', privacy: '隐私设置', reports: '举报与申诉', likes: '点赞名单', detail: '动态详情' };
-const title = computed(() => page.value?.kind === 'profile' ? (personal.value ? '我的动态' : `${owner.value.name} 的动态`) : titles[page.value?.kind]);
-const empty = { friends: '暂时没有好友动态', profile: '暂无可见动态', detail: '内容不可用', notices: '暂无互动通知', privacy: '暂无屏蔽或拉黑的用户', reports: '暂无举报或申诉记录', likes: '暂无可见点赞' };
-const noticeText = { LIKE: '赞了你的动态', COMMENT: '评论了你的动态', REPLY: '回复了你的评论', REPORT: '举报结果', MODERATION: '审核结果', APPEAL: '复核结果' };
-const reportText = { REPORT: '举报', REVIEW: '审核', APPEAL: '申诉', OPEN: '待处理', PROCESSING: '处理中', RESOLVED: '已处理', REJECTED: '已驳回' };
+const title = computed(() => page.value?.kind === view.profile && !personal.value
+    ? labels.profile(owner.value.name) : titles[page.value?.kind]);
 let clock;
 let timeout;
 let disconnect;
@@ -45,7 +47,7 @@ let reloadNotices = false;
 watch(() => [page.value, page.value?.items.length], (_, __, cleanup) => {
     if (!user.value) return;
     if (!isFeed.value || !page.value.items.length) {
-        platform.moments.watchPosts(page.value?.kind === 'likes' ? [page.value.postId] : []);
+        platform.moments.watchPosts(page.value?.kind === view.likes ? [page.value.postId] : []);
         return;
     }
     const visible = new Set();
@@ -57,7 +59,7 @@ watch(() => [page.value, page.value?.items.length], (_, __, cleanup) => {
             if (entry.isIntersecting) visible.add(id);
             else visible.delete(id);
         }
-        platform.moments.watchPosts([...visible].slice(0, 64));
+        platform.moments.watchPosts([...visible].slice(0, limits.subscriptions));
     }, { root: scroller.value, rootMargin: '120px' });
     scroller.value?.querySelectorAll('[data-post-id]').forEach(node => observer.observe(node));
     cleanup(() => {
@@ -107,18 +109,18 @@ function invalidate() {
 
 function pushed({ kind, postId }) {
     if (!user.value) return;
-    if (kind === 'INVALIDATE' || kind === 'SYNC') return invalidate();
-    if (kind === 'FEED') {
+    if (kind === event.invalidate || kind === bridge.sync) return invalidate();
+    if (kind === event.feed) {
         updates.value = true;
         return;
     }
     if (postId) touchedPosts.add(postId);
-    if (kind === 'NOTICE' || kind === 'READ') reloadNotices = true;
+    if (kind === event.notice || kind === event.read) reloadNotices = true;
     if (flushTimer) return;
     flushTimer = setTimeout(() => {
         flushTimer = null;
         if (reloadNotices) timeline.syncUnread();
-        if ((reloadNotices && page.value.kind === 'notices') || ['likes', 'reports'].includes(page.value.kind)) load(true, true);
+        if ((reloadNotices && page.value.kind === view.notices) || [view.likes, view.reports].includes(page.value.kind)) load(true, true);
         if (touchedPosts.size) touchedPosts.forEach(id => refreshPost(id));
         else if (!reloadNotices) invalidate();
         touchedPosts.clear();
@@ -128,9 +130,9 @@ function pushed({ kind, postId }) {
 
 function receive(data) {
     if (expired.value) return;
-    if (data?.type === 'close') return close();
-    if (data?.type === 'social') return pushed(data);
-    if (data?.type !== 'profile' || !data.user?.id) return;
+    if (data?.type === bridge.close) return close();
+    if (data?.type === bridge.social) return pushed(data);
+    if (data?.type !== bridge.profile || !data.user?.id) return;
     clearTimeout(timeout);
     if (user.value && user.value.id !== data.user.id) return close();
     user.value = data.user;
@@ -142,35 +144,35 @@ function receive(data) {
 
 function navigate(kind, args = {}) {
     menu.value = false;
-    if (kind === 'profile' && page.value.kind === 'profile' && owner.value.id === args.person.id) return;
+    if (kind === view.profile && page.value.kind === view.profile && owner.value.id === args.person.id) return;
     open(kind, args);
 }
 
 function publish(result) {
-    const changingCover = editor.value === 'cover';
+    const changingCover = editor.value === editorType.cover;
     editor.value = '';
     if (changingCover) {
         timeline.getCover();
         scroller.value?.scrollTo(0, 0);
-    } else if (result.visibility === 'SELF' || result.status === 'PENDING') {
-        open('profile', { person: user.value });
+    } else if (result.visibility === audience.self || result.status === status.pending) {
+        open(view.profile, { person: user.value });
     } else {
         open();
     }
 }
 
 function manage(value) {
-    if (value.kind === 'likes') navigate('likes', { postId: value.post.id });
+    if (value.kind === operation.likes) navigate(view.likes, { postId: value.post.id });
     else action.value = value;
 }
 
 function changed(kind) {
     const postId = action.value.post?.id;
     action.value = null;
-    if (kind === 'deleteComment') refreshPost(postId);
-    else if (kind === 'appeal' || kind.startsWith('report')) {
-        if (page.value.kind === 'reports') refresh();
-    } else if (kind === 'deletePost' || kind === 'block' || kind === 'mute') {
+    if (kind === operation.deleteComment) refreshPost(postId);
+    else if (kind === operation.appeal || [operation.reportPost, operation.reportComment].includes(kind)) {
+        if (page.value.kind === view.reports) refresh();
+    } else if (kind === operation.deletePost || kind === operation.block || kind === operation.mute) {
         open();
         timeline.syncUnread();
     } else invalidate();
@@ -180,7 +182,7 @@ async function visitNotice(row) {
     if (reading.value) return;
     await readNotices([row]);
     if (!page.value?.items.includes(row)) return;
-    if (row.postId && ['COMMENT', 'LIKE', 'REPLY'].includes(row.kind)) navigate('detail', { postId: row.postId });
+    if (row.postId && protocol.interactionNotices.includes(row.kind)) navigate(view.detail, { postId: row.postId });
 }
 
 onMounted(() => {
@@ -188,9 +190,9 @@ onMounted(() => {
     timeout = setTimeout(() => {
         if (!user.value) {
             clear();
-            Notification.warning({ message: '未连接到主窗口', position: 'topRight' });
+            Notification.warning({ message: labels.noHost, position: toastPosition });
         }
-    }, 8000);
+    }, bridge.connectTimeout);
     // 仅刷新相对时间，不轮询后端。
     clock = setInterval(() => { now.value = Date.now(); }, 60000);
 });
@@ -199,82 +201,82 @@ onBeforeUnmount(clear);
 
 <template>
     <div class="moments">
-        <MomentsTitle :unread="unread" @refresh="refresh" @publish="user && (editor = 'post')" @menu="menu = !!user" />
+        <MomentsTitle :unread="unread" @refresh="refresh" @publish="user && (editor = editorType.post)" @menu="menu = !!user" />
         <template v-if="user && page">
-            <div v-if="page.kind !== 'friends'" class="subhead">
-                <button @click="back">‹ 返回</button>
+            <div v-if="page.kind !== view.friends" class="subhead">
+                <button @click="back">{{ labels.back }}</button>
                 <strong>{{ title }}</strong>
-                <button v-if="page.kind === 'notices' && page.items.some(item => !item.read)" :disabled="reading" @click="readNotices(page.items)">已读本页</button>
+                <button v-if="page.kind === view.notices && page.items.some(item => !item.read)" :disabled="reading" @click="readNotices(page.items)">{{ labels.markRead }}</button>
             </div>
-            <button v-else-if="updates" class="updates" @click="refresh">↑ 有新动态，点击查看</button>
+            <button v-else-if="updates" class="updates" @click="refresh">{{ labels.updates }}</button>
             <main ref="scroller">
                 <div class="column">
-                    <div v-if="['friends', 'profile'].includes(page.kind)" class="cover">
-                        <button class="landscape" :disabled="!personal" :title="personal ? '更换封面' : '个人封面'" @click="editor = 'cover'">
-                            <MomentImage v-if="cover" original :id="cover" alt="个人封面" />
-                            <img v-else :src="landscape" alt="默认封面" />
+                    <div v-if="[view.friends, view.profile].includes(page.kind)" class="cover">
+                        <button class="landscape" :disabled="!personal" :title="personal ? labels.setCover : labels.cover" @click="editor = editorType.cover">
+                            <MomentImage v-if="cover" original :id="cover" :alt="labels.cover" />
+                            <img v-else :src="landscape" :alt="labels.defaultCover" />
                         </button>
-                        <button class="owner" @click="navigate('profile', { person: owner })"><strong>{{ owner.name }}</strong><AiAvatar :src="owner.avatar" :name="owner.name" :size="60" /></button>
+                        <button class="owner" @click="navigate(view.profile, { person: owner })"><strong>{{ owner.name }}</strong><AiAvatar :src="owner.avatar" :name="owner.name" :size="60" /></button>
                     </div>
                     <template v-if="isFeed">
-                        <MomentItem v-for="post in page.items" :key="`${page.kind}:${post.id}`" :post="post" :user="user" :now="now" :detail="page.kind === 'detail'"
-                            @profile="navigate('profile', { person: $event })" @detail="navigate('detail', { postId: post.id })"
+                        <MomentItem v-for="post in page.items" :key="`${page.kind}:${post.id}`" :post="post" :user="user" :now="now" :detail="page.kind === view.detail"
+                            @profile="navigate(view.profile, { person: $event })" @detail="navigate(view.detail, { postId: post.id })"
                             @action="manage" @refresh="refreshPost(post.id, $event)" @preview="viewer = { images: post.media, index: $event }" />
                     </template>
-                    <template v-else-if="page.kind === 'notices'">
+                    <template v-else-if="page.kind === view.notices">
                         <button v-for="item in page.items" :key="item.id" class="row" :disabled="reading" @click="visitNotice(item)">
                             <AiAvatar v-if="item.actor" :name="item.actor.name" :src="item.actor.avatar" />
-                            <span><strong>{{ item.actor?.name }} {{ noticeText[item.kind] || '系统通知' }}</strong>
+                            <span><strong>{{ item.actor?.name }} {{ noticeText[item.kind] || labels.system }}</strong>
                                 <span v-if="item.reason"> · {{ item.reason }}</span><small>{{ new Date(item.createdAt).toLocaleString() }}</small>
                             </span>
                             <AiBadge v-if="!item.read" dot />
                         </button>
                     </template>
-                    <template v-else-if="page.kind === 'privacy'">
+                    <template v-else-if="page.kind === view.privacy">
                         <div v-for="item in page.items" :key="item.user.id" class="row">
                             <AiAvatar :name="item.user.name" :src="item.user.avatar" />
                             <span>{{ item.user.name }}</span>
-                            <button v-if="item.muted" @click="action = { kind: 'unmute', target: item }">取消不看</button>
-                            <button v-if="item.blocked" @click="action = { kind: 'unblock', target: item }">解除拉黑</button>
+                            <button v-if="item.muted" @click="action = { kind: operation.unmute, target: item }">{{ labels.unmute }}</button>
+                            <button v-if="item.blocked" @click="action = { kind: operation.unblock, target: item }">{{ labels.unblock }}</button>
                         </div>
                     </template>
-                    <template v-else-if="page.kind === 'reports'">
+                    <template v-else-if="page.kind === view.reports">
                         <div v-for="item in page.items" :key="item.reportId" class="row">
                             <span><strong>{{ reportText[item.kind] }} · {{ reportText[item.status] }}</strong>
-                                <small>{{ item.reason }}</small><small v-if="item.decision">处理结果：{{ item.decision }}</small>
+                                <small>{{ item.reason }}</small><small v-if="item.decision">{{ labels.decision }}{{ item.decision }}</small>
                             </span>
-                            <button v-if="item.canAppeal" @click="action = { kind: 'appeal', target: item }">申请复核</button>
+                            <button v-if="item.canAppeal" @click="action = { kind: operation.appeal, target: item }">{{ confirmations[operation.appeal] }}</button>
                         </div>
                     </template>
-                    <template v-else-if="page.kind === 'likes'">
-                        <button v-for="person in page.items" :key="person.id" class="row" @click="navigate('profile', { person })">
+                    <template v-else-if="page.kind === view.likes">
+                        <button v-for="person in page.items" :key="person.id" class="row" @click="navigate(view.profile, { person })">
                             <AiAvatar :name="person.name" :src="person.avatar" />{{ person.name }}
                         </button>
                     </template>
                     <footer ref="sentinel" aria-live="polite">
-                        <span v-if="page.loading">加载中…</span>
-                        <button v-else-if="page.error" @click="load(page.retryReset)">{{ page.error }} · 重试</button>
-                        <button v-else-if="page.more" @click="load()">加载更多</button>
-                        <span v-else-if="page.items.length">已经到底了</span>
+                        <span v-if="page.loading">{{ labels.loading }}</span>
+                        <button v-else-if="page.error" @click="load(page.retryReset)">{{ page.error }} · {{ labels.retry }}</button>
+                        <button v-else-if="page.more" @click="load()">{{ labels.more }}</button>
+                        <span v-else-if="page.items.length">{{ labels.end }}</span>
                         <template v-else>
                             {{ empty[page.kind] }}
-                            <button v-if="page.kind === 'friends'" @click="editor = 'post'">发布第一条动态</button>
+                            <button v-if="page.kind === view.friends" @click="editor = editorType.post">{{ labels.first }}</button>
                         </template>
                     </footer>
                 </div>
             </main>
         </template>
-        <footer v-else>{{ expired ? '会话已结束，请从聊天主窗口重新打开' : '正在连接主窗口…' }}</footer>
-        <MomentEditor v-if="editor" :cover="editor === 'cover'" @close="editor = ''" @publish="publish" />
+        <footer v-else>{{ expired ? labels.expired : labels.connecting }}</footer>
+        <MomentEditor v-if="editor" :cover="editor === editorType.cover" @close="editor = ''" @publish="publish" />
         <MomentLightbox v-if="viewer" v-bind="viewer" @close="viewer = null" />
         <MomentActions v-if="action" :user="user" :action="action" @close="action = null" @changed="changed" />
-        <AppDialog v-model:open="menu" title="朋友圈" :show-footer="false">
+        <AppDialog v-model:open="menu" :title="labels.title" :show-footer="false">
             <div class="options">
-                <button @click="navigate('friends')">好友动态</button>
-                <button @click="navigate('profile', { person: user })">我的动态</button>
-                <button @click="navigate('notices')">互动通知 <AiBadge :count="unread" /></button>
-                <button @click="navigate('privacy')">隐私设置</button>
-                <button @click="navigate('reports')">举报与申诉</button>
+                <button @click="navigate(view.friends)">{{ titles[view.friends] }}</button>
+                <button @click="navigate(view.profile, { person: user })">{{ titles[view.profile] }}</button>
+                <button @click="navigate(view.notices)">{{ titles[view.notices] }} <AiBadge :count="unread" /></button>
+                <button @click="navigate(view.privacy)">{{ titles[view.privacy] }}</button>
+                <button @click="navigate(view.reports)">{{ titles[view.reports] }}</button>
             </div>
         </AppDialog>
     </div>

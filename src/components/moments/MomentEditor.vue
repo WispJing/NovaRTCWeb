@@ -32,7 +32,10 @@ async function upload() {
             const image = files.value.find(item => !item.mediaId && !item.failed);
             if (!image) break;
             try {
-                const { mediaId } = await request(api.upload, image.file);
+                // 先在选择文件的窗口读取内容，避免主窗口上传时访问跨 WebView 的本地文件句柄。
+                const bytes = await image.file.arrayBuffer();
+                const file = new File([bytes], image.file.name, { type: image.file.type });
+                const { mediaId } = await request(api.upload, file);
                 if (!mediaId) throw new Error(labels.uploadFailed);
                 image.mediaId = mediaId;
             } catch (error) {

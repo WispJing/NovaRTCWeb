@@ -49,16 +49,18 @@ onMounted(() => syncPin());
 
 <style scoped lang="less">
 .bar {
-    display: flex; align-items: center; flex: none; height: 40px;
-    border-bottom: 1px solid var(--border); background: var(--bg); user-select: none;
+    display: flex; align-items: center; flex: none; height: 40px; min-width: 0;
+    border-bottom: 1px solid var(--social-divider); background: var(--bg-social-surface); user-select: none;
     > button {
         display: inline-flex; align-items: center; justify-content: center; gap: 8px;
-        width: 38px; height: 100%; border: 0; background: none; color: var(--icon-header); cursor: pointer;
+        flex: none; width: 38px; height: 100%; border: 0; background: none; color: var(--icon-header); cursor: pointer;
         &:hover, &[aria-pressed=true] { color: var(--accent-ink); background: var(--primary-bg); }
+        &:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -3px; }
+        &:disabled { cursor: default; opacity: 0.5; }
     }
-    .brand { width: auto; padding: 0 14px; font-weight: 700; margin-right: auto; color: var(--text); }
-    i { width: 16px; height: 16px; border-radius: 50%; background: conic-gradient(var(--primary), var(--focus-yellow), var(--error), var(--primary)); }
-    svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linejoin: round; stroke-linecap: round; }
+    .brand { width: auto; padding: 0 14px; font-size: 14px; font-weight: 700; margin-right: auto; color: var(--text); }
+    i { width: 13px; height: 13px; border-radius: 4px; background: var(--primary); }
+    svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linejoin: round; stroke-linecap: round; }
     :deep(.win-titlebar--actions) { --viewer-text-secondary: var(--icon-header); --viewer-text: var(--icon-header); --viewer-surface-hover: var(--bg-hover); }
 }
 </style>

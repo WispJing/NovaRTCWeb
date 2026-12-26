@@ -253,13 +253,13 @@ onBeforeUnmount(clear);
                             <AiAvatar :name="person.name" :src="person.avatar" />{{ person.name }}
                         </button>
                     </template>
-                    <footer ref="sentinel" aria-live="polite">
+                    <footer ref="sentinel" class="list-end" aria-live="polite">
                         <span v-if="page.loading">{{ labels.loading }}</span>
                         <button v-else-if="page.error" @click="load(page.retryReset)">{{ page.error }} · {{ labels.retry }}</button>
                         <button v-else-if="page.more" @click="load()">{{ labels.more }}</button>
                         <span v-else-if="page.items.length">{{ labels.end }}</span>
                         <template v-else>
-                            {{ empty[page.kind] }}
+                            <span>{{ empty[page.kind] }}</span>
                             <button v-if="page.kind === view.friends" @click="editor = editorType.post">{{ labels.first }}</button>
                         </template>
                     </footer>
@@ -283,21 +283,23 @@ onBeforeUnmount(clear);
 </template>
 
 <style scoped lang="less">
-.moments { height: 100%; display: flex; flex-direction: column; background: var(--bg-content); }
+.moments { height: 100%; display: flex; flex-direction: column; background: var(--bg-social-surface); }
 main { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 .column { max-width: 600px; margin: auto; }
-.cover { position: relative; aspect-ratio: 8 / 3; margin-bottom: 26px; }
+.cover { position: relative; aspect-ratio: 8 / 3; margin-bottom: 24px; }
 .cover button, footer button, button.row, .row button, .subhead button, .options button, .updates { cursor: pointer; background: none; border: none; color: var(--accent-ink); font: inherit; }
 .landscape {
-    position: absolute; inset: 0; width: 100%; height: 100%; overflow: hidden;
+    position: absolute; inset: 0; width: 100%; height: 100%; padding: 0; overflow: hidden;
     img { display: block; width: 100%; height: 100%; object-fit: cover; }
     &::after { content: ''; position: absolute; inset: 50% 0 0; background: linear-gradient(transparent, var(--viewer-header-fade)); }
     &:disabled { cursor: default; }
 }
-.owner {
-    position: absolute; right: 5%; bottom: -20px; display: flex; align-items: center; gap: 12px; max-width: 90%;
-    strong { margin-bottom: 20px; font-size: 17px; color: var(--chat-send-text); text-shadow: 0 1px 4px var(--viewer-glass); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-    :deep(.ai-avatar) { border-radius: var(--r-sm); overflow: hidden; box-shadow: var(--shadow-surface); }
+.cover .owner {
+    position: absolute; right: 20px; bottom: -14px; display: flex; align-items: center; gap: 12px; max-width: 88%; padding: 0;
+    strong { min-width: 0; margin-bottom: 24px; font-size: 16px; font-weight: 600; color: var(--chat-send-text); text-shadow: 0 1px 3px var(--social-cover-shadow); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+    :deep(.ai-avatar) { flex: none; }
+    :deep(.ai-avatar__img), :deep(.ai-avatar__fallback) { border-radius: 6px; }
+    &:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 }
 .subhead, .row, button.row { display: flex; align-items: center; gap: 12px; width: 100%; padding: 12px 4%; text-align: left; font-size: 14px; border-bottom: 1px solid var(--border); }
 .subhead strong, .row > span:not(.ai-avatar, .ai-badge) { flex: 1; overflow-wrap: anywhere; }
@@ -307,4 +309,10 @@ button.row:hover, .options button:hover { background: var(--bg-hover); }
 .options { display: grid; gap: 4px; button { padding: 10px; border-radius: var(--r-sm); } }
 .updates { position: absolute; z-index: 2; top: 52px; align-self: center; border-radius: var(--r-base); background: var(--primary-bg); box-shadow: var(--shadow-surface); padding: 8px 16px; font-size: 13px; }
 footer { text-align: center; padding: 25px; font-size: 12px; color: var(--text-secondary); }
+.list-end {
+    display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 8px; min-height: 56px; padding: 18px 4% 24px; font-size: 11px;
+    button { padding: 5px 10px; border-radius: var(--r-pill); background: var(--primary-bg); }
+    button:hover { background: var(--bg-hover); }
+    button:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+}
 </style>

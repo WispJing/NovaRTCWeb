@@ -163,7 +163,7 @@ onBeforeUnmount(() => {
 <template>
     <article class="moment" :data-post-id="post.id">
         <button class="avatar" :title="post.author.name" @click="emit('profile', post.author)">
-            <AiAvatar :src="post.author.avatar" :name="post.author.name" :size="40" />
+            <AiAvatar :src="post.author.avatar" :name="post.author.name" :size="38" />
         </button>
         <section>
             <button class="name" @click="emit('profile', post.author)">{{ post.author.name }}</button>
@@ -180,10 +180,10 @@ onBeforeUnmount(() => {
                 <span><strong>{{ post.card.title }}</strong><br />{{ post.card.description }}</span>
             </a>
             <div class="meta">
-                <button v-if="published && !detail" :title="labels.openDetail" @click="emit('detail')">{{ time }} · {{ post.visibility === audience.self ? labels.self : labels.detail }}</button>
+                <button v-if="published && !detail" :title="labels.openDetail" @click="emit('detail')">{{ time }}</button>
                 <span v-else>{{ time }}</span>
                 <div ref="actions" class="actions">
-                    <button ref="trigger" class="more" :aria-label="confirmations[operation.manage]" :aria-expanded="menu" @click="menu = !menu">··</button>
+                    <button ref="trigger" class="more" :aria-label="confirmations[operation.manage]" :aria-expanded="menu" @click="menu = !menu"><svg viewBox="0 0 20 12" aria-hidden="true"><circle cx="6" cy="6" r="1.8" /><circle cx="14" cy="6" r="1.8" /></svg></button>
                     <div v-if="menu" class="popover">
                         <button v-if="interactive" :disabled="optimistic !== null" @click="toggleLike">{{ liked ? labels.unlike : labels.like }}</button>
                         <button v-if="interactive" @click="comment()">{{ labels.comment }}</button>
@@ -192,14 +192,14 @@ onBeforeUnmount(() => {
                 </div>
             </div>
             <div v-if="interactive && (likeCount || post.visibleCommentCount || comments.length)" class="social">
-                <button v-if="likeCount" class="likes" @click="action(operation.likes)">♡ {{ names }}{{ likeCount > (post.likes?.length || 0) || !names ? labels.count(likeCount) : '' }}</button>
+                <button v-if="likeCount" class="likes" @click="action(operation.likes)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.8 4.9a5.5 5.5 0 0 0-7.8 0l-1 1-1-1a5.5 5.5 0 0 0-7.8 7.8l1 1L12 21l7.8-7.3 1-1a5.5 5.5 0 0 0 0-7.8Z" /></svg><span>{{ names }}{{ likeCount > (post.likes?.length || 0) || !names ? labels.count(likeCount) : '' }}</span></button>
                 <div v-if="post.visibleCommentCount || comments.length" class="comments">
                     <button v-if="!detail && post.visibleCommentCount > comments.length" @click="emit('detail')">{{ labels.allComments(post.visibleCommentCount) }}</button>
                     <p v-for="entry in comments" :key="entry.id">
                         <span class="topic">{{ entry.author.name }}</span><template v-if="entry.replyTo"> {{ labels.reply }} <span class="topic">{{ entry.replyTo }}</span></template>：{{ entry.text }}
-                        <button v-if="!entry.rootId" @click="comment(entry)">{{ labels.reply }}</button>
-                        <button v-if="mine || entry.author.id === user.id" @click="action(operation.deleteComment, entry)">{{ labels.delete }}</button>
-                        <button v-if="entry.author.id !== user.id" @click="action(operation.reportComment, entry)">{{ labels.report }}</button>
+                        <button v-if="!entry.rootId" class="comment-action" @click="comment(entry)">{{ labels.reply }}</button>
+                        <button v-if="mine || entry.author.id === user.id" class="comment-action" @click="action(operation.deleteComment, entry)">{{ labels.delete }}</button>
+                        <button v-if="entry.author.id !== user.id" class="comment-action" @click="action(operation.reportComment, entry)">{{ labels.report }}</button>
                     </p>
                     <span v-if="loading">{{ labels.loading }}</span>
                     <button v-else-if="failed || more" @click="loadComments(!cursor)">{{ failed ? labels.retryComments : labels.moreComments }}</button>
@@ -216,37 +216,56 @@ onBeforeUnmount(() => {
 
 <style scoped lang="less">
 .moment {
-    margin: 0 4%; padding: 19px 0; border-bottom: 1px solid var(--border);
-    display: grid; grid-template-columns: 40px minmax(0, 1fr); gap: 12px; align-items: start;
+    margin: 0 22px; padding: 17px 0; border-bottom: 1px solid var(--social-divider);
+    display: grid; grid-template-columns: 38px minmax(0, 1fr); gap: 12px; align-items: start;
     font-size: 14px; line-height: 1.65; overflow-wrap: anywhere;
     button { cursor: pointer; border: 0; color: var(--accent-ink); background: none; font: inherit; }
     button:disabled { color: var(--text-disabled); cursor: default; }
-    .name { font-size: 15px; font-weight: 700; }
-    .body { margin-top: 2px; white-space: pre-wrap; font-size: 15px; }
+    section { min-width: 0; }
+    .avatar { padding: 0; }
+    .avatar :deep(.ai-avatar__img), .avatar :deep(.ai-avatar__fallback) { border-radius: 6px; }
+    .name { padding: 0; font-size: 15px; font-weight: 700; }
+    .body { margin: 6px 0 0; white-space: pre-wrap; font-size: 14px; line-height: 1.55; }
     .collapsed { display: -webkit-box; -webkit-line-clamp: 6; -webkit-box-orient: vertical; overflow: hidden; }
     .topic, .likes { color: var(--accent-ink); }
     a:hover, .name:hover { text-decoration: underline; }
 }
 .media {
-    display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; max-width: 316px; margin: 8px 0;
-    button { aspect-ratio: 1; overflow: hidden; border-radius: var(--viewer-radius-sm); background: var(--bg-inset); cursor: zoom-in; }
-    &.pair { grid-template-columns: repeat(2, 1fr); max-width: 240px; }
-    &.single { display: flex; button { width: 100%; aspect-ratio: 4 / 3; } :deep(img) { object-fit: contain; } }
+    display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; max-width: 316px; margin: 8px 0 0;
+    button { padding: 0; aspect-ratio: 1; overflow: hidden; border-radius: var(--viewer-radius-sm); cursor: zoom-in; }
+    &.pair { grid-template-columns: repeat(2, minmax(0, 1fr)); max-width: 210px; }
+    &.single {
+        display: block; max-width: min(360px, 75%);
+        button { display: block; max-width: 100%; aspect-ratio: auto; border-radius: 6px; }
+        :deep(.image) { display: block; width: fit-content; max-width: 100%; height: auto; }
+        :deep(img) { display: block; width: auto; height: auto; max-width: 100%; max-height: 240px; object-fit: contain; }
+    }
 }
 .meta, form, .card { display: flex; align-items: center; gap: 10px; margin-top: 8px; }
-.card, .social { background: var(--bg-composer); padding: 7px 10px; border-radius: var(--viewer-radius-sm); font-size: 13px; }
+.card, .social { padding: 6px 10px; font-size: 13px; }
+.card { background: var(--bg-composer); border-radius: var(--viewer-radius-sm); }
 .card img { width: 48px; height: 54px; object-fit: cover; }
 .meta { justify-content: space-between; color: var(--text-secondary); font-size: 12px; }
+.meta > button { padding: 0; color: inherit; }
 .actions { position: relative; }
-.moment .more { border-radius: var(--viewer-radius-xs); background: var(--bg-inset); font: bold 18px/21px sans-serif; width: 34px; letter-spacing: 2px; }
+.moment .more { display: flex; align-items: center; justify-content: center; width: 28px; height: 20px; padding: 0; background: none; color: var(--social-icon); }
+.moment .more svg { width: 20px; height: 12px; fill: currentColor; }
+.moment .more:hover, .moment .more:focus-visible { color: var(--accent-ink); }
+.moment .more:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 .popover {
-    position: absolute; right: 40px; top: 50%; transform: translateY(-50%); display: flex; align-items: center;
+    position: absolute; z-index: 1; right: 30px; top: 50%; transform: translateY(-50%); display: flex; align-items: center;
     white-space: nowrap; border-radius: var(--viewer-radius-sm); background: var(--icon-header); box-shadow: var(--shadow-surface);
     button { padding: 7px 13px; font-size: 13px; color: var(--bg-content); }
     button + button { border-left: 1px solid var(--viewer-hairline-strong); }
 }
-.social { margin-top: 9px; }
-.likes + .comments { border-top: 1px solid var(--border); margin-top: 5px; padding-top: 5px; }
-.comments p button { margin-left: 5px; font-size: 12px; }
+.social { margin-top: 8px; background: var(--bg-social-interaction); border-radius: 4px; line-height: 1.45; }
+.moment .likes { display: flex; align-items: center; gap: 5px; padding: 0; text-align: left; line-height: 1.45; }
+.likes svg { flex: none; width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.8; }
+.likes + .comments { border-top: 1px solid var(--social-divider); margin-top: 5px; padding-top: 5px; }
+.comments p { margin: 2px 0; }
+.comments p button { margin-left: 5px; padding: 0; font-size: 12px; }
+.comment-action { opacity: 0; }
+.comments p:hover .comment-action, .comments p:focus-within .comment-action { opacity: 1; }
+@media (hover: none) { .comment-action { opacity: 1; } }
 form input { min-width: 0; flex: 1; border: 1px solid var(--border); background: var(--bg-content); padding: 8px; border-radius: var(--viewer-radius-sm); color: var(--text); }
 </style>

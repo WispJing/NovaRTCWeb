@@ -1498,6 +1498,7 @@ export const useChatStore = defineStore('chat', {
         },
 
         subscribeMoments(postIds) {
+            useSocialStore().subscriptions = [...postIds];
             wsClient?.subscribeMoments(postIds);
         },
 
@@ -1583,8 +1584,10 @@ export const useChatStore = defineStore('chat', {
                 .on('ready', () => {
                     this.wsStatus = true;
                     if (current()) {
-                        socket.subscribeMoments([]);
-                        useSocialStore().reconnect();
+                        // 版本未变时子窗不重绘，重连也必须主动恢复当前可见卡片订阅。
+                        const social = useSocialStore();
+                        socket.subscribeMoments([...social.subscriptions]);
+                        social.reconnect();
                     }
                     inbox?.schedule(0);
                     recoveryPending = true;

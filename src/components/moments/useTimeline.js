@@ -18,6 +18,7 @@ export function useTimeline(user, scroller, sentinel) {
     let countRequest = 0;
     let coverRequest = 0;
     let version = 0;
+    let feedRevision = 0;
     let observer;
 
     function dropStack() {
@@ -35,6 +36,7 @@ export function useTimeline(user, scroller, sentinel) {
         page.value = null;
         cover.value = null;
         unread.value = 0;
+        reading.value = false;
         updates.value = false;
     }
     onBeforeUnmount(clear);
@@ -65,24 +67,26 @@ export function useTimeline(user, scroller, sentinel) {
     async function readNotices(rows) {
         const noticeIds = rows.filter(row => !row.read).map(row => row.id);
         if (!noticeIds.length || reading.value) return;
+        const currentVersion = version;
         reading.value = true;
         try {
             for (let i = 0; i < noticeIds.length; i += limits.page) {
                 const ids = noticeIds.slice(i, i + limits.page);
                 await request(api.read, { noticeIds: ids });
-                if (!user.value) return;
+                if (version !== currentVersion || !user.value) return;
                 for (const row of page.value.items) if (page.value.kind === view.notices && ids.includes(row.id)) row.read = true;
             }
             syncUnread();
         } catch (error) {
-            if (user.value) showError(error);
+            if (version === currentVersion && user.value) showError(error);
         } finally {
-            reading.value = false;
+            if (version === currentVersion) reading.value = false;
         }
     }
 
-    async function fetchPage(current, cursor) {
+    async function fetchPage(current, cursor, background) {
         const args = { cursor, limit: limits.page };
+        if (background && [view.notices, view.friends, view.profile].includes(current.kind)) args.background = true;
         switch (current.kind) {
             case view.notices: return request(api.notices, args);
             case view.privacy: return request(api.preferences, args);
@@ -108,24 +112,31 @@ export function useTimeline(user, scroller, sentinel) {
         observer.observe(sentinel.value);
     }
 
-    async function load(reset = false, keepPosition = false) {
+    async function load(reset = false, background = false) {
         const current = page.value;
         if (!current || (!reset && (current.loading || !current.more))) return;
         const requestNo = ++current.request;
+        const revision = feedRevision;
         const cursor = reset ? null : current.cursor;
+        if (reset) current.postRequests.clear();
         current.loading = true;
+        current.stale = background;
         current.error = '';
         try {
-            const data = await fetchPage(current, cursor);
+            const data = await fetchPage(current, cursor, background);
             if (current.request !== requestNo || current !== page.value) return;
+            current.stale = false;
+            current.verifyProfile = false;
             current.items = mergeItems(reset ? [] : current.items, data.items,
                 item => item.id ?? item.reportId ?? item.user.id);
             current.cursor = data.nextCursor;
             current.more = !!data.hasMore && !!data.nextCursor && cursor !== data.nextCursor;
-            if (reset && current.kind === view.friends) updates.value = false;
-            if (reset && !keepPosition) {
+            if (reset && !background && revision === feedRevision && current.kind === view.friends) updates.value = false;
+            if (reset) {
                 const retained = new Set(current.items.map(item => item.id));
                 for (const id of current.cardStates.keys()) if (!retained.has(id)) current.cardStates.delete(id);
+            }
+            if (reset && !background) {
                 current.anchor = null;
                 current.listKey = Symbol();
                 scroller.value?.scrollTo(0, 0);
@@ -160,11 +171,11 @@ export function useTimeline(user, scroller, sentinel) {
         if (stack.length > 8) stack.shift().cardStates.clear();
         page.value = {
             kind, ...args, request: 0, items: [], more: false, loading: false, error: '',
-            listKey: Symbol(), cardStates: markRaw(new Map()),
+            listKey: Symbol(), cardStates: markRaw(new Map()), postRequests: markRaw(new Map()),
         };
         scroller.value?.scrollTo(0, 0);
         getCover();
-        load(true);
+        load(true, replace);
     }
 
     async function back() {
@@ -174,7 +185,7 @@ export function useTimeline(user, scroller, sentinel) {
         page.value.cardStates.clear();
         page.value = previous;
         getCover();
-        if (!previous.items.length) load(true);
+        if (previous.stale || !previous.items.length) load(true, previous.stale);
         await nextTick();
         if (page.value !== previous) return;
         if (previous.focus) {
@@ -187,10 +198,36 @@ export function useTimeline(user, scroller, sentinel) {
     function invalidate() {
         version++;
         dropStack();
+        markUpdates(false);
+        unread.value = 0;
+        reading.value = false;
         if (!page.value) return;
         const { kind, person, postId } = page.value;
-        open(kind, { person, postId }, true);
+        // 好友资料和封面须等主页重新鉴权成功后再显示。
+        const verifyProfile = kind === view.profile && person.id !== user.value.id;
+        open(kind, { person, postId, verifyProfile }, true);
         syncUnread();
+    }
+
+    function markUpdates(updated) {
+        feedRevision++;
+        updates.value = updated;
+    }
+
+    // 版本缺口只补拉受影响的栏目。历史页返回时再取，避免逐帖请求或误清未查看游标。
+    function reconcile(posts, refreshAll, notices) {
+        const current = page.value;
+        if (!current) return;
+        if (notices) syncUnread();
+        const affected = p => (notices && [view.notices, view.reports].includes(p.kind))
+            || (refreshAll && feeds.includes(p.kind))
+            || (p.kind === view.likes && (refreshAll || posts.has(p.postId)));
+        for (const cached of stack) if (affected(cached)) cached.stale = true;
+        if (affected(current)) {
+            load(true, true);
+            if (refreshAll && virtual.active.value) getCover();
+        }
+        if (!refreshAll) posts.forEach(id => refreshPost(id));
     }
 
     async function refreshPost(id, done) {
@@ -199,12 +236,12 @@ export function useTimeline(user, scroller, sentinel) {
             && p.items.some(item => item.id === id));
         if (!pages.length) return done?.();
         const token = Symbol();
-        for (const p of pages) p[`post:${id}`] = token;
+        for (const p of pages) p.postRequests.set(id, token);
         try {
             const post = await request(api.detail, { postId: id });
             if (version !== currentVersion) return;
             for (const p of pages) {
-                if (p[`post:${id}`] !== token) continue;
+                if (p.postRequests.get(id) !== token) continue;
                 const index = p.items.findIndex(item => item.id === id);
                 if (index === -1) continue;
                 if (p.kind === view.friends && post.visibility === audience.self) {
@@ -213,14 +250,15 @@ export function useTimeline(user, scroller, sentinel) {
                 } else p.items[index] = post;
             }
         } catch (error) {
-            if (version !== currentVersion) return;
+            if (version !== currentVersion || !pages.some(p => p.postRequests.get(id) === token)) return;
             for (const p of pages) {
-                if (p[`post:${id}`] !== token) continue;
+                if (p.postRequests.get(id) !== token) continue;
                 p.cardStates.delete(id);
                 p.items = p.items.filter(item => item.id !== id);
             }
             showError(error);
         } finally {
+            for (const p of pages) if (p.postRequests.get(id) === token) p.postRequests.delete(id);
             done?.();
         }
     }
@@ -238,6 +276,8 @@ export function useTimeline(user, scroller, sentinel) {
         clear,
         load,
         invalidate,
+        markUpdates,
+        reconcile,
         getCover,
         readNotices,
         syncUnread,

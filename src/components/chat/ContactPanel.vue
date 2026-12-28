@@ -1,9 +1,11 @@
 <script setup>
 // 联系人面板：好友列表 + 新的朋友（好友申请）+ 添加好友
 
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { Input } from 'animal-island-vue';
 import { createGroup } from '@/api/group.js';
+import { socialConfig } from '@/config/social.js';
+import { useSocialStore } from '@/stores/social.js';
 import AiAvatar from '@/components/animal/AiAvatar.vue';
 import AiBadge from '@/components/animal/AiBadge.vue';
 import AiEmpty from '@/components/animal/AiEmpty.vue';
@@ -41,6 +43,31 @@ async function submitCreate() {
 }
 
 const contactStore = useContactStore();
+const social = useSocialStore();
+const { friendship } = socialConfig();
+const removing = ref(false);
+const selected = ref(null);
+
+// 失效事件不暴露变更双方；仅通讯录打开时重新取当前可见的好友列表。
+watch(() => social.accessRevision, () => contactStore.fetchContacts().catch(() => {}), { immediate: true });
+watch(() => social.epoch, () => { selected.value = null; }, { flush: 'sync' });
+
+async function confirmRemoval() {
+    if (removing.value || !selected.value) return;
+    const epoch = social.epoch;
+    const id = selected.value.userId;
+    removing.value = true;
+    try {
+        await contactStore.removeFriend(id);
+        if (epoch !== social.epoch) return;
+        selected.value = null;
+        social.sync();
+    } catch {
+        // 请求层已统一提示，保留确认框以便重试。
+    } finally {
+        removing.value = false;
+    }
+}
 
 const keyword = ref('');
 
@@ -123,9 +150,12 @@ async function submitAdd() {
                     <div class="contact-item__num">编号：{{ contact.userNum }}</div>
                 </div>
                 <span class="contact-item__chat">发消息</span>
+                <button class="contact-item__remove" @click.stop="selected = contact">{{ friendship.confirm }}</button>
             </div>
         </div>
 
+        <AppDialog :open="!!selected" :title="friendship.title" :message="friendship.prompt(selected?.username)"
+                   :confirm-text="friendship.confirm" danger :loading="removing" @close="selected = null" @confirm="confirmRemoval" />
         <AppDialog
             v-model:open="createOpen"
             title="创建群聊"
@@ -238,12 +268,22 @@ async function submitAdd() {
     cursor: pointer;
     transition: background var(--d-fast) var(--ease);
 
-    &:hover {
+    &:hover, &:focus-within {
         background: #efe9d2;
 
-        .contact-item__chat {
+        .contact-item__chat, .contact-item__remove {
             opacity: 1;
         }
+    }
+
+    &__remove {
+        opacity: 0;
+        color: var(--error-active);
+        font-size: 12px;
+        cursor: pointer;
+        background: transparent;
+        border: none;
+        padding: 4px 0;
     }
 
     &__info {

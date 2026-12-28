@@ -7,6 +7,7 @@ import * as contactApi from '@/api/contact.js';
 export const useContactStore = defineStore('contact', {
     state: () => ({
         contacts: [],
+        contactsRevision: 0,
         friendRequests: [],
         loaded: false,
         myUserId: '',
@@ -22,8 +23,20 @@ export const useContactStore = defineStore('contact', {
 
     actions: {
         async fetchContacts() {
-            this.contacts = await contactApi.listContacts();
+            const revision = ++this.contactsRevision;
+            const owner = this.myUserId;
+            const contacts = await contactApi.listContacts();
+            if (revision !== this.contactsRevision || owner !== this.myUserId) return;
+            this.contacts = contacts;
             this.loaded = true;
+        },
+
+        async removeFriend(targetUserId) {
+            const owner = this.myUserId;
+            await contactApi.removeFriend(targetUserId);
+            if (owner !== this.myUserId) return;
+            this.contactsRevision++;
+            this.contacts = this.contacts.filter(item => item.userId !== targetUserId);
         },
 
         async fetchFriendRequests() {

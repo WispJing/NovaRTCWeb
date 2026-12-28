@@ -1,6 +1,12 @@
 // 联系人 / 好友接口（后端 ContactController，/api/contact）
 
-import request from './request';
+import request from './request.js';
+import { socialConfig } from '@/config/social.js';
+
+// 双向解除好友关系：只传目标 ID，当前用户由服务端登录态确定。
+export function removeFriend(targetUserId) {
+    return request.post(socialConfig().friendship.remove, { targetUserId });
+}
 
 // 联系人列表 → [{userId, userNum, username, avatarUrl, online}]
 export function listContacts() {

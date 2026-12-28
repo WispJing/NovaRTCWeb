@@ -19,7 +19,7 @@ import { socialConfig } from '@/config/social.js';
 
 const {
     view, titles, empty, noticeText, reportText, labels, confirmations, editorType, operation,
-  status, audience, limits, protocol, bridge, event, toastPosition, api, media,
+    status, audience, limits, protocol, bridge, event, toastPosition, api, media, syncEvent,
 } = socialConfig();
 const platform = getPlatform();
 const user = ref(null);
@@ -37,13 +37,14 @@ const {active: virtualFeed, listRef, rows, padding, vMeasure, onScroll} = timeli
 const owner = computed(() => page.value?.person || user.value);
 const personal = computed(() => owner.value?.id === user.value?.id);
 const title = computed(() => page.value?.kind === view.profile && !personal.value
-    ? labels.profile(owner.value.name) : titles[page.value?.kind]);
+    ? (page.value.verifyProfile ? labels.title : labels.profile(owner.value.name)) : titles[page.value?.kind]);
 let clock;
 let timeout;
 let disconnect;
 let flushTimer;
 const touchedPosts = new Set();
 let reloadNotices = false;
+let refreshAll = false;
 
 // 主窗负责独立预览；只有最新一次点击可以在不支持独立窗口时回退到本页。
 let previewSequence = 0;
@@ -94,6 +95,7 @@ watch([page, () => page.value?.listKey, () => page.value?.items.length, windowKe
 }, { flush: 'post' });
 
 function clear() {
+    window.removeEventListener(syncEvent, resume);
     clearInterval(clock);
     clearTimeout(timeout);
     clearTimeout(flushTimer);
@@ -122,6 +124,12 @@ function refresh() {
     timeline.syncUnread();
 }
 
+function resume() {
+    if (!user.value) return;
+    // 主窗合并同步请求并按版本差异转发；子窗不维护另一份版本或未读增量。
+    request(api.sync).catch(() => {});
+}
+
 function closePreview() {
   previewSequence++;
   viewer.value?.close();
@@ -131,33 +139,30 @@ function closePreview() {
 
 function invalidate() {
     // 撤权优先于合并刷新；释放所有依赖旧权限的子视图及暂存数据。
-  closePreview();
+    closePreview();
     action.value = null;
     touchedPosts.clear();
     reloadNotices = false;
+    refreshAll = false;
     clearTimeout(flushTimer);
     flushTimer = null;
     timeline.invalidate();
 }
 
-function pushed({ kind, postId }) {
+function pushed({ kind, postId, updated = true }) {
     if (!user.value) return;
     if (kind === event.invalidate || kind === bridge.sync) return invalidate();
-    if (kind === event.feed) {
-        updates.value = true;
-        return;
-    }
+    if (kind === event.feed) return timeline.markUpdates(updated);
     if (postId) touchedPosts.add(postId);
+    if (kind === event.refresh && !postId) refreshAll = true;
     if (kind === event.notice || kind === event.read) reloadNotices = true;
     if (flushTimer) return;
     flushTimer = setTimeout(() => {
         flushTimer = null;
-        if (reloadNotices) timeline.syncUnread();
-        if ((reloadNotices && page.value.kind === view.notices) || [view.likes, view.reports].includes(page.value.kind)) load(true, true);
-        if (touchedPosts.size) touchedPosts.forEach(id => refreshPost(id));
-        else if (!reloadNotices) invalidate();
+        timeline.reconcile(touchedPosts, refreshAll, reloadNotices);
         touchedPosts.clear();
         reloadNotices = false;
+        refreshAll = false;
     }, 120);
 }
 
@@ -221,6 +226,7 @@ async function visitNotice(row) {
 
 onMounted(() => {
     disconnect = platform.moments.connect(receive);
+    window.addEventListener(syncEvent, resume);
     timeout = setTimeout(() => {
         if (!user.value) {
             clear();
@@ -245,7 +251,7 @@ onBeforeUnmount(clear);
             <button v-else-if="updates" class="updates" @click="refresh">{{ labels.updates }}</button>
           <main ref="scroller" :class="{ virtual: virtualFeed }" @scroll.passive="onScroll">
                 <div class="column">
-                    <div v-if="[view.friends, view.profile].includes(page.kind)" class="cover">
+                    <div v-if="[view.friends, view.profile].includes(page.kind) && !page.verifyProfile" class="cover">
                         <button class="landscape" :disabled="!personal" :title="personal ? labels.setCover : labels.cover" @click="editor = editorType.cover">
                             <MomentImage v-if="cover" original :id="cover" :alt="labels.cover" />
                             <img v-else :src="landscape" :alt="labels.defaultCover" />

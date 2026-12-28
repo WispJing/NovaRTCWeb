@@ -22,11 +22,19 @@ export function socialConfig() {
         preference: 'preference/set', preferences: 'preference/list', report: 'report/create', reports: 'report/mine', appeal: 'report/appeal',
     };
     const audience = { friends: 'FRIENDS', self: 'SELF' };
-    const session = { store: 'social', changed: '登录状态已变更', seenKey: id => `moments-seen:${id}` };
+    const session = {
+        store: 'social', changed: '登录状态已变更', seenKey: id => `moments-seen:${id}`,
+        cursorKey: id => `moments-cursors:${id}`,
+    };
     const title = '动态';
     const role = 'moments';
     instance = {
         api, event, view, operation, notice, session, audience,
+        protectedReads: [api.cover, api.media, api.feed, api.detail, api.likes, api.comments, api.notices, api.unread, api.preferences, api.reports],
+        friendship: {
+            remove: '/contact/friend/remove', title: '解除好友关系', confirm: '解除好友',
+            prompt: name => `确定与「${name}」解除好友关系？双方将无法再查看彼此的好友动态，已有聊天记录会保留。`,
+        },
         menuKey: role, syncEvent: 'focus',
         protocol: {
             // 迁移前的十进制 ID 仍可读取；新增动态资源统一使用 uuid32。
